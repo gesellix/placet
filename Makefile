@@ -44,9 +44,12 @@ tool_image = $(shell awk '$$1 == "FROM" && $$4 == "$(1)" { print $$2 }' .github/
 
 # Workflow checks: actionlint (syntax, expressions, shellcheck) and zizmor
 # (workflow security), offline.
+# actionlint does not know the "$/" self-repository syntax for uses: yet
+# (rhysd/actionlint#711); drop the -ignore once it does.
 .PHONY: lint-actions
 lint-actions:
-	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,actionlint) -no-color
+	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,actionlint) -no-color \
+		-ignore 'specifying action "\$$/[^"]*" in invalid format'
 	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,zizmor) --offline .github/workflows receive cleanup
 
 # Findings fail the target (--error). SEMGREP_ARGS adds options, for example
