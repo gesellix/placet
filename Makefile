@@ -39,6 +39,25 @@ lint:
 	docker run --rm -v "$(CURDIR)":/w -w /w -e GOFLAGS=-buildvcs=false \
 		golangci/golangci-lint:$(GOLANGCI_LINT_VERSION) golangci-lint run ./...
 
+# Images pinned in .github/tools/Dockerfile (kept current by Dependabot).
+tool_image = $(shell awk '$$1 == "FROM" && $$4 == "$(1)" { print $$2 }' .github/tools/Dockerfile)
+
+# Workflow checks: actionlint (syntax, expressions, shellcheck) and zizmor
+# (workflow security), offline.
+.PHONY: lint-actions
+lint-actions:
+	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,actionlint) -no-color
+	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,zizmor) --offline .github/workflows
+
+# Findings fail the target (--error). SEMGREP_ARGS adds options, for example
+# --sarif-output=semgrep.sarif in CI.
+SEMGREP_ARGS ?=
+.PHONY: semgrep
+semgrep:
+	docker run --rm -v "$(CURDIR)":/src -w /src $(call tool_image,semgrep) \
+		semgrep scan --config p/security-audit --config p/secrets --config p/golang \
+		--metrics=off --error --exclude=bin $(SEMGREP_ARGS)
+
 .PHONY: vuln
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
