@@ -1,0 +1,57 @@
+# Tries a real delivery with the receive and cleanup actions of this
+# commit ("$/" resolves to the running commit, without a checkout). Run
+# "release-it deliver" while the job waits. The secrets are dummies; the job
+# prints only their names, sizes and SHA-256 sums.
+name: Delivery test
+
+on:
+  push:
+    branches: [delivery-test]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: delivery-test
+  cancel-in-progress: false
+
+jobs:
+  receive:
+    runs-on: ubuntu-latest
+    environment: release-it-test
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: secrets
+        uses: $/receive
+        with:
+          secrets: test-text test-binary
+          timeout: 15m
+
+      - name: Inspect the secrets
+        env:
+          SECRETS_DIR: ${{ steps.secrets.outputs.secrets-dir }}
+        run: |
+          ls -l "$SECRETS_DIR"
+          stat -c '%a %n' "$SECRETS_DIR"/*
+          sha256sum "$SECRETS_DIR"/*
+          df -h "$SECRETS_DIR" | tail -1
+
+      - name: Clean up
+        if: always()
+        uses: $/cleanup
+        with:
+          dir: ${{ steps.secrets.outputs.dir }}
+
+      - name: Check the cleanup
+        if: always()
+        env:
+          DIR: ${{ steps.secrets.outputs.dir }}
+        run: |
+          if [ -n "$DIR" ] && [ -e "$DIR" ]; then
+            echo "::error::$DIR is still there"
+            exit 1
+          fi
+          echo "Work directory removed."
