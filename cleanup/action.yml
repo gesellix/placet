@@ -1,0 +1,25 @@
+name: release-it cleanup
+description: >-
+  Remove the ephemeral key and the secrets that gesellix/release-it/receive
+  wrote. Run it with "if: always()".
+inputs:
+  dir:
+    description: The dir output of gesellix/release-it/receive.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Remove the secrets
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+      run: |
+        bin="$RUNNER_TEMP/release-it-bin/release-it"
+        if [ -x "$bin" ]; then
+          "$bin" cleanup --work-dir "$DIR"
+        elif [ -n "$DIR" ] && [ -f "$DIR/.release-it-receive" ]; then
+          rm -rf -- "$DIR"
+          echo "Removed the ephemeral key and the secrets."
+        else
+          echo "Nothing to clean up."
+        fi

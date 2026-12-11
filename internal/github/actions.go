@@ -1,0 +1,277 @@
+package github
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/cli/go-gh/v2/pkg/api"
+)
+
+// maxDownload bounds artifact and blob downloads.
+const maxDownload = 64 << 20
+
+// NewClientWithToken uses an explicit token, for example the job's
+// GITHUB_TOKEN on a runner.
+func NewClientWithToken(token string) (*Client, error) {
+	if token == "" {
+		return nil, errors.New("no GitHub token (is GITHUB_TOKEN passed to the step?)")
+	}
+	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: "github.com"})
+	if err != nil {
+		return nil, err
+	}
+	return &Client{rest: rest}, nil
+}
+
+func repoPath(repo Repo, format string, args ...any) string {
+	return fmt.Sprintf("repos/%s/%s/", url.PathEscape(repo.Owner), url.PathEscape(repo.Name)) + fmt.Sprintf(format, args...)
+}
+
+// RepoID returns the repository's numeric ID, which survives renames.
+func (c *Client) RepoID(repo Repo) (string, error) {
+	var r struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.rest.Get(repoPath(repo, ""), &r); err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(r.ID, 10), nil
+}
+
+// Run is a workflow run.
+type Run struct {
+	ID         int64  `json:"id"`
+	Attempt    int    `json:"run_attempt"`
+	Status     string `json:"status"`
+	Path       string `json:"path"`
+	HeadBranch string `json:"head_branch"`
+	HeadSHA    string `json:"head_sha"`
+	Event      string `json:"event"`
+	HTMLURL    string `json:"html_url"`
+	Actor      struct {
+		Login string `json:"login"`
+	} `json:"actor"`
+}
+
+// Active reports whether the run is still going (or waiting to).
+func (r *Run) Active() bool {
+	switch r.Status {
+	case "queued", "in_progress", "waiting", "pending", "requested":
+		return true
+	}
+	return false
+}
+
+// Workflow returns the run's workflow file, without the "@ref" GitHub
+// appends for some events.
+func (r *Run) Workflow() string {
+	p, _, _ := strings.Cut(r.Path, "@")
+	return p
+}
+
+// Run returns one workflow run.
+func (c *Client) Run(repo Repo, id int64) (*Run, error) {
+	var r Run
+	if err := c.rest.Get(repoPath(repo, "actions/runs/%d", id), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ActiveRuns returns runs that are waiting or in progress, newest first.
+func (c *Client) ActiveRuns(repo Repo) ([]Run, error) {
+	var out []Run
+	for _, status := range []string{"waiting", "in_progress", "queued"} {
+		var page struct {
+			Runs []Run `json:"workflow_runs"`
+		}
+		if err := c.rest.Get(repoPath(repo, "actions/runs?status=%s&per_page=50", status), &page); err != nil {
+			return nil, err
+		}
+		out = append(out, page.Runs...)
+	}
+	return out, nil
+}
+
+// Artifact is a workflow artifact.
+type Artifact struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Expired bool   `json:"expired"`
+}
+
+// Artifacts lists a run's artifacts, optionally by exact name.
+func (c *Client) Artifacts(repo Repo, runID int64, name string) ([]Artifact, error) {
+	path := repoPath(repo, "actions/runs/%d/artifacts?per_page=100", runID)
+	if name != "" {
+		path += "&name=" + url.QueryEscape(name)
+	}
+	var page struct {
+		Artifacts []Artifact `json:"artifacts"`
+	}
+	if err := c.rest.Get(path, &page); err != nil {
+		return nil, err
+	}
+	return page.Artifacts, nil
+}
+
+// ArtifactFile downloads an artifact and returns one file from its ZIP.
+func (c *Client) ArtifactFile(repo Repo, artifactID int64, file string) ([]byte, error) {
+	resp, err := c.rest.Request(http.MethodGet, repoPath(repo, "actions/artifacts/%d/zip", artifactID), http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxDownload {
+		return nil, errors.New("artifact too large")
+	}
+	return fileFromZip(data, file)
+}
+
+func fileFromZip(data []byte, name string) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("artifact archive: %w", err)
+	}
+	for _, f := range zr.File {
+		if f.Name != name {
+			continue
+		}
+		if f.UncompressedSize64 > maxDownload {
+			return nil, fmt.Errorf("%s in the artifact is too large", name)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rc.Close() }()
+		return io.ReadAll(io.LimitReader(rc, maxDownload))
+	}
+	return nil, fmt.Errorf("the artifact holds no %s", name)
+}
+
+// PendingDeployment is an environment a run waits for.
+type PendingDeployment struct {
+	EnvironmentID   int64
+	EnvironmentName string
+	CanApprove      bool
+}
+
+// PendingDeployments lists the environments the run waits for.
+func (c *Client) PendingDeployments(repo Repo, runID int64) ([]PendingDeployment, error) {
+	var raw []struct {
+		Environment struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"environment"`
+		CanApprove bool `json:"current_user_can_approve"`
+	}
+	if err := c.rest.Get(repoPath(repo, "actions/runs/%d/pending_deployments", runID), &raw); err != nil {
+		return nil, err
+	}
+	out := make([]PendingDeployment, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, PendingDeployment{EnvironmentID: r.Environment.ID, EnvironmentName: r.Environment.Name, CanApprove: r.CanApprove})
+	}
+	return out, nil
+}
+
+// ApproveDeployment approves the run's pending deployment to one
+// environment.
+func (c *Client) ApproveDeployment(repo Repo, runID, environmentID int64, comment string) error {
+	body, err := json.Marshal(map[string]any{
+		"environment_ids": []int64{environmentID},
+		"state":           "approved",
+		"comment":         comment,
+	})
+	if err != nil {
+		return err
+	}
+	return c.rest.Post(repoPath(repo, "actions/runs/%d/pending_deployments", runID), bytes.NewReader(body), nil)
+}
+
+// CreateBlob stores data as a git blob and returns its SHA.
+func (c *Client) CreateBlob(repo Repo, data []byte) (string, error) {
+	body, err := json.Marshal(map[string]string{
+		"content":  base64.StdEncoding.EncodeToString(data),
+		"encoding": "base64",
+	})
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.rest.Post(repoPath(repo, "git/blobs"), bytes.NewReader(body), &r); err != nil {
+		return "", err
+	}
+	return r.SHA, nil
+}
+
+// CreateRef creates ref (without "refs/") pointing at sha. A ref may point
+// at a blob directly (observed in the spike).
+func (c *Client) CreateRef(repo Repo, ref, sha string) error {
+	body, err := json.Marshal(map[string]string{"ref": "refs/" + ref, "sha": sha})
+	if err != nil {
+		return err
+	}
+	return c.rest.Post(repoPath(repo, "git/refs"), bytes.NewReader(body), nil)
+}
+
+// DeleteRef deletes ref (without "refs/").
+func (c *Client) DeleteRef(repo Repo, ref string) error {
+	return c.rest.Delete(repoPath(repo, "git/refs/%s", ref), nil)
+}
+
+// RefBlob returns the content of the blob ref (without "refs/") points at.
+// found is false while the ref does not exist.
+func (c *Client) RefBlob(repo Repo, ref string) (data []byte, found bool, err error) {
+	var r struct {
+		Object struct {
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := c.rest.Get(repoPath(repo, "git/ref/%s", ref), &r); err != nil {
+		var httpErr *api.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if r.Object.Type != "blob" {
+		return nil, true, fmt.Errorf("refs/%s points at a %s, not a blob", ref, r.Object.Type)
+	}
+	var blob struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+		Size     int64  `json:"size"`
+	}
+	if err := c.rest.Get(repoPath(repo, "git/blobs/%s", r.Object.SHA), &blob); err != nil {
+		return nil, true, err
+	}
+	if blob.Encoding != "base64" {
+		return nil, true, fmt.Errorf("blob encoding %q", blob.Encoding)
+	}
+	if blob.Size > maxDownload {
+		return nil, true, errors.New("payload too large")
+	}
+	data, err = base64.StdEncoding.DecodeString(strings.ReplaceAll(blob.Content, "\n", ""))
+	if err != nil {
+		return nil, true, fmt.Errorf("blob content: %w", err)
+	}
+	return data, true, nil
+}

@@ -200,6 +200,51 @@ add a vault when a second maintainer joins (section 10).
    job created. `deliver` deletes the payload ref after the acknowledgement;
    the request and acknowledgement artifacts expire after a day.
 
+
+### 5.4 Delivery profiles
+
+`.release-it/delivery` (committed, reviewed through CODEOWNERS) says which
+job may receive which secrets. `deliver` looks up the profile for the run's
+workflow file and the requesting job, checks the token's environment and ref
+against it, and refuses any secret the profile does not list.
+
+```
+format: 1
+
+[android]
+workflow:    .github/workflows/release.yml
+job:         sign
+environment: release
+ref:         refs/tags/v*
+secrets:     android-keystore android-keystore-password
+```
+
+`ref` and `secrets` take several values and may be repeated. The job uses
+the actions from this repository:
+
+```yaml
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - id: secrets
+        uses: gesellix/release-it/receive@<sha> # <version>
+        with:
+          secrets: android-keystore android-keystore-password
+      - run: ./gradlew bundleRelease   # reads files from steps.secrets.outputs.secrets-dir
+      - if: always()
+        uses: gesellix/release-it/cleanup@<sha> # <version>
+        with:
+          dir: ${{ steps.secrets.outputs.dir }}
+```
+
+Until release-it publishes binaries, the `receive` action builds release-it
+from its own source at the pinned commit.
+
 ## 6. Cryptography and trust
 
 ### 6.1 Algorithms
@@ -354,8 +399,9 @@ release.
 ### 10.1 Fresh project
 
 1. Each maintainer runs `release-it keygen`.
-2. `release-it init` creates `.release-it/` with the maintainer list and the
-   configuration (Environment name, workflow file).
+2. `release-it init` creates `.release-it/` with the maintainer list; the
+   maintainer adds `.release-it/delivery` with one profile per receiving job
+   (section 5.4).
 3. Optionally `release-it vault add <name>` for each secret, or configure
    local sources.
 4. Add the `receive` action and the `cleanup` step to the workflow, and set
@@ -422,10 +468,10 @@ vault is one command per secret, followed by adding the other maintainers.
 | `init` | maintainer | Create `.release-it/` |
 | `maintainers add/remove/list` | maintainer | Edit the maintainer list, re-encrypt the vault |
 | `vault add/remove/list/rekey` | maintainer | Edit the team vault |
-| `deliver [--run <id>]` | maintainer | Approve (if required), verify the runner key, send the payload, delete the ref |
+| `deliver [--run <id>] [--yes]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
 | `receive wait` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |
-| `cleanup` | runner | Remove secrets and the ephemeral key |
+| `cleanup --work-dir <dir>` | runner | Remove secrets and the ephemeral key |
 
 On the runner, `receive prepare` and `receive wait` are wrapped in a
 composite action together with `actions/upload-artifact` (section 7).

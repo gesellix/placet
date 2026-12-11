@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
 )
@@ -37,4 +39,30 @@ func (TerminalPrompter) ReadSecret(prompt string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// Confirm asks a yes/no question on the terminal; anything but "y" or "yes"
+// is no.
+func (TerminalPrompter) Confirm(question string) (bool, error) {
+	var (
+		in  io.Reader
+		out io.Writer
+	)
+	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		defer func() { _ = tty.Close() }()
+		in, out = tty, tty
+	} else if term.IsTerminal(int(os.Stdin.Fd())) {
+		in, out = os.Stdin, os.Stderr
+	} else {
+		return false, errors.New("a confirmation is needed, but there is no terminal to ask on (pass --yes)")
+	}
+	if _, err := fmt.Fprintf(out, "%s [y/N] ", question); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
 }
