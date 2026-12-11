@@ -1,0 +1,6 @@
+# Text files are stored and checked out with LF on every system, also on
+# Windows with core.autocrlf=true: Go, the shell and age read LF everywhere.
+* text=auto eol=lf
+
+# age files are binary: never converted, no text diff.
+*.age binary

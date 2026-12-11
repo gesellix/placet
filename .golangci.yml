@@ -1,0 +1,102 @@
+# golangci-lint v2 configuration. The version is GOLANGCI_LINT_VERSION in the
+# Makefile, used by the Lint job in .github/workflows/ci.yml as well.
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  enable:
+    # Defaults
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    # Error handling: release-it reports why a secret could not be read or
+    # delivered, so wrapped errors must stay inspectable.
+    - errorlint
+    - nilerr
+    - nilnil
+    # General quality
+    - gocritic
+    - gocyclo
+    - misspell
+    - nolintlint
+    - predeclared
+    - revive
+    - thelper
+    - unconvert
+    - unparam
+    - whitespace
+    # HTTP clients (GitHub API, OIDC verification)
+    - bodyclose
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+      # Writing CLI output to stdout or stderr cannot fail in a way the
+      # command could handle.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # memory layout does not matter here
+
+    gocyclo:
+      min-complexity: 20
+
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
+
+  exclusions:
+    rules:
+      # Deferred Close calls are idiomatic; their error cannot be returned
+      # without a named result.
+      - linters: [errcheck]
+        text: "\\.Close"
+      # Tests: helpers and fixtures read better without these.
+      - path: _test\.go
+        linters:
+          - gocritic
+          - gocyclo
+          - unparam
+      # A local err shadowing an outer err is the normal Go pattern.
+      - linters: [govet]
+        text: 'shadow: declaration of "err" shadows declaration'
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/gesellix/release-it
