@@ -71,8 +71,8 @@ Your GitHub login comes from the gh login unless --login is given.`,
 				}
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created %s with maintainer %s.\n", p.maintainersPath(), login)
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Commit it, and consider a CODEOWNERS entry for %s/.\n", ConfigDir)
+			fmt.Fprintf(cmd.OutOrStdout(), "Created %s with maintainer %s.\n", p.maintainersPath(), login)
+			fmt.Fprintf(cmd.OutOrStdout(), "Commit it, and consider a CODEOWNERS entry for %s/.\n", ConfigDir)
 			return nil
 		},
 	}
@@ -100,7 +100,7 @@ func newMaintainersCommand(env *Env) *cobra.Command {
 					return err
 				}
 				for _, m := range l.Entries() {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", m.Login, m.Recipient)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", m.Login, m.Recipient)
 				}
 				return nil
 			},
@@ -179,11 +179,11 @@ func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, 
 		return err
 	}
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintln(out, done)
+	fmt.Fprintln(out, done)
 	if len(names) > 0 {
-		_, _ = fmt.Fprintf(out, "Re-encrypted %d secret(s).\n", len(names))
+		fmt.Fprintf(out, "Re-encrypted %d secret(s).\n", len(names))
 	}
-	_, _ = fmt.Fprintln(out, "Commit the change through a reviewed pull request.")
+	fmt.Fprintln(out, "Commit the change through a reviewed pull request.")
 	return nil
 }
 
@@ -219,12 +219,12 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 				switch {
 				case err != nil:
 					failed++
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", m.Login, err)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", m.Login, err)
 				case github.MayRelease(role):
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", m.Login, role)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", m.Login, role)
 				default:
 					failed++
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s (not maintain or admin)\n", m.Login, role)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s: %s (not maintain or admin)\n", m.Login, role)
 				}
 			}
 			if failed > 0 {

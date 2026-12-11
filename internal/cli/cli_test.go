@@ -139,7 +139,7 @@ func TestMaintainerLifecycle(t *testing.T) {
 		t.Fatalf("add output: %s", out)
 	}
 	bob.answer(pass)
-	if out := bob.mustRun("", "vault", "verify"); !strings.Contains(out, "central.token: ok (12 bytes)") {
+	if out = bob.mustRun("", "vault", "verify"); !strings.Contains(out, "central.token: ok (12 bytes)") {
 		t.Fatalf("verify: %s", out)
 	}
 

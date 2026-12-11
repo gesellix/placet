@@ -45,9 +45,9 @@ $` + identity.EnvPath + ` if set. An existing identity is never overwritten.`,
 				return err
 			}
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "Identity: %s\n", paths.Identity)
-			_, _ = fmt.Fprintf(out, "Public key (also in %s):\n%s\n", paths.Recipient, id.Recipient())
-			_, _ = fmt.Fprintln(out, "Losing the passphrase or the identity file means another maintainer must re-add you.")
+			fmt.Fprintf(out, "Identity: %s\n", paths.Identity)
+			fmt.Fprintf(out, "Public key (also in %s):\n%s\n", paths.Recipient, id.Recipient())
+			fmt.Fprintln(out, "Losing the passphrase or the identity file means another maintainer must re-add you.")
 			return nil
 		},
 	}
@@ -67,7 +67,7 @@ func newRecipientCommand(env *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), r)
+			fmt.Fprintln(cmd.OutOrStdout(), r)
 			return nil
 		},
 	}

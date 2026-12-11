@@ -32,7 +32,7 @@ func (TerminalPrompter) ReadSecret(prompt string) (string, error) {
 		return "", err
 	}
 	b, err := term.ReadPassword(fd)
-	_, _ = fmt.Fprintln(out)
+	fmt.Fprintln(out)
 	if err != nil {
 		return "", err
 	}

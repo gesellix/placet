@@ -33,7 +33,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 					return err
 				}
 				for _, n := range names {
-					_, _ = fmt.Fprintln(cmd.OutOrStdout(), n)
+					fmt.Fprintln(cmd.OutOrStdout(), n)
 				}
 				return nil
 			},
@@ -51,7 +51,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 				if err := p.vault().Remove(args[0]); err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. Earlier versions stay in the git history.\n", args[0])
+				fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. Earlier versions stay in the git history.\n", args[0])
 				return nil
 			},
 		},
@@ -69,7 +69,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 					return err
 				}
 				if len(names) == 0 {
-					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "The vault is empty.")
+					fmt.Fprintln(cmd.OutOrStdout(), "The vault is empty.")
 					return nil
 				}
 				id, err := env.loadIdentity()
@@ -81,10 +81,10 @@ func newVaultCommand(env *Env) *cobra.Command {
 					v, err := p.vault().Get(n, id)
 					if err != nil {
 						failed++
-						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", n, err)
+						fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", n, err)
 						continue
 					}
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: ok (%d bytes)\n", n, len(v))
+					fmt.Fprintf(cmd.OutOrStdout(), "%s: ok (%d bytes)\n", n, len(v))
 				}
 				if failed > 0 {
 					return fmt.Errorf("%d secret(s) could not be decrypted", failed)
@@ -113,7 +113,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Re-encrypted %d secret(s) to %d maintainer(s).\n", len(names), len(l.Entries()))
+				fmt.Fprintf(cmd.OutOrStdout(), "Re-encrypted %d secret(s) to %d maintainer(s).\n", len(names), len(l.Entries()))
 				return nil
 			},
 		},
@@ -162,7 +162,7 @@ Adding needs no passphrase: anyone can encrypt to the public keys.`,
 			if err := p.vault().Put(name, value, l.Recipients()); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s).\n", name, len(value), len(l.Entries()))
+			fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s).\n", name, len(value), len(l.Entries()))
 			return nil
 		},
 	}
