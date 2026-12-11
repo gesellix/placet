@@ -18,9 +18,11 @@ import (
 // ConfigDir is the directory release-it keeps in a repository.
 const ConfigDir = ".release-it"
 
-// Prompter asks the user for secret input without echoing it.
+// Prompter asks the user for secret input without echoing it, and for
+// yes/no confirmations.
 type Prompter interface {
 	ReadSecret(prompt string) (string, error)
+	Confirm(question string) (bool, error)
 }
 
 // GitHub is the part of the GitHub API the commands use.
@@ -77,6 +79,9 @@ func NewRootCommand(env *Env) *cobra.Command {
 		newInitCommand(env),
 		newMaintainersCommand(env),
 		newVaultCommand(env),
+		newDeliverCommand(env),
+		newReceiveCommand(env),
+		newCleanupCommand(env),
 	)
 	return root
 }

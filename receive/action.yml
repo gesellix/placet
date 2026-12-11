@@ -1,0 +1,71 @@
+name: release-it receive
+description: >-
+  Receive release secrets from a maintainer running "release-it deliver".
+  The job needs an environment and "permissions: contents: read, id-token: write".
+  Run gesellix/release-it/cleanup with "if: always()" after the last step that
+  uses the secrets.
+inputs:
+  secrets:
+    description: Names of the secrets to request, separated by spaces or commas.
+    required: true
+  job:
+    description: Name used in the artifact and ref names. Defaults to the job ID.
+    required: false
+    default: ""
+  timeout:
+    description: How long to wait for a maintainer, as a Go duration (for example 15m).
+    required: false
+    default: 15m
+outputs:
+  dir:
+    description: The work directory; pass it to gesellix/release-it/cleanup.
+    value: ${{ steps.prepare.outputs.dir }}
+  secrets-dir:
+    description: Directory with one file per secret, named like the secret.
+    value: ${{ steps.wait.outputs.secrets-dir }}
+runs:
+  using: composite
+  steps:
+    # Until release-it publishes binaries, build it from the action's own
+    # source, at the commit the workflow pinned.
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/../go.mod
+        cache: false
+    - name: Build release-it
+      shell: bash
+      env:
+        SRC: ${{ github.action_path }}/..
+      run: go build -C "$SRC" -trimpath -o "$RUNNER_TEMP/release-it-bin/release-it" ./cmd/release-it
+    - name: Prepare the request
+      id: prepare
+      shell: bash
+      env:
+        SECRETS: ${{ inputs.secrets }}
+        JOB: ${{ inputs.job }}
+      run: |
+        # shellcheck disable=SC2086 # word splitting of the names is wanted
+        "$RUNNER_TEMP/release-it-bin/release-it" receive prepare --job "${JOB:-$GITHUB_JOB}" $SECRETS
+    - name: Upload the request
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.prepare.outputs.artifact }}
+        path: ${{ steps.prepare.outputs.request-dir }}
+        retention-days: 1
+        if-no-files-found: error
+    - name: Wait for the delivery
+      id: wait
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        DIR: ${{ steps.prepare.outputs.dir }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: '"$RUNNER_TEMP/release-it-bin/release-it" receive wait --work-dir "$DIR" --timeout "$TIMEOUT"'
+    - name: Confirm receipt
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.wait.outputs.artifact }}
+        path: ${{ steps.wait.outputs.ack-dir }}
+        retention-days: 1
+        if-no-files-found: error

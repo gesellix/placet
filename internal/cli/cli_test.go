@@ -22,6 +22,10 @@ func (p *fixedPrompter) ReadSecret(string) (string, error) {
 	return a, nil
 }
 
+func (p *fixedPrompter) Confirm(string) (bool, error) {
+	return false, errors.New("unexpected confirmation")
+}
+
 type fakeGitHub struct {
 	login string
 	roles map[string]string

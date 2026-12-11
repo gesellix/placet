@@ -243,7 +243,7 @@ func (s *Set) validate() error {
 
 func (p *Profile) validate() error {
 	if !strings.HasPrefix(p.Workflow, ".github/workflows/") ||
-		!(strings.HasSuffix(p.Workflow, ".yml") || strings.HasSuffix(p.Workflow, ".yaml")) ||
+		(!strings.HasSuffix(p.Workflow, ".yml") && !strings.HasSuffix(p.Workflow, ".yaml")) ||
 		strings.Contains(p.Workflow, "..") {
 		return fmt.Errorf("workflow %q must be a file in .github/workflows/", p.Workflow)
 	}

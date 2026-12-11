@@ -1,0 +1,258 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"filippo.io/age"
+	"github.com/spf13/cobra"
+
+	"github.com/gesellix/release-it/internal/deliver"
+	"github.com/gesellix/release-it/internal/github"
+	"github.com/gesellix/release-it/internal/oidc"
+	"github.com/gesellix/release-it/internal/profiles"
+	"github.com/gesellix/release-it/internal/runner"
+)
+
+func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "delivery") }
+
+func newDeliverCommand(env *Env) *cobra.Command {
+	var (
+		runID   int64
+		yes     bool
+		repo    string
+		timeout time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "deliver",
+		Short: "Deliver secrets to a waiting workflow run",
+		Long: `Deliver the secrets a workflow run asks for, after checking that the run's key
+really belongs to it (OIDC token: repository, run, attempt, environment,
+workflow, ref) and that .release-it/delivery allows them.
+
+Without --run, deliver takes the one waiting or running run of a workflow
+listed in .release-it/delivery. It approves a pending deployment if the
+Environment requires reviewers, asks before delivering, and removes the
+payload ref when done.
+
+deliver writes to the repository with your gh login: it creates and deletes
+refs/release-it/<run>-<attempt>-<job>, which holds only the encrypted payload.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := findProject(cmd, env)
+			if err != nil {
+				return err
+			}
+			set, err := profiles.Load(p.deliveryPath())
+			if errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("no %s: add a profile for the job that receives secrets", p.deliveryPath())
+			}
+			if err != nil {
+				return err
+			}
+			r, err := resolveRepo(repo)
+			if err != nil {
+				return err
+			}
+			client, err := github.NewClient()
+			if err != nil {
+				return err
+			}
+
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+			defer stop()
+			httpClient := &http.Client{Timeout: 30 * time.Second}
+			return deliver.Deliver(ctx, deliver.Deps{
+				GitHub:   boundGitHub{c: client, repo: r},
+				Profiles: set,
+				Vault:    p.vault(),
+				Identity: func() (age.Identity, error) { return env.loadIdentity() },
+				KeySet:   func(ctx context.Context) (oidc.KeySet, error) { return oidc.FetchKeySet(ctx, httpClient) },
+				Confirm:  env.Prompter.Confirm,
+				Out:      cmd.OutOrStdout(),
+			}, deliver.Options{RunID: runID, Yes: yes, Timeout: timeout, Interval: 3 * time.Second})
+		},
+	}
+	cmd.Flags().Int64Var(&runID, "run", 0, "the workflow run ID (default: the one waiting run)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before approving and delivering")
+	cmd.Flags().StringVar(&repo, "repo", "", "repository as owner/name (default: from the git remotes)")
+	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request and confirmation")
+	return cmd
+}
+
+func resolveRepo(repo string) (github.Repo, error) {
+	if repo != "" {
+		return github.ParseRepo(repo)
+	}
+	r, err := github.CurrentRepo()
+	if err != nil {
+		return github.Repo{}, fmt.Errorf("find the repository (or pass --repo owner/name): %w", err)
+	}
+	return r, nil
+}
+
+// boundGitHub binds the client to one repository for deliver.
+type boundGitHub struct {
+	c    *github.Client
+	repo github.Repo
+}
+
+func (b boundGitHub) RepoID() (string, error)                { return b.c.RepoID(b.repo) }
+func (b boundGitHub) Run(id int64) (*github.Run, error)      { return b.c.Run(b.repo, id) }
+func (b boundGitHub) ActiveRuns() ([]github.Run, error)      { return b.c.ActiveRuns(b.repo) }
+func (b boundGitHub) CreateBlob(data []byte) (string, error) { return b.c.CreateBlob(b.repo, data) }
+func (b boundGitHub) CreateRef(ref, sha string) error        { return b.c.CreateRef(b.repo, ref, sha) }
+func (b boundGitHub) DeleteRef(ref string) error             { return b.c.DeleteRef(b.repo, ref) }
+func (b boundGitHub) RefBlob(ref string) ([]byte, bool, error) {
+	return b.c.RefBlob(b.repo, ref)
+}
+func (b boundGitHub) Artifacts(runID int64, name string) ([]github.Artifact, error) {
+	return b.c.Artifacts(b.repo, runID, name)
+}
+func (b boundGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
+	return b.c.ArtifactFile(b.repo, id, file)
+}
+func (b boundGitHub) PendingDeployments(runID int64) ([]github.PendingDeployment, error) {
+	return b.c.PendingDeployments(b.repo, runID)
+}
+func (b boundGitHub) ApproveDeployment(runID, envID int64, comment string) error {
+	return b.c.ApproveDeployment(b.repo, runID, envID, comment)
+}
+
+// runnerEnv is the environment of a step in a GitHub Actions job.
+func runnerEnv(cmd *cobra.Command) *runner.Env {
+	return &runner.Env{
+		Getenv: os.Getenv,
+		HTTP:   &http.Client{Timeout: 30 * time.Second},
+		GitHub: func() (runner.GitHub, error) {
+			r, err := github.ParseRepo(os.Getenv("GITHUB_REPOSITORY"))
+			if err != nil {
+				return nil, fmt.Errorf("GITHUB_REPOSITORY: %w", err)
+			}
+			c, err := github.NewClientWithToken(os.Getenv("GITHUB_TOKEN"))
+			if err != nil {
+				return nil, err
+			}
+			return boundGitHub{c: c, repo: r}, nil
+		},
+		Out: cmd.OutOrStdout(),
+	}
+}
+
+// setOutputs appends step outputs to $GITHUB_OUTPUT, or prints them when
+// not running in Actions.
+func setOutputs(cmd *cobra.Command, kv ...string) error {
+	var b strings.Builder
+	for i := 0; i+1 < len(kv); i += 2 {
+		if strings.ContainsAny(kv[i+1], "\r\n") {
+			return fmt.Errorf("output %s contains a line break", kv[i])
+		}
+		fmt.Fprintf(&b, "%s=%s\n", kv[i], kv[i+1])
+	}
+	path := os.Getenv("GITHUB_OUTPUT")
+	if path == "" {
+		fmt.Fprint(cmd.OutOrStdout(), b.String())
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func newReceiveCommand(_ *Env) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "receive",
+		Short: "Runner side: receive secrets in a GitHub Actions job (used by the receive action)",
+		Long: `The runner side of a delivery, normally run through the receive composite
+action, which uploads the request and the acknowledgement as artifacts
+between these steps:
+
+  release-it receive prepare <secret>...     key, OIDC token, request
+  (actions/upload-artifact: the request)
+  release-it receive wait --work-dir <dir>   payload, secrets, acknowledgement
+  (actions/upload-artifact: the acknowledgement)
+
+The job needs "permissions: contents: read, id-token: write" and an
+environment, and GITHUB_TOKEN in the step's environment.`,
+	}
+
+	var job string
+	prepare := &cobra.Command{
+		Use:   "prepare <secret>...",
+		Short: "Create the ephemeral key, request the OIDC token, write the request",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			names := splitNames(args)
+			if err := runner.SecretNamesValid(names); err != nil {
+				return err
+			}
+			res, err := runner.Prepare(cmd.Context(), runnerEnv(cmd), job, names)
+			if err != nil {
+				return err
+			}
+			return setOutputs(cmd, "dir", res.Dir, "request-dir", res.RequestDir, "artifact", res.Artifact)
+		},
+	}
+	prepare.Flags().StringVar(&job, "job", "", "the job name in artifact and ref names (default: $GITHUB_JOB)")
+
+	var (
+		dir      string
+		timeout  time.Duration
+		interval time.Duration
+	)
+	wait := &cobra.Command{
+		Use:   "wait",
+		Short: "Wait for the payload, write the secrets and the acknowledgement",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := runner.Wait(cmd.Context(), runnerEnv(cmd), dir, timeout, interval)
+			if err != nil {
+				return err
+			}
+			return setOutputs(cmd, "secrets-dir", res.SecretsDir, "ack-dir", res.AckDir, "artifact", res.Artifact)
+		},
+	}
+	wait.Flags().StringVar(&dir, "work-dir", "", "the work directory from prepare")
+	wait.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for a maintainer")
+	wait.Flags().DurationVar(&interval, "interval", 5*time.Second, "how often to look for the payload")
+
+	cmd.AddCommand(prepare, wait)
+	return cmd
+}
+
+// splitNames accepts names as separate arguments, comma- or
+// whitespace-separated.
+func splitNames(args []string) []string {
+	var out []string
+	for _, a := range args {
+		out = append(out, strings.FieldsFunc(a, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' })...)
+	}
+	return out
+}
+
+func newCleanupCommand(_ *Env) *cobra.Command {
+	var dir string
+	cmd := &cobra.Command{
+		Use:   "cleanup",
+		Short: "Runner side: remove the ephemeral key and the received secrets",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runner.Cleanup(runnerEnv(cmd), dir)
+		},
+	}
+	cmd.Flags().StringVar(&dir, "work-dir", "", "the work directory from receive prepare")
+	return cmd
+}

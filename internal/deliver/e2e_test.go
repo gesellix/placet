@@ -1,0 +1,511 @@
+package deliver_test
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/gesellix/release-it/internal/deliver"
+	"github.com/gesellix/release-it/internal/delivery"
+	"github.com/gesellix/release-it/internal/github"
+	"github.com/gesellix/release-it/internal/oidc"
+	"github.com/gesellix/release-it/internal/profiles"
+	"github.com/gesellix/release-it/internal/runner"
+	"github.com/gesellix/release-it/internal/vault"
+)
+
+// fakeGitHub keeps runs, artifacts and refs in memory.
+type fakeGitHub struct {
+	mu        sync.Mutex
+	repoID    string
+	run       github.Run
+	artifacts []fakeArtifact
+	blobs     map[string][]byte
+	refs      map[string]string
+	refsEver  []string
+	pending   []github.PendingDeployment
+	approved  []int64
+}
+
+type fakeArtifact struct {
+	id    int64
+	name  string
+	files map[string][]byte
+}
+
+func newFakeGitHub() *fakeGitHub {
+	return &fakeGitHub{
+		repoID: "2",
+		run: github.Run{
+			ID: 100, Attempt: 1, Status: "in_progress",
+			Path: ".github/workflows/release.yml", HeadBranch: "v1.2.3", Event: "push",
+		},
+		blobs: map[string][]byte{},
+		refs:  map[string]string{},
+	}
+}
+
+func (f *fakeGitHub) upload(name string, files map[string][]byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.artifacts = append(f.artifacts, fakeArtifact{id: int64(len(f.artifacts) + 1), name: name, files: files})
+}
+
+func (f *fakeGitHub) RepoID() (string, error) { return f.repoID, nil }
+func (f *fakeGitHub) Run(id int64) (*github.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id != f.run.ID {
+		return nil, errors.New("no such run")
+	}
+	r := f.run
+	return &r, nil
+}
+func (f *fakeGitHub) ActiveRuns() ([]github.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return []github.Run{f.run}, nil
+}
+func (f *fakeGitHub) Artifacts(_ int64, name string) ([]github.Artifact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []github.Artifact
+	for _, a := range f.artifacts {
+		if name == "" || a.name == name {
+			out = append(out, github.Artifact{ID: a.id, Name: a.name})
+		}
+	}
+	return out, nil
+}
+func (f *fakeGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.artifacts {
+		if a.id == id {
+			if b, ok := a.files[file]; ok {
+				return b, nil
+			}
+		}
+	}
+	return nil, errors.New("no such artifact file")
+}
+func (f *fakeGitHub) PendingDeployments(int64) ([]github.PendingDeployment, error) {
+	return f.pending, nil
+}
+func (f *fakeGitHub) ApproveDeployment(_, envID int64, _ string) error {
+	f.approved = append(f.approved, envID)
+	return nil
+}
+func (f *fakeGitHub) CreateBlob(data []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:20])
+	f.blobs[sha] = append([]byte(nil), data...)
+	return sha, nil
+}
+func (f *fakeGitHub) CreateRef(ref, sha string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.refs[ref]; ok {
+		return errors.New("reference already exists")
+	}
+	f.refs[ref] = sha
+	f.refsEver = append(f.refsEver, ref)
+	return nil
+}
+func (f *fakeGitHub) DeleteRef(ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.refs, ref)
+	return nil
+}
+func (f *fakeGitHub) RefBlob(ref string) ([]byte, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sha, ok := f.refs[ref]
+	if !ok {
+		return nil, false, nil
+	}
+	return f.blobs[sha], true, nil
+}
+
+// issuer signs tokens like GitHub's OIDC provider.
+type issuer struct {
+	key    *rsa.PrivateKey
+	claims func(aud string) map[string]any
+}
+
+func newIssuer(t *testing.T) *issuer {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &issuer{key: k, claims: func(aud string) map[string]any {
+		now := time.Now().Unix()
+		return map[string]any{
+			"iss": oidc.Issuer, "aud": aud, "iat": now, "nbf": now, "exp": now + 300,
+			"repository_id": "2", "run_id": "100", "run_attempt": "1",
+			"environment": "release", "ref": "refs/tags/v1.2.3", "ref_type": "tag",
+			"workflow_ref":     "o/r/.github/workflows/release.yml@refs/tags/v1.2.3",
+			"job_workflow_ref": "o/r/.github/workflows/release.yml@refs/tags/v1.2.3",
+			"workflow_sha":     "abc", "actor": "alice", "event_name": "push",
+		}
+	}}
+}
+
+func (i *issuer) keySet(t *testing.T) oidc.KeySet {
+	t.Helper()
+	jwks, _ := json.Marshal(map[string]any{"keys": []map[string]string{{
+		"kty": "RSA", "kid": "k", "use": "sig", "alg": "RS256",
+		"n": base64.RawURLEncoding.EncodeToString(i.key.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(i.key.E)).Bytes()),
+	}}})
+	ks, err := oidc.ParseJWKS(jwks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ks
+}
+
+func (i *issuer) sign(claims map[string]any) string {
+	enc := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	input := enc(map[string]string{"alg": "RS256", "kid": "k", "typ": "JWT"}) + "." + enc(claims)
+	digest := sha256.Sum256([]byte(input))
+	sig, _ := rsa.SignPKCS1v15(rand.Reader, i.key, crypto.SHA256, digest[:])
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+// The Actions runtime's token endpoint.
+func (i *issuer) server(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "bearer request-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"value": i.sign(i.claims(r.URL.Query().Get("audience")))})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const deliveryFile = `format: 1
+
+[release]
+workflow:    .github/workflows/release.yml
+job:         sign
+environment: release
+ref:         refs/tags/v*
+secrets:     keystore keystore-password
+`
+
+type setup struct {
+	gh       *fakeGitHub
+	iss      *issuer
+	vault    *vault.Vault
+	identity *age.HybridIdentity
+	set      *profiles.Set
+	renv     *runner.Env
+	out      *bytes.Buffer
+}
+
+func newSetup(t *testing.T) *setup {
+	t.Helper()
+	s := &setup{gh: newFakeGitHub(), iss: newIssuer(t), out: &bytes.Buffer{}}
+	var err error
+	s.identity, err = age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.vault = vault.New(filepath.Join(t.TempDir(), "vault"))
+	rcpts := []age.Recipient{s.identity.Recipient()}
+	if err := s.vault.Put("keystore", []byte{0x00, 0x01, 0xfe}, rcpts); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.vault.Put("keystore-password", []byte("s3cret pass\n"), rcpts); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.vault.Put("other", []byte("x"), rcpts); err != nil {
+		t.Fatal(err)
+	}
+	s.set, err = profiles.Parse(strings.NewReader(deliveryFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := s.iss.server(t)
+	vars := map[string]string{
+		"GITHUB_JOB":                     "sign",
+		"GITHUB_RUN_ID":                  "100",
+		"GITHUB_RUN_ATTEMPT":             "1",
+		"ACTIONS_ID_TOKEN_REQUEST_URL":   srv.URL + "/token?api-version=2.0",
+		"ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-token",
+	}
+	s.renv = &runner.Env{
+		Getenv: func(k string) string { return vars[k] },
+		HTTP:   srv.Client(),
+		GitHub: func() (runner.GitHub, error) { return s.gh, nil },
+		Out:    &syncWriter{w: s.out},
+		ShmDir: t.TempDir(),
+	}
+	return s
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+func (s *setup) deps(t *testing.T) deliver.Deps {
+	t.Helper()
+	return deliver.Deps{
+		GitHub:   s.gh,
+		Profiles: s.set,
+		Vault:    s.vault,
+		Identity: func() (age.Identity, error) { return s.identity, nil },
+		KeySet:   func(context.Context) (oidc.KeySet, error) { return s.iss.keySet(t), nil },
+		Confirm:  func(string) (bool, error) { return true, nil },
+		Out:      &syncWriter{w: &bytes.Buffer{}},
+	}
+}
+
+var opts = deliver.Options{Timeout: 5 * time.Second, Interval: 10 * time.Millisecond}
+
+// prepare runs the first step of the composite action and plays
+// actions/upload-artifact.
+func (s *setup) prepare(t *testing.T, secrets ...string) *runner.PrepareResult {
+	t.Helper()
+	res, err := runner.Prepare(context.Background(), s.renv, "", secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(res.RequestDir, delivery.RequestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.gh.upload(res.Artifact, map[string][]byte{delivery.RequestFile: body})
+	return res
+}
+
+func TestEndToEnd(t *testing.T) {
+	s := newSetup(t)
+	prep := s.prepare(t, "keystore", "keystore-password")
+
+	var wg sync.WaitGroup
+	var waitRes *runner.WaitResult
+	var waitErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		waitRes, waitErr = runner.Wait(context.Background(), s.renv, prep.Dir, 5*time.Second, 10*time.Millisecond)
+		if waitErr == nil {
+			ack, _ := os.ReadFile(filepath.Join(waitRes.AckDir, delivery.AckFile))
+			s.gh.upload(waitRes.Artifact, map[string][]byte{delivery.AckFile: ack})
+		}
+	}()
+
+	if err := deliver.Deliver(context.Background(), s.deps(t), opts); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+
+	ks, err := os.ReadFile(filepath.Join(waitRes.SecretsDir, "keystore"))
+	if err != nil || !bytes.Equal(ks, []byte{0x00, 0x01, 0xfe}) {
+		t.Fatalf("keystore: %v %v", ks, err)
+	}
+	pw, _ := os.ReadFile(filepath.Join(waitRes.SecretsDir, "keystore-password"))
+	if string(pw) != "s3cret pass\n" {
+		t.Fatalf("password %q", pw)
+	}
+	if runtime.GOOS != "windows" {
+		fi, _ := os.Stat(filepath.Join(waitRes.SecretsDir, "keystore-password"))
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode %v", fi.Mode().Perm())
+		}
+	}
+	if !strings.Contains(s.out.String(), "::add-mask::s3cret pass") {
+		t.Fatalf("password not masked:\n%s", s.out.String())
+	}
+	if strings.Contains(strings.ReplaceAll(s.out.String(), "::add-mask::s3cret pass", ""), "s3cret") {
+		t.Fatal("password printed outside the mask command")
+	}
+	if _, err := os.Stat(filepath.Join(prep.Dir, "identity")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("ephemeral key left behind after receiving")
+	}
+	if len(s.gh.refs) != 0 {
+		t.Fatalf("refs left behind: %v", s.gh.refs)
+	}
+	if len(s.gh.refsEver) != 1 || s.gh.refsEver[0] != "release-it/100-1-sign" {
+		t.Fatalf("refs created: %v", s.gh.refsEver)
+	}
+
+	if err := runner.Cleanup(s.renv, prep.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(prep.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("work directory left behind")
+	}
+}
+
+func TestDeliverRefuses(t *testing.T) {
+	cases := map[string]struct {
+		secrets []string
+		mutate  func(s *setup)
+		want    string
+	}{
+		"secret outside the profile": {
+			secrets: []string{"keystore", "other"},
+			want:    "does not allow other",
+		},
+		"other environment": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				base := s.iss.claims
+				s.iss.claims = func(aud string) map[string]any {
+					c := base(aud)
+					c["environment"] = "staging"
+					return c
+				}
+			},
+			want: "environment",
+		},
+		"branch instead of tag": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				base := s.iss.claims
+				s.iss.claims = func(aud string) map[string]any {
+					c := base(aud)
+					c["ref"], c["ref_type"] = "refs/heads/main", "branch"
+					return c
+				}
+			},
+			want: "ref",
+		},
+		"newer attempt": {
+			secrets: []string{"keystore"},
+			mutate:  func(s *setup) { s.gh.run.Attempt = 2 },
+			want:    "run_attempt",
+		},
+		"key swapped after the token was issued": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				base := s.iss.claims
+				s.iss.claims = func(string) map[string]any { return base(oidc.Audience("age1pq1someoneelse")) }
+			},
+			want: "audience",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			if tc.mutate != nil {
+				tc.mutate(s)
+			}
+			s.prepare(t, tc.secrets...)
+			err := deliver.Deliver(context.Background(), s.deps(t), opts)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error about %q", err, tc.want)
+			}
+			if len(s.gh.refsEver) != 0 {
+				t.Fatal("published a payload despite the refusal")
+			}
+		})
+	}
+}
+
+func TestDeliverAsksBeforeDelivering(t *testing.T) {
+	s := newSetup(t)
+	s.prepare(t, "keystore")
+	deps := s.deps(t)
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) { asked = append(asked, q); return false, nil }
+	if err := deliver.Deliver(context.Background(), deps, opts); err == nil {
+		t.Fatal("delivered without confirmation")
+	}
+	if len(asked) != 1 || len(s.gh.refsEver) != 0 {
+		t.Fatalf("asked %v, refs %v", asked, s.gh.refsEver)
+	}
+}
+
+func TestDeliverApprovesPendingDeployment(t *testing.T) {
+	s := newSetup(t)
+	s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
+	s.prepare(t, "keystore")
+	// Stop at the delivery confirmation: only the approval matters here.
+	deps := s.deps(t)
+	deps.Confirm = func(q string) (bool, error) { return strings.HasPrefix(q, "Approve"), nil }
+	_ = deliver.Deliver(context.Background(), deps, opts)
+	if fmt.Sprint(s.gh.approved) != "[7]" {
+		t.Fatalf("approved %v", s.gh.approved)
+	}
+}
+
+func TestRunnerRejectsPayloadForAnotherRun(t *testing.T) {
+	s := newSetup(t)
+	prep := s.prepare(t, "keystore")
+	req, _ := os.ReadFile(filepath.Join(prep.RequestDir, delivery.RequestFile))
+	r, err := delivery.ParseRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A payload bound to attempt 2, published at attempt 1's ref.
+	sealed, err := delivery.Seal(delivery.Payload{
+		Binding: delivery.Binding{RunID: "100", RunAttempt: "2", Job: "sign"},
+		Secrets: map[string][]byte{"keystore": []byte("x")},
+	}, r.Recipient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, _ := s.gh.CreateBlob(sealed)
+	_ = s.gh.CreateRef("release-it/100-1-sign", sha)
+	if _, err := runner.Wait(context.Background(), s.renv, prep.Dir, time.Second, 10*time.Millisecond); err == nil {
+		t.Fatal("accepted a payload for another attempt")
+	}
+}
+
+func TestCleanupRefusesForeignDirectory(t *testing.T) {
+	s := newSetup(t)
+	foreign := filepath.Join(t.TempDir(), "release-it-foreign")
+	if err := os.Mkdir(foreign, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Cleanup(s.renv, foreign); err == nil {
+		t.Fatal("removed a directory without the marker")
+	}
+	if err := runner.Cleanup(s.renv, filepath.Join(t.TempDir(), "missing")); err != nil {
+		t.Fatalf("missing directory: %v", err)
+	}
+}
