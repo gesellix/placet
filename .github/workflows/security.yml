@@ -1,0 +1,90 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # actionlint (syntax, expressions, shellcheck of run steps) and zizmor
+  # (security of the workflows: injection, credentials, permissions). The
+  # images are pinned in .github/tools/Dockerfile; "make lint-actions" runs
+  # the same.
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint and zizmor
+        run: make lint-actions
+
+  # Semgrep from its own image, not the deprecated semgrep-action wrapper. The
+  # image is pinned in .github/tools/Dockerfile, where Dependabot keeps it
+  # current. Findings fail the job (--error), so they are visible in a private
+  # repository too, where code scanning is not available.
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Upload of the SARIF to code scanning, public repository only.
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Semgrep
+        run: make semgrep SEMGREP_ARGS=--sarif-output=semgrep.sarif
+
+      # Code scanning opens an alert for every result in the SARIF, including
+      # those suppressed by a `nosemgrep` comment. Drop them before the upload,
+      # so a reviewed suppression in the code also closes the alert.
+      - name: Drop suppressed results
+        if: always() && github.event.repository.visibility == 'public'
+        run: |
+          [ -f semgrep.sarif ] || exit 0
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+            semgrep.sarif > semgrep.filtered.sarif
+          mv semgrep.filtered.sarif semgrep.sarif
+
+      - name: Upload SARIF to code scanning
+        if: always() && github.event.repository.visibility == 'public'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+
+  # Needs the dependency graph with GitHub Advanced Security in a private
+  # repository, so it runs once the repository is public.
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          # An allow list: a dependency under any other license fails until
+          # it has been looked at and added here. The LicenseRef is the patent
+          # grant golang.org/x/* carry next to BSD-3-Clause.
+          allow-licenses: >-
+            MIT,
+            BSD-2-Clause,
+            BSD-3-Clause,
+            Apache-2.0,
+            ISC,
+            LicenseRef-scancode-google-patent-license-golang
