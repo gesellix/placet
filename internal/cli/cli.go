@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/gesellix/release-it/internal/github"
 	"github.com/gesellix/release-it/internal/identity"
 	"github.com/gesellix/release-it/internal/maintainers"
 	"github.com/gesellix/release-it/internal/vault"
@@ -105,6 +106,19 @@ func (p project) maintainers() (*maintainers.List, error) {
 
 // findProject uses --dir, or walks up from the working directory to the
 // first directory that holds .release-it.
+// repo returns the GitHub repository: the override if given, else the
+// one the project's checkout has as its "origin" remote.
+func (p project) repo(override string) (github.Repo, error) {
+	if override != "" {
+		return github.ParseRepo(override)
+	}
+	r, err := github.RepoFromCheckout(p.root)
+	if err != nil {
+		return github.Repo{}, fmt.Errorf("find the GitHub repository (or pass --repo owner/name): %w", err)
+	}
+	return r, nil
+}
+
 func findProject(cmd *cobra.Command, env *Env) (project, error) {
 	if dir, _ := cmd.Flags().GetString("dir"); dir != "" {
 		abs, err := filepath.Abs(dir)

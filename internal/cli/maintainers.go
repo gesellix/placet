@@ -202,13 +202,11 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if repo == "" {
-				r, err := github.CurrentRepo()
-				if err != nil {
-					return fmt.Errorf("find the repository (or pass --repo owner/name): %w", err)
-				}
-				repo = r.String()
+			r, err := p.repo(repo)
+			if err != nil {
+				return err
 			}
+			repo = r.String()
 			gh, err := env.github()
 			if err != nil {
 				return err
@@ -233,6 +231,6 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&repo, "repo", "", "repository as owner/name (default: from the git remotes)")
+	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
 	return cmd
 }

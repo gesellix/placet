@@ -43,16 +43,6 @@ type Repo struct {
 
 func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
-// CurrentRepo finds the repository of the current directory from its git
-// remotes (or GH_REPO).
-func CurrentRepo() (Repo, error) {
-	r, err := repository.Current()
-	if err != nil {
-		return Repo{}, err
-	}
-	return Repo{Owner: r.Owner, Name: r.Name}, nil
-}
-
 // ParseRepo parses "owner/name".
 func ParseRepo(s string) (Repo, error) {
 	r, err := repository.Parse(s)

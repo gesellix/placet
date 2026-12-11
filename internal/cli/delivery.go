@@ -57,7 +57,7 @@ refs/release-it/<run>-<attempt>-<job>, which holds only the encrypted payload.`,
 			if err != nil {
 				return err
 			}
-			r, err := resolveRepo(repo)
+			r, err := p.repo(repo)
 			if err != nil {
 				return err
 			}
@@ -82,20 +82,9 @@ refs/release-it/<run>-<attempt>-<job>, which holds only the encrypted payload.`,
 	}
 	cmd.Flags().Int64Var(&runID, "run", 0, "the workflow run ID (default: the one waiting run)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before approving and delivering")
-	cmd.Flags().StringVar(&repo, "repo", "", "repository as owner/name (default: from the git remotes)")
+	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request and confirmation")
 	return cmd
-}
-
-func resolveRepo(repo string) (github.Repo, error) {
-	if repo != "" {
-		return github.ParseRepo(repo)
-	}
-	r, err := github.CurrentRepo()
-	if err != nil {
-		return github.Repo{}, fmt.Errorf("find the repository (or pass --repo owner/name): %w", err)
-	}
-	return r, nil
 }
 
 // boundGitHub binds the client to one repository for deliver.
