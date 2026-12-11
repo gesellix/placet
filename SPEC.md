@@ -1,117 +1,389 @@
-# Project Specification: Zero-Secret Release Broker (Go CLI + GitHub Actions)
+# release-it: Specification (draft v1)
 
-## 1. Context & Problem Statement
-* **Origin:** Inspired by the classic Bintray/Keybase release pattern where CI builds unsigned artifacts and maintainers review/sign out-of-band without ever storing GPG private keys or long-lived registry credentials in GitHub Secrets.
-* **Core Goal:** Enable a team of maintainers to trigger, review, sign, and approve releases to artifact registries (starting with **Gradle -> Maven Central Portal**, extensible to Go/GitHub Releases and future targets) with:
-  * **Zero long-lived secrets in GitHub** (no static GPG keys or static registry tokens in Repository/Environment Secrets).
-  * **Zero external vault infrastructure** (no HashiCorp Vault, AWS Secrets Manager, or Keybase servers).
-  * **Zero per-maintainer GPG setup** (maintainers authenticate and unlock signing material using only their existing GitHub SSH keys).
-  * **Low operational complexity** (single cross-platform Go binary + native GitHub Actions Environments).
+Status: draft, 2026-12-11. Replaces the first draft, which is kept unchanged
+in [docs/spec-v0.md](docs/spec-v0.md). Section 3 explains what changed and why.
+
+Statements marked **(unverified)** are assumptions that still need a source or
+a test before code depends on them.
 
 ---
 
-## 2. Functional & Security Requirements
+## 1. Problem
 
-### Security & Key Management
-1. **No Private Keys in CI:** The project's PGP signing private key never enters GitHub Actions.
-2. **SSH-Unlocked Shared Signing Vault (`signing-key.age`):**
-   * One shared project PGP private key is encrypted using `age` (`filippo.io/age/agessh`) against authorized maintainers' GitHub SSH public keys (`https://github.com/<username>.keys`).
-   * The encrypted `signing-key.age` file can be safely committed to the repository (e.g., `.github/release/signing-key.age`).
-   * At release time, the Go CLI decrypts `signing-key.age` **strictly in memory** via the maintainer's local `ssh-agent` (`SSH_AUTH_SOCK`, supporting YubiKey/1Password/Keychain) or `~/.ssh/id_ed25519` / `~/.ssh/id_rsa`.
-3. **Ephemeral Runner Keypair for Registry Secrets:**
-   * For registries lacking GitHub OIDC (such as **Sonatype Maven Central Portal**), the CI runner generates a one-time `age` keypair in RAM (`/dev/shm/ephemeral.key`) and exposes only the public key.
-   * The maintainer's Go CLI prompts for a short-lived/temporary registry token (`user:pass`), encrypts it with the runner's ephemeral public key (`secret.age`), and attaches it to the release staging area.
-   * Once approved/resumed, the runner decrypts `secret.age` in RAM, uploads the bundle, and exits (wiping RAM).
-4. **Team Membership & Authorization:**
-   * **Syncing Vault Access:** A `sync-team` command fetches authorized maintainers from the GitHub API (repo collaborators with `maintain`/`admin` roles or a configured GitHub Team), retrieves their SSH public keys from GitHub, and re-encrypts `signing-key.age`.
-   * **Approval Enforcement:** Workflow execution is gated by a **GitHub Environment** (`release-production`) with Required Reviewers enabled (or single-job pause action when sharing `/dev/shm` memory).
+Releasing software means signing artifacts and uploading them to registries
+and stores. Both steps need long-lived secrets: PGP keys, Android keystores,
+Apple certificates, App Store Connect API keys, registry tokens. The usual
+answer is to store them as GitHub Actions secrets. Then anyone who gets write
+access to a workflow, or compromises a dependency of an approved job, can
+exfiltrate them, and they stay there between releases.
 
-### Architecture & Extensibility
-1. **Cross-Platform Go CLI:** Distributed as a single static binary (`go install` / GoReleaser). Uses `github.com/cli/go-gh/v2` to piggyback on the maintainer's existing `gh auth login` session.
-2. **Pure-Go Cryptography:** Uses `filippo.io/age` (encryption) and `github.com/ProtonMail/gopenpgp/v3` (detached `.asc` PGP signatures) so maintainers do not need `gpg` or `age` CLIs installed locally.
-3. **Modular Package Layout (No Heavy Plugin System):**
-   * `internal/core`: Generic GitHub API interactions (downloading artifacts, draft release staging, approving pending deployments), SSH-based vault encryption/decryption, PGP signing, and ephemeral token encryption.
-   * `internal/target`: Lightweight Go `Target` interface for registry-specific rules (which files to sign, whether a one-time registry secret is needed).
+Some registries remove the upload secret entirely with OIDC-based "trusted
+publishing". Signing keys, Maven Central, the Apple stores, the Microsoft
+Store and Google Play (without a cloud service account) are not covered by
+that today.
 
----
+## 2. Goals and non-goals
 
-## 3. Proposed Architecture & Data Flow
+### Goals
 
-### Repository Layout
-```text
-release-broker/
-├── cmd/release-broker/
-│   └── main.go                  # CLI commands: init, sync-team, sign
-├── internal/
-│   ├── core/
-│   │   ├── github.go            # go-gh client: fetch run/draft release, upload assets, approve deployment
-│   │   ├── vault.go             # SSH key discovery + age encrypt/decrypt of PGP key in memory
-│   │   ├── signer.go            # Pure-Go detached armored PGP signing (.asc)
-│   │   └── bundle.go            # Zip extraction, checksum display, signature zip packing
-│   └── target/
-│       ├── target.go            # Target interface
-│       ├── mavencentral.go      # Iteration 1: Signs .jar/.pom/.module, prompts for Sonatype token
-│       └── githubrelease.go     # Iteration 2: Signs checksums.txt, no secret prompt (uses GITHUB_TOKEN)
-├── workflows/
-│   └── reusable-release.yml     # Reference GitHub Actions workflow (Build -> Pause -> Publish)
-├── go.mod
-└── go.sum
-```
+1. **No release secrets stored in GitHub.** Not as repository or environment
+   secrets, not as variables, not in plaintext anywhere in the repository.
+2. **Ephemeral use on the runner is allowed.** A secret may be present on the
+   runner for the duration of one approved job, and is removed explicitly at
+   the end.
+3. **Human approval per release.** A maintainer approves each release, and only
+   an approved run can receive secrets.
+4. **Post-quantum confidentiality for everything stored or transferred.**
+   Encrypted secrets may be committed to a public repository and must not be
+   a "harvest now, decrypt later" target.
+5. **No external vault infrastructure.** No HashiCorp Vault, cloud KMS or
+   hosted secret manager is required. (Targets may still use OIDC with a
+   vendor where the vendor offers it.)
+6. **One static Go binary** for maintainers and runners, no `gpg` or `age`
+   installation needed.
+7. **Several targets**: Maven Central, Android, Apple (iOS and macOS),
+   Microsoft Store, Google Play, GitHub Releases.
 
-### Target Interface (`internal/target/target.go`)
-```go
-package target
+### Non-goals
 
-type Target interface {
-	Name() string
-	ShouldSign(relPath string) bool
-	PromptSecret() ([]byte, error)
-}
-```
+- **Protecting secrets from the approved job itself.** Every step of the job
+  that receives a secret can read it, including build scripts and third-party
+  actions. This is the same exposure as GitHub secrets today. The gain is that
+  the secret is absent at all other times and from all other jobs.
+- **Hiding secrets from maintainers.** Maintainers can decrypt the vault.
+- **Replacing trusted publishing.** Where a registry accepts GitHub OIDC
+  directly, use that and keep no secret at all.
+- **Changing the signature formats** registries and stores require. Artifact
+  signatures stay classical (PGP, APK, Apple codesign) as long as the
+  receiving side requires them.
 
-### End-to-End Release Sequence (Iteration 1: Gradle -> Maven Central)
-1. **Prepare Phase (CI):**
-   * Runs `./gradlew publishAllPublicationsToStagingRepository` (outputs to `build/staging-deploy`).
-   * Zips `build/staging-deploy` -> `unsigned-bundle.zip`.
-   * Generates an ephemeral `age` keypair in `/dev/shm/ephemeral.key`, saving the public key to `ephemeral.pub`.
-   * Creates/updates a Draft GitHub Release for the tag and attaches `unsigned-bundle.zip` and `ephemeral.pub`.
-2. **Pause Gate:**
-   * Workflow pauses and notifies maintainers.
-3. **Maintainer Local Execution (`release-broker sign --run <id> --target mavencentral`):**
-   * Authenticates via `go-gh` (`gh` CLI session).
-   * Downloads `unsigned-bundle.zip` and `ephemeral.pub` from the Draft Release.
-   * Lists the archive contents and SHA-256 checksums for maintainer confirmation.
-   * Decrypts `.github/release/signing-key.age` in memory using `SSH_AUTH_SOCK` (or `~/.ssh/id_ed25519`).
-   * Generates detached `.asc` signatures for all `.jar`, `.pom`, `.module` files and packs them into `signatures.zip`.
-   * Prompts maintainer for temporary Maven Central Portal `username:password`, encrypts it with `ephemeral.pub` -> `secret.age`.
-   * Uploads `signatures.zip` and `secret.age` to the Draft Release and approves the workflow.
-4. **Publish Phase (CI Resumes):**
-   * Downloads `signatures.zip` and `secret.age` from the Draft Release.
-   * Merges `.asc` files into `build/staging-deploy` and zips into `final-bundle.zip`.
-   * Decrypts `secret.age` in RAM using `/dev/shm/ephemeral.key` and uploads `final-bundle.zip` to Sonatype Central Portal (`https://central.sonatype.com/api/v1/publisher/upload`).
-   * Publishes the GitHub Release and deletes temporary staging assets (`unsigned-bundle.zip`, `ephemeral.pub`, `secret.age`).
+## 3. How we got here (v0 to v1)
 
----
+The first draft ([docs/spec-v0.md](docs/spec-v0.md)) took its idea from the
+Bintray and Keybase era: CI builds unsigned artifacts, maintainers sign them
+on their own machines, and no private key ever enters CI. Its main points:
 
-## 4. Iteration 1 Scope & Implementation Plan
+- One shared project PGP key, encrypted with age to the maintainers' GitHub
+  SSH public keys (`https://github.com/<user>.keys`), committed as
+  `signing-key.age`. Maintainers need no extra key setup.
+- The maintainer's CLI downloads the unsigned bundle, signs locally with
+  detached `.asc` signatures, and uploads the signatures.
+- For registries without OIDC, the runner creates an ephemeral age keypair,
+  and the maintainer sends a short-lived registry token encrypted to it.
+- First target: Gradle to Maven Central.
 
-1. **Step 1 — Go Module & Dependencies:**
-   * Initialize Go module with `github.com/cli/go-gh/v2`, `filippo.io/age` (`agessh`), `github.com/ProtonMail/gopenpgp/v3`, and `github.com/spf13/cobra` (or stdlib `flag`).
-2. **Step 2 — Implement `internal/core/vault.go` & `signer.go`:**
-   * `EncryptForMaintainers(pgpPrivateKey []byte, githubUsers []string) ([]byte, error)`: Fetch `https://github.com/<user>.keys`, parse `ssh-ed25519` / `ssh-rsa` keys via `agessh.ParseRecipient`, encrypt into `.age` format.
-   * `DecryptWithLocalSSH(ageData []byte) ([]byte, error)`: Try `agessh.NewSSHAgentIdentity` via `SSH_AUTH_SOCK` first, then fallback to `~/.ssh/id_ed25519` and `~/.ssh/id_rsa`.
-   * `SignBytes(pgpPrivateKey []byte, data []byte) ([]byte, error)`: Generate ASCII-armored detached PGP signature using `gopenpgp`.
-3. **Step 3 — Implement CLI Commands (`init`, `sync-team`, `sign`):**
-   * `init`: Generates a new project PGP keypair (or imports an existing armored key), outputs the public key (for uploading to `keys.openpgp.org`), and writes `.github/release/signing-key.age`.
-   * `sync-team`: Queries `GET /repos/{owner}/{repo}/collaborators` (filtering `maintain`/`admin` permissions or optional `--team` slug) and re-encrypts `.github/release/signing-key.age`.
-   * `sign`: Executes the download -> verify -> in-memory sign -> encrypt ephemeral token -> upload -> approve flow.
-4. **Step 4 — Reference GitHub Actions Workflow & Gradle Snippet:**
-   * Create `workflows/reusable-release.yml` and a minimal `build.gradle.kts` `maven-publish` local staging configuration to test end-to-end against a test repository.
+These findings changed the design:
 
----
+1. **Laptop-side signing only fits detached signatures.** Maven needs
+   detached `.asc` files, which fits. Android (APK, AAB), iOS and macOS embed
+   the signature in the artifact, and the build tools sign during or right
+   after the build, often on a specific OS (Xcode on macOS for iOS). Signing on
+   the laptop would mean re-signing there with the platform tools, on the
+   maintainer's OS. The real requirement turned out to be "secrets are not
+   *stored* in GitHub", and ephemeral use on the runner is acceptable. So
+   signing stays where the build tools are, in CI, and the tool's job becomes
+   **delivering secrets into an approved run**.
+2. **SSH keys are not post-quantum.** age v1.4.0 deprecates SSH recipients,
+   because SSH keys are not post-quantum, and announces that later versions
+   will refuse to encrypt to non-PQ keys
+   ([age README](https://github.com/FiloSottile/age#readme)). OpenSSH has
+   post-quantum key exchange for transport only, no post-quantum key types yet
+   ([openssh.org/pq.html](https://www.openssh.org/pq.html)). A vault committed
+   to a public repository is exactly what a "harvest now, decrypt later"
+   attacker collects. So GitHub SSH keys can no longer be the maintainers'
+   encryption keys, and each maintainer creates a post-quantum age identity
+   once.
+3. **The ephemeral key cannot survive between jobs.** v0 noted that separate
+   jobs run on separate machines. In v1 the keypair is created by the job that
+   needs the secrets, after the Environment approval, so nothing has to
+   persist.
+4. **The runner's public key needs proof of origin.** Anyone with write
+   access could otherwise publish their own key and receive the secrets. v1
+   binds the key to the run with a GitHub OIDC ID token (section 6.3). The
+   same trick is used by OpenPubkey (section 4).
+5. **Maven Central tokens can expire, but nothing else.** Central Portal user
+   tokens can get an expiration when created in the portal UI. The docs
+   mention no scoping, no API to create tokens, and no OIDC or trusted
+   publishing
+   ([generate-portal-token](https://central.sonatype.org/publish/generate-portal-token/),
+   [publish-portal-api](https://central.sonatype.org/publish/publish-portal-api/)).
+   Delivering the token to the run is still worthwhile.
 
-## 5. Known Edge Cases & Design Guardrails
-* **GitHub SSH Key Types:** `https://github.com/<user>.keys` may contain `ecdsa-sha2-*` or `sk-ssh-*` keys that `agessh` does not support; filter and parse only supported `ssh-ed25519` and `ssh-rsa` lines, warning if a maintainer lacks a compatible key.
-* **Ephemeral Runner Memory Across Jobs:** Separate GitHub Actions jobs run on separate VMs, so `/dev/shm` does not persist across jobs. Either:
-  1. Keep Prepare and Publish in a **single job** using a pause action (e.g., `trstringer/manual-approval` or polling for `signatures.zip` on the Draft Release) so `/dev/shm/ephemeral.key` stays in RAM on the exact same VM, **OR**
-  2. Have the maintainer run the final `curl` upload directly from the Go CLI on their laptop (eliminating `ephemeral.key` and `secret.age` completely while still requiring GitHub Environment approval to finalize the GitHub Release).
+What stays from v0: age, maintainers approving each release through a GitHub
+Environment, the ephemeral runner keypair, a single Go binary, and
+piggybacking on the maintainer's `gh` login.
+
+## 4. Prior art
+
+Researched 2026-12-11. Each entry covers part of the problem; none covers PGP,
+Android and Apple signing plus store credentials without external
+infrastructure.
+
+| Approach | What it solves | Why it does not cover this problem |
+|---|---|---|
+| Trusted publishing (PyPI, npm, NuGet; crates.io and RubyGems **(unverified)**) | Upload without a stored token, via GitHub OIDC | Not offered by Maven Central, the Apple stores, the Microsoft Store or Google Play. Does not sign. |
+| Sigstore (cosign, Fulcio), GitHub artifact attestations, SLSA provenance | Keyless signatures and provenance tied to the workflow identity | Do not produce PGP, APK or Apple signatures. Maven Central validates Sigstore bundles but still requires PGP ([announcement](https://central.sonatype.org/news/20250128_sigstore_signature_validation_via_portal/)). |
+| Azure Artifact Signing (formerly Trusted Signing), SignPath Foundation | Keys stay in the vendor's HSM, OIDC or origin verification, per-release approval (SignPath) | Windows Authenticode signing. Not PGP, Android or Apple. |
+| Cloud KMS signing via workload identity federation | No key material on the runner | Needs cloud infrastructure. apksigner can use PKCS#11 keystores ([apksigner docs](https://developer.android.com/tools/apksigner)); PGP and Apple codesign with cloud KMS keys are impractical **(unverified)**. |
+| Secret managers with GitHub OIDC (HashiCorp Vault JWT auth, 1Password, Infisical and others) | Secrets released to runs that match OIDC claims, such as the environment | External vault infrastructure or a hosted service, which goal 5 excludes. |
+| fastlane match, SOPS, git-crypt | Encrypted secrets in git | CI still needs a long-lived decryption key or passphrase. |
+| Bintray and Keybase era (vendor-held keys, out-of-band signing) | Inspiration for v0 | Bintray shut down in 2021. |
+| [OpenPubkey](https://github.com/openpubkey/openpubkey) | Binds a workload's public key to a GitHub OIDC ID token through the `aud` claim | Binds signing keys and delivers no secrets. release-it uses the same binding idea for an encryption key (section 6.3). |
+
+No maintained tool was found that delivers secrets from a maintainer into an
+approved, running CI job through an ephemeral key bound to that run.
+
+Product and project names in this document are trademarks or names of their
+respective owners. They are mentioned only to identify and compare
+approaches; release-it is not affiliated with or endorsed by any of them.
+
+## 5. Architecture
+
+### 5.1 Roles
+
+- **Maintainer**: runs `release-it` locally, approves releases, holds a
+  post-quantum age identity.
+- **Runner**: a GitHub Actions job that declares an Environment, runs
+  `release-it receive`, uses the secrets, and runs `release-it cleanup`.
+- **GitHub**: issues OIDC ID tokens, enforces Environment approval, and
+  carries the exchanged public key and ciphertext. It never sees plaintext.
+
+### 5.2 Where secrets come from (maintainer side)
+
+Delivery does not care where the maintainer's CLI gets a secret from. Two
+kinds of sources:
+
+- **Team vault** (`.release-it/vault/`, committed): secrets encrypted with age
+  to the post-quantum recipients of all maintainers. Any maintainer can
+  release without passing secrets around. Needed as soon as more than one
+  person releases.
+- **Local sources** on the maintainer's machine: a file, an environment
+  variable, or the output of a command (for example a password manager CLI).
+  Nothing is committed to the repository, so there is no ciphertext to
+  harvest. Enough for a project with a single releasing maintainer.
+
+The vault is therefore optional: a project can start with local sources and
+add a vault when a second maintainer joins (section 10).
+
+### 5.3 Release flow
+
+1. **Trigger.** A tag or a manual dispatch starts the release workflow.
+   Jobs that need no secrets (build, test, unsigned packaging) run as usual.
+2. **Approval.** The job that needs secrets declares
+   `environment: <name>` with required reviewers. GitHub holds it until a
+   maintainer approves. `release-it deliver --run <id>` can approve the pending
+   deployment itself.
+3. **Runner key.** The job starts, runs `release-it receive`, which:
+   - creates a post-quantum age keypair in memory,
+   - requests an OIDC ID token with
+     `aud = "release-it:" + sha256(recipient)`,
+   - publishes the recipient and the ID token on the exchange channel
+     (section 7),
+   - waits for the encrypted payload, with a timeout.
+4. **Delivery.** `release-it deliver` on the maintainer's machine:
+   - waits for the recipient and ID token of that run,
+   - verifies the token (section 6.3),
+   - collects the secrets the workflow asks for, from the vault or local
+     sources,
+   - encrypts them into one payload to the runner's recipient,
+   - publishes the payload on the exchange channel.
+5. **Use.** The runner decrypts the payload, masks every value in the log,
+   writes the secrets to a memory-backed location with owner-only permissions,
+   and exports their paths. The following steps sign and upload.
+6. **Cleanup.** `release-it cleanup` in an `if: always()` step deletes the
+   secret files, the keychain or keystore copies the job created, and the
+   exchange artifacts.
+
+## 6. Cryptography and trust
+
+### 6.1 Algorithms
+
+- age v1.4 or newer, hybrid post-quantum recipients only (`age1pq1…`,
+  ML-KEM-768 + X25519, `filippo.io/age` `HybridRecipient` and
+  `HybridIdentity`). No X25519-only, SSH or plugin recipients. age itself
+  allows a post-quantum recipient only together with other post-quantum
+  recipients.
+- Artifact signatures stay what registries require. PGP signatures are made
+  with `github.com/ProtonMail/gopenpgp/v3` where release-it signs itself.
+
+### 6.2 Maintainer identities
+
+- `release-it keygen` creates an age post-quantum identity. Storage, to
+  decide: a passphrase-encrypted file (age scrypt, symmetric and therefore not
+  weakened by quantum computers in a practical sense), or the OS keychain.
+- No hardware-backed post-quantum age identity is known so far (for example,
+  age-plugin-yubikey uses classical P-256) **(unverified)**.
+- The repository lists the maintainers in `.release-it/maintainers`: GitHub
+  login and age recipient per line. Changes go through a reviewed pull
+  request; a CODEOWNERS entry for `.release-it/` is recommended.
+- `release-it maintainers add/remove` updates the list and re-encrypts the
+  vault. It can cross-check that each listed login has `maintain` or `admin`
+  permission on the repository.
+
+### 6.3 Binding the runner key to the run
+
+The GitHub OIDC ID token lets the workload choose the audience, and the
+token carries claims about the run
+([GitHub docs](https://docs.github.com/en/actions/reference/security/oidc)).
+The runner requests it with
+`aud = "release-it:" + hex(sha256(recipient))`. `release-it deliver`
+accepts the recipient only if:
+
+- the token signature verifies against GitHub's JWKS, `iss` is
+  `https://token.actions.githubusercontent.com`, and the token has not
+  expired,
+- `aud` matches the hash of the published recipient,
+- `repository_id` matches the repository (IDs, not names, so a renamed or
+  recreated repository does not match),
+- `run_id` and `run_attempt` match the run the maintainer approved,
+- `environment` matches the configured Environment,
+- `workflow_ref` or `job_workflow_ref` matches the configured workflow file,
+  and `ref` is the expected tag or branch.
+
+The token signature is classical (RS256). That is acceptable: forging it
+requires breaking the key while the token is valid (minutes), and there is
+nothing stored for later decryption. Confidentiality comes from the
+post-quantum age recipient.
+
+The payload also carries the run ID and attempt it was made for, and the
+runner rejects a payload for another run.
+
+## 7. Exchange channel (open)
+
+The runner must publish its recipient and ID token, and the maintainer must
+publish the payload, somewhere both can reach with their own GitHub
+credentials. Candidates:
+
+| Channel | For | Against |
+|---|---|---|
+| Draft release assets | Releases often have a draft release already; both sides can read and write with `contents: write` | Needs a release, which a manual test run may not have |
+| A temporary git ref (for example `refs/release-it/<run_id>`) written through the API | Works without a release | Writes to the repository; cleanup needed |
+| Issue or pull request comments | Works without a release | Visible, noisy; payload size limits |
+
+Everything exchanged is either public by nature (recipient, ID token) or
+encrypted to the runner's ephemeral post-quantum key. The channel is chosen
+during the delivery implementation.
+
+## 8. Runner hygiene
+
+- Secrets live in memory-backed storage: `/dev/shm` on Linux. On macOS
+  runners: a RAM disk or `RUNNER_TEMP`, to decide.
+- Files are created with mode `0600` in a directory with mode `0700`.
+- Every secret value is registered with `::add-mask::` before use. GitHub
+  masks its own secrets automatically; delivered secrets are not masked
+  unless release-it does it.
+- Secret paths are exported only to the steps that need them; the workflow
+  examples pass them per step, never job-wide.
+- `release-it cleanup` runs in an `if: always()` step. Hosted runners are
+  discarded after the job, which is the actual guarantee; explicit cleanup
+  covers mistakes and self-hosted runners.
+- Actions in the receiving job are pinned to commit SHAs, and network tools
+  are installed before secrets are received.
+
+## 9. Targets
+
+A target describes which secrets a job needs and, optionally, provides
+helper commands. First version: targets are documented workflow recipes plus
+named secret sets; Go code only where release-it does the work itself.
+
+| Target | Secrets delivered | Notes |
+|---|---|---|
+| Maven Central | PGP key, Central Portal user token (created with an expiry) | Signing with gopenpgp, in CI or later on the maintainer's machine (detached signatures allow both). |
+| Android | Keystore, its password | Signs during the build or with apksigner afterwards. |
+| Apple (iOS, macOS) | Distribution or Developer ID certificate (P12) and password, provisioning profile, App Store Connect API key | App Store Connect JWTs are valid for at most 20 minutes ([Apple docs](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests)); notarization can take longer, so the API key itself is delivered. macOS runner storage is open (section 8). |
+| Microsoft Store | Entra client secret (if automated) | The Store signs the package, no signing key needed. Federated credentials instead of a secret: documented for Entra in general, not for the Store submission tooling **(unverified)**. |
+| Google Play | Upload keystore and password; service account key only if workload identity federation does not work | Workload identity federation with service account impersonation is common practice **(unverified)**; then no upload credential is delivered. |
+| GitHub Releases | None | Uses the job's `GITHUB_TOKEN`. |
+
+## 10. Migration and setup
+
+Two situations matter: a fresh project, and a project that already keeps its
+release secrets in GitHub. The mechanisms for both, and for changing
+release-it's own formats, must exist and be tested before the first public
+release.
+
+### 10.1 Fresh project
+
+1. Each maintainer runs `release-it keygen`.
+2. `release-it init` creates `.release-it/` with the maintainer list and the
+   configuration (Environment name, workflow file).
+3. Optionally `release-it vault add <name>` for each secret, or configure
+   local sources.
+4. Add the `receive` and `cleanup` steps to the workflow and set required
+   reviewers on the Environment.
+
+### 10.2 Existing project with GitHub secrets
+
+GitHub secrets cannot be read back, so they are re-added from the original
+files:
+
+1. Set up as in 10.1, adding each secret from its original file.
+2. Switch one job at a time to `release-it receive`.
+3. Run a release (or a dry run) and check the result.
+4. Delete the GitHub secrets of that job. Until then the old path keeps
+   working, so the switch can be reverted.
+
+### 10.3 release-it's own formats
+
+- The vault, the maintainer list, the payload and the configuration each
+  carry a format version.
+- Newer versions of release-it read older formats, and `release-it vault
+  rekey` rewrites the vault in the current format (also needed after changing
+  algorithms or after removing a maintainer).
+- Tests keep fixtures of every released format version.
+
+### 10.4 From local sources to a team vault
+
+`release-it vault add` takes a secret from a local source, so moving to a
+vault is one command per secret, followed by adding the other maintainers.
+
+## 11. Risks and limits
+
+- **Removed maintainers keep what they decrypted.** Revoking access means
+  rotating the secrets, not only re-encrypting the vault.
+- **A compromised step in the receiving job** can read the secrets during
+  that run (non-goal, section 2). Keep that job small.
+- **GitHub is the root of trust** for approval and run identity (OIDC). A
+  compromise of GitHub's OIDC signing keys would let an attacker obtain
+  secrets during a release.
+- **A compromised maintainer machine** exposes the maintainer's identity and,
+  with it, the vault.
+- **Availability.** A maintainer must be online while the job waits for the
+  payload. The job times out and fails without secrets otherwise.
+
+## 12. CLI (draft)
+
+| Command | Side | Purpose |
+|---|---|---|
+| `keygen` | maintainer | Create a post-quantum age identity |
+| `init` | maintainer | Create `.release-it/` |
+| `maintainers add/remove/list` | maintainer | Edit the maintainer list, re-encrypt the vault |
+| `vault add/remove/list/rekey` | maintainer | Edit the team vault |
+| `deliver --run <id>` | maintainer | Approve, verify the runner key, send the payload |
+| `receive` | runner | Create the key, publish it with the ID token, wait, decrypt, mask |
+| `cleanup` | runner | Remove secrets and exchange artifacts |
+
+Go module `github.com/gesellix/release-it`, `cobra` for the CLI,
+`github.com/cli/go-gh/v2` for GitHub access with the maintainer's `gh` login.
+
+## 13. Iteration plan
+
+1. Core: module, maintainer identities, vault, `keygen`, `init`,
+   `maintainers`, `vault`. Unit tests without network.
+2. Delivery: `receive`, `deliver`, `cleanup`, OIDC verification, exchange
+   channel, a reusable workflow snippet.
+3. First real use: an Android release job (Linux runner, keystore and
+   password).
+4. Apple jobs (iOS, macOS).
+5. Maven Central (PGP signing, Central Portal token).
+6. Research: OIDC for Google Play and the Microsoft Store.
+
+## 14. Open questions
+
+- Exchange channel (section 7).
+- Storage of maintainer identities: passphrase file, OS keychain, or both.
+- macOS runner storage for secrets (section 8).
+- The project name: "release-it" is already taken by an established release
+  tool on npm ([release-it/release-it](https://github.com/release-it/release-it),
+  version 21.2.0 on 2026-12-11). A different name avoids confusion before the
+  first public release.
