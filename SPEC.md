@@ -244,6 +244,8 @@ jobs:
 
 Until release-it publishes binaries, the `receive` action builds release-it
 from its own source at the pinned commit.
+[`.github/workflows/delivery-test.yml`](.github/workflows/delivery-test.yml)
+is a complete example that runs a delivery of two dummy secrets.
 
 ## 6. Cryptography and trust
 

@@ -1,12 +1,20 @@
-# Tries a real delivery with the receive and cleanup actions of this
-# commit ("$/" resolves to the running commit, without a checkout). Run
-# "release-it deliver" while the job waits. The secrets are dummies; the job
-# prints only their names, sizes and SHA-256 sums.
+# A real delivery with the receive and cleanup actions of the running commit
+# ("$/" resolves to it, without a checkout), and a reference for workflows
+# that receive secrets. Start it by hand, then run "release-it deliver" while
+# the job waits. The secrets are dummies; the job prints only their names,
+# sizes and SHA-256 sums.
+#
+# The matching profile in .release-it/delivery:
+#
+#   [test]
+#   workflow:    .github/workflows/delivery-test.yml
+#   job:         receive
+#   environment: release-it-test
+#   ref:         refs/heads/main
+#   secrets:     test-text test-binary
 name: Delivery test
 
 on:
-  push:
-    branches: [delivery-test]
   workflow_dispatch:
 
 permissions: {}
