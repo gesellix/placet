@@ -170,16 +170,21 @@ add a vault when a second maintainer joins (section 10).
 1. **Trigger.** A tag or a manual dispatch starts the release workflow.
    Jobs that need no secrets (build, test, unsigned packaging) run as usual.
 2. **Approval.** The job that needs secrets declares
-   `environment: <name>` with required reviewers. GitHub holds it until a
-   maintainer approves. `release-it deliver --run <id>` can approve the pending
-   deployment itself.
-3. **Runner key.** The job starts, runs `release-it receive`, which:
-   - creates a post-quantum age keypair in memory,
+   `environment: <name>`. With required reviewers on the Environment, GitHub
+   holds the job until a maintainer approves, and
+   `release-it deliver --run <id>` can approve the pending deployment itself.
+   Without them (required reviewers on private repositories depend on the
+   GitHub plan), the job starts right away and waits for a delivery: running
+   `deliver` is then the approval, since no secret reaches the job without
+   it. The `environment` claim is in the OIDC token either way.
+3. **Runner key.** The job starts and runs the `receive` composite action
+   (section 7), which:
+   - creates a post-quantum age keypair (`release-it receive prepare`),
    - requests an OIDC ID token with
      `aud = "release-it:" + sha256(recipient)`,
-   - publishes the recipient and the ID token on the exchange channel
-     (section 7),
-   - waits for the encrypted payload, with a timeout.
+   - uploads the recipient and the ID token as a workflow artifact,
+   - waits for the encrypted payload with a timeout
+     (`release-it receive wait`).
 4. **Delivery.** `release-it deliver` on the maintainer's machine:
    - waits for the recipient and ID token of that run,
    - verifies the token (section 6.3),
@@ -191,8 +196,9 @@ add a vault when a second maintainer joins (section 10).
    writes the secrets to a memory-backed location with owner-only permissions,
    and exports their paths. The following steps sign and upload.
 6. **Cleanup.** `release-it cleanup` in an `if: always()` step deletes the
-   secret files, the keychain or keystore copies the job created, and the
-   exchange artifacts.
+   secret files, the ephemeral key, and the keychain or keystore copies the
+   job created. `deliver` deletes the payload ref after the acknowledgement;
+   the request and acknowledgement artifacts expire after a day.
 
 ## 6. Cryptography and trust
 
@@ -229,46 +235,89 @@ The runner requests it with
 `aud = "release-it:" + hex(sha256(recipient))`. `release-it deliver`
 accepts the recipient only if:
 
-- the token signature verifies against GitHub's JWKS, `iss` is
-  `https://token.actions.githubusercontent.com`, and the token has not
-  expired,
+- the token signature verifies against GitHub's JWKS, and `iss` is
+  `https://token.actions.githubusercontent.com`,
 - `aud` matches the hash of the published recipient,
 - `repository_id` matches the repository (IDs, not names, so a renamed or
   recreated repository does not match),
-- `run_id` and `run_attempt` match the run the maintainer approved,
+- `run_id` and `run_attempt` match the run the maintainer delivers to,
 - `environment` matches the configured Environment,
 - `workflow_ref` or `job_workflow_ref` matches the configured workflow file,
-  and `ref` is the expected tag or branch.
+  `ref` is the expected tag or branch, and `ref_type` fits it,
+- the token is not expired, **or** the GitHub API reports this run and
+  attempt as still in progress (see below).
+
+The tokens are valid for 5 minutes (`exp - iat` = 300 s, observed in the
+spike), and a maintainer may come later than that. An expired token is
+accepted while its run and attempt are still in progress. Expiry protects
+against reusing a stolen token; here a token only states that a run holds a
+public key, and the matching private key never leaves that run. Whoever
+reuses the token cannot decrypt what is sent to that key. A fresh token per
+few minutes would avoid the exception, but the composite action (section 7)
+uploads the request once.
+
+`workflow_sha` names the exact commit of the workflow; `deliver` shows it.
 
 The token signature is classical (RS256). That is acceptable: forging it
-requires breaking the key while the token is valid (minutes), and there is
+requires breaking GitHub's signing key while the run waits, and there is
 nothing stored for later decryption. Confidentiality comes from the
 post-quantum age recipient.
 
 The payload also carries the run ID and attempt it was made for, and the
 runner rejects a payload for another run.
 
-## 7. Exchange channel (open)
+## 7. Exchange channel
 
-The runner must publish its recipient and ID token, and the maintainer must
-publish the payload, somewhere both can reach with their own GitHub
-credentials. Candidates:
+The runner publishes its recipient and ID token, the maintainer publishes
+the payload, each with the credentials they already have: the job's
+`GITHUB_TOKEN`, and the maintainer's `gh` login. The main criterion is what
+the receiving job must be allowed to do, since it holds the secrets.
 
-| Channel | For | Against |
-|---|---|---|
-| Draft release assets | Releases often have a draft release already; both sides can read and write with `contents: write` | Needs a release, which a manual test run may not have |
-| A temporary git ref (for example `refs/release-it/<run_id>`) written through the API | Works without a release | Writes to the repository; cleanup needed |
-| Issue or pull request comments | Works without a release | Visible, noisy; payload size limits |
+**Decided (spike, 2026-12-12): split by direction.**
+
+- **Runner to maintainer: a workflow artifact** (`release-it-request-<job>`).
+  Uploading needs no repository permission. The maintainer downloads it
+  through the REST API while the run is still in progress (observed: one
+  second after the upload).
+- **Maintainer to runner: a temporary ref pointing at a blob**,
+  `refs/release-it/<run_id>-<run_attempt>-<job>`, written through the REST
+  API with the maintainer's `gh` login. The API accepts a ref to a blob
+  directly, no commit needed. The job reads it with `contents: read`.
+- **Acknowledgement and cleanup:** the runner uploads a second artifact
+  after reading the payload, and `deliver` then deletes the ref. The job
+  needs no write permission at all: `contents: read` and `id-token: write`.
+
+The CLI cannot upload artifacts: the `gh` CLI only downloads them, and the
+REST API has no upload. Uploading works only from inside a job, through the
+internal runtime API behind `actions/upload-artifact`. So `receive` is a
+**composite action** with three steps: `release-it receive prepare` (key and
+token), `actions/upload-artifact` (the request), `release-it receive wait`
+(payload). Between the first and the last step the ephemeral private key is
+kept in a `0600` file in memory-backed storage (section 8), where the
+delivered secrets go next anyway. Reimplementing the internal artifact API in
+Go would keep the key in one process, but depend on an undocumented API.
+
+Rejected alternatives:
+
+| Channel | Why not |
+|---|---|
+| Draft release assets | The job needs `contents: write` (read-only tokens cannot see drafts); needs a release |
+| A ref for the request as well | The job needs `contents: write`: a compromised signing step could push branches and tags |
+| Issue comments for the request | Needs `issues: write` and a dedicated issue; acceptable, but more GitHub mechanics |
+| A live connection (VPN, SSH relay, rendezvous server) | Both ends are behind NAT, so it needs a relay service, a new party to trust and to depend on |
 
 Everything exchanged is either public by nature (recipient, ID token) or
-encrypted to the runner's ephemeral post-quantum key. The channel is chosen
-during the delivery implementation.
+encrypted to the runner's ephemeral post-quantum key. The payload ref is
+visible to everyone who can read the repository until it is deleted.
 
 ## 8. Runner hygiene
 
 - Secrets live in memory-backed storage: `/dev/shm` on Linux. On macOS
   runners: a RAM disk or `RUNNER_TEMP`, to decide.
-- Files are created with mode `0600` in a directory with mode `0700`.
+- Files are created with mode `0600` in a directory with mode `0700`. This
+  includes the ephemeral private key between `receive prepare` and
+  `receive wait` (section 7).
+- The receiving job needs only `contents: read` and `id-token: write`.
 - Every secret value is registered with `::add-mask::` before use. GitHub
   masks its own secrets automatically; delivered secrets are not masked
   unless release-it does it.
@@ -309,8 +358,8 @@ release.
    configuration (Environment name, workflow file).
 3. Optionally `release-it vault add <name>` for each secret, or configure
    local sources.
-4. Add the `receive` and `cleanup` steps to the workflow and set required
-   reviewers on the Environment.
+4. Add the `receive` action and the `cleanup` step to the workflow, and set
+   required reviewers on the Environment where the GitHub plan offers them.
 
 ### 10.2 Existing project with GitHub secrets
 
@@ -357,6 +406,13 @@ vault is one command per secret, followed by adding the other maintainers.
   with it, the vault.
 - **Availability.** A maintainer must be online while the job waits for the
   payload. The job times out and fails without secrets otherwise.
+- **`deliver` writes to the repository with the maintainer's `gh` login**
+  (creating and deleting the payload ref, approving deployments). That is an
+  API write over HTTPS, independent of how the maintainer pushes code. The
+  ref holds only ciphertext and lives for the duration of one delivery.
+- **Without required reviewers** (private repositories on some GitHub plans),
+  every run of the workflow starts the receiving job, which waits until its
+  timeout if nobody delivers. The approval is the delivery itself.
 
 ## 12. CLI (draft)
 
@@ -366,9 +422,13 @@ vault is one command per secret, followed by adding the other maintainers.
 | `init` | maintainer | Create `.release-it/` |
 | `maintainers add/remove/list` | maintainer | Edit the maintainer list, re-encrypt the vault |
 | `vault add/remove/list/rekey` | maintainer | Edit the team vault |
-| `deliver --run <id>` | maintainer | Approve, verify the runner key, send the payload |
-| `receive` | runner | Create the key, publish it with the ID token, wait, decrypt, mask |
-| `cleanup` | runner | Remove secrets and exchange artifacts |
+| `deliver [--run <id>]` | maintainer | Approve (if required), verify the runner key, send the payload, delete the ref |
+| `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
+| `receive wait` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |
+| `cleanup` | runner | Remove secrets and the ephemeral key |
+
+On the runner, `receive prepare` and `receive wait` are wrapped in a
+composite action together with `actions/upload-artifact` (section 7).
 
 Go module `github.com/gesellix/release-it`, `cobra` for the CLI,
 `github.com/cli/go-gh/v2` for GitHub access with the maintainer's `gh` login.
@@ -387,7 +447,6 @@ Go module `github.com/gesellix/release-it`, `cobra` for the CLI,
 
 ## 14. Open questions
 
-- Exchange channel (section 7).
 - Storage of maintainer identities: passphrase file, OS keychain, or both.
 - macOS runner storage for secrets (section 8).
 - The project name: "release-it" is already taken by an established release
