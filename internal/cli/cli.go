@@ -1,0 +1,132 @@
+// Package cli implements the release-it command line.
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/spf13/cobra"
+
+	"github.com/gesellix/release-it/internal/identity"
+	"github.com/gesellix/release-it/internal/maintainers"
+	"github.com/gesellix/release-it/internal/vault"
+)
+
+// ConfigDir is the directory release-it keeps in a repository.
+const ConfigDir = ".release-it"
+
+// Prompter asks the user for secret input without echoing it.
+type Prompter interface {
+	ReadSecret(prompt string) (string, error)
+}
+
+// GitHub is the part of the GitHub API the commands use.
+type GitHub interface {
+	CurrentLogin() (string, error)
+	Role(repo, login string) (string, error)
+}
+
+// Env carries everything the commands touch outside of their arguments, so
+// tests can replace it.
+type Env struct {
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Prompter Prompter
+	// GitHub is created lazily; nil means "use the gh login".
+	GitHub func() (GitHub, error)
+	// Identity returns the identity paths; nil means identity.DefaultPaths.
+	Identity func() (identity.Paths, error)
+	// Getwd returns the working directory; nil means os.Getwd.
+	Getwd func() (string, error)
+}
+
+func (e *Env) identityPaths() (identity.Paths, error) {
+	if e.Identity != nil {
+		return e.Identity()
+	}
+	return identity.DefaultPaths()
+}
+
+func (e *Env) getwd() (string, error) {
+	if e.Getwd != nil {
+		return e.Getwd()
+	}
+	return os.Getwd()
+}
+
+// NewRootCommand builds the command tree.
+func NewRootCommand(env *Env) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "release-it",
+		Short:         "Deliver release secrets into approved CI runs, without storing them in GitHub",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.SetIn(env.Stdin)
+	root.SetOut(env.Stdout)
+	root.SetErr(env.Stderr)
+	root.PersistentFlags().String("dir", "", "repository directory (default: the nearest directory with "+ConfigDir+")")
+
+	root.AddCommand(
+		newKeygenCommand(env),
+		newRecipientCommand(env),
+		newInitCommand(env),
+		newMaintainersCommand(env),
+		newVaultCommand(env),
+	)
+	return root
+}
+
+// project is a repository that release-it is set up in.
+type project struct {
+	root string
+}
+
+func (p project) configDir() string       { return filepath.Join(p.root, ConfigDir) }
+func (p project) maintainersPath() string { return filepath.Join(p.configDir(), "maintainers") }
+func (p project) vault() *vault.Vault     { return vault.New(filepath.Join(p.configDir(), "vault")) }
+
+func (p project) maintainers() (*maintainers.List, error) {
+	l, err := maintainers.Load(p.maintainersPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no %s (run release-it init)", p.maintainersPath())
+	}
+	return l, err
+}
+
+// findProject uses --dir, or walks up from the working directory to the
+// first directory that holds .release-it.
+func findProject(cmd *cobra.Command, env *Env) (project, error) {
+	if dir, _ := cmd.Flags().GetString("dir"); dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return project{}, err
+		}
+		return project{root: abs}, nil
+	}
+	wd, err := env.getwd()
+	if err != nil {
+		return project{}, err
+	}
+	for d := wd; ; {
+		if fi, err := os.Stat(filepath.Join(d, ConfigDir)); err == nil && fi.IsDir() {
+			return project{root: d}, nil
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return project{}, fmt.Errorf("no %s directory in %s or above (run release-it init, or pass --dir)", ConfigDir, wd)
+		}
+		d = parent
+	}
+}
+
+func (e *Env) github() (GitHub, error) {
+	if e.GitHub != nil {
+		return e.GitHub()
+	}
+	return newGHClient()
+}
