@@ -17,19 +17,22 @@ func newIdentity(t *testing.T) *age.HybridIdentity {
 	return id
 }
 
+const plainPassword = "recognisable-test-password\n"
+
 var binding = Binding{RunID: "100", RunAttempt: "1", Job: "sign"}
 
 func TestSealOpen(t *testing.T) {
 	id := newIdentity(t)
 	p := Payload{Binding: binding, Secrets: map[string][]byte{
 		"android-upload-keystore":          {0x00, 0xff, 0x10},
-		"android-upload-keystore-password": []byte("pw\n"),
+		"android-upload-keystore-password": []byte(plainPassword),
 	}}
 	ct, err := Seal(p, id.Recipient().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(ct, []byte("pw")) || !bytes.Contains(ct, []byte("mlkem768x25519")) {
+	// Long enough that random ciphertext cannot contain it by chance.
+	if bytes.Contains(ct, []byte(plainPassword)) || !bytes.Contains(ct, []byte("mlkem768x25519")) {
 		t.Fatal("ciphertext looks wrong")
 	}
 	got, err := Open(ct, id, binding)
