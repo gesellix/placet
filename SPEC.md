@@ -341,6 +341,13 @@ vault is one command per secret, followed by adding the other maintainers.
 
 - **Removed maintainers keep what they decrypted.** Revoking access means
   rotating the secrets, not only re-encrypting the vault.
+- **Vault entries are not authenticated.** age encrypts to public keys and
+  does not prove who encrypted. Anyone who can change the repository can
+  replace a vault entry with a value of their own (for example their own
+  signing key), and every maintainer can still decrypt it. Reviewed pull
+  requests and a CODEOWNERS entry for `.release-it/` are the protection.
+  Signed vault entries are a possible later addition. Each entry does carry
+  its name, so a file renamed to another secret's name is rejected.
 - **A compromised step in the receiving job** can read the secrets during
   that run (non-goal, section 2). Keep that job small.
 - **GitHub is the root of trust** for approval and run identity (OIDC). A
