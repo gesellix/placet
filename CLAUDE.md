@@ -51,6 +51,15 @@ CI uses the same ones. Keep both places in step when changing a version.
   add SSH, X25519-only or plugin recipients (see SPEC.md section 3). Code
   that must use a deprecated classical key (a test that checks rejection)
   says why in its `nolint` comment.
+- **Everything the user runs is built in.** release-it must not need `gh`,
+  `jq`, `curl`, `base64`, `unzip`, `gpg`, `age` or other tools on the
+  maintainer's machine or the runner: GitHub API calls go through go-gh
+  (with the `gh` login or `GITHUB_TOKEN`, not the `gh` binary), archives,
+  hashes, encodings and JWTs through the standard library. This avoids
+  missing tools and platform differences (macOS `base64` rejects unpadded
+  base64url, for example). The one exception is `actions/upload-artifact` in
+  the `receive` composite action, since artifacts cannot be uploaded through
+  the public API.
 - **Never print or log secret values**, in commands, errors or tests. Print
   names and sizes.
 - **File formats carry a version** (maintainers file, vault entries). Newer
