@@ -32,8 +32,14 @@ func NewClientWithToken(token string) (*Client, error) {
 	return &Client{rest: rest}, nil
 }
 
+// repoPath builds "repos/<owner>/<name>" and, if format is not empty,
+// "/<path>" (GitHub answers 404 to a trailing slash).
 func repoPath(repo Repo, format string, args ...any) string {
-	return fmt.Sprintf("repos/%s/%s/", url.PathEscape(repo.Owner), url.PathEscape(repo.Name)) + fmt.Sprintf(format, args...)
+	base := fmt.Sprintf("repos/%s/%s", url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
+	if format == "" {
+		return base
+	}
+	return base + "/" + fmt.Sprintf(format, args...)
 }
 
 // RepoID returns the repository's numeric ID, which survives renames.
