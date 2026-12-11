@@ -1,0 +1,12 @@
+# Changes to these paths need a review by the code owners, once branch
+# protection requires it.
+
+# Default for everything.
+* @gesellix
+
+# The maintainer list and the vault: anyone who can write here could replace
+# a vault entry (see SECURITY.md, "Known limitations").
+/.release-it/ @gesellix
+
+# Workflows and their pinned tools decide what runs with which permissions.
+/.github/ @gesellix

@@ -40,3 +40,8 @@ release-it maintainers check                      # maintain/admin role on GitHu
 Commit `.release-it/` and change it only through reviewed pull requests: anyone
 who can write to the repository can encrypt a value to the maintainers' public
 keys, and age does not show who did.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as
+described in [SECURITY.md](SECURITY.md).
