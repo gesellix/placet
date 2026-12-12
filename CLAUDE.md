@@ -126,6 +126,24 @@ This repository will be public. Never commit:
 If you find any of this in the tree, stop, tell the maintainer, and propose a
 remediation before continuing.
 
+### This repository's own `.release-it/`
+
+Committing `.release-it/` (maintainers, delivery profiles, the encrypted
+vault) is how release-it is meant to be used; see
+[docs/guide.md](docs/guide.md), sections 3 to 5. This repository does that
+too, as a working example for `.github/workflows/delivery-test.yml`. It is
+not a violation of the rules above, under these conditions:
+
+- The vault holds **test values only** (`test-text`, `test-binary`), used
+  nowhere else. release-it itself needs no release secrets.
+- The maintainer keys there are test keys; they may be dropped and replaced
+  at any time (then: new identity, `maintainers add --replace`, re-add the
+  test values).
+- Changes go through reviewed pull requests, like in any repository that
+  uses release-it.
+- Never add a real secret to it. Format changes migrate it like users'
+  data (`keygen --upgrade`, `vault rekey`), not by rewriting the files.
+
 ## Disclaimers
 
 Product and project names in the documentation are trademarks or names of
