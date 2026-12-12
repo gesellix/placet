@@ -30,8 +30,8 @@ make semgrep        # Semgrep security rules
 - Never print secret values, in commands or in tests.
 - File formats carry a version. A format change keeps reading the older
   versions, with a test for each.
-- Update the documentation (README, SPEC.md, command help) together with the
-  behaviour it describes.
+- Update the documentation (README, `docs/`, SPEC.md, command help) together
+  with the behaviour it describes.
 - Commit messages: a short subject in the imperative that says what changes,
   and a body explaining why when that is not obvious.
 - One topic per pull request.
