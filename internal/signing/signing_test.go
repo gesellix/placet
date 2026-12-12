@@ -63,15 +63,15 @@ func TestEncodings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.Equal(k.Public()) || !strings.HasPrefix(p.String(), "release-it-sig1:") {
+	if !p.Equal(k.Public()) || !strings.HasPrefix(p.String(), "placet-sig1:") {
 		t.Fatal("public key does not round-trip")
 	}
-	for _, bad := range []string{"", "release-it-sig1:", "release-it-sig1:!!", "age1pq1abc", "release-it-sig1:" + strings.Repeat("A", 40)} {
+	for _, bad := range []string{"", "placet-sig1:", "placet-sig1:!!", "age1pq1abc", "placet-sig1:" + strings.Repeat("A", 40)} {
 		if _, err := ParsePublicKey(bad); err == nil {
 			t.Errorf("public key %q accepted", bad)
 		}
 	}
-	for _, bad := range []string{"", "RELEASE-IT-SIG-SECRET-1:", "RELEASE-IT-SIG-SECRET-1:AAAA", k.Public().String()} {
+	for _, bad := range []string{"", "PLACET-SIG-SECRET-1:", "PLACET-SIG-SECRET-1:AAAA", k.Public().String()} {
 		if _, err := ParsePrivateKey(bad); err == nil {
 			t.Errorf("private key %q accepted", bad)
 		}

@@ -1,4 +1,4 @@
-// Package github wraps the few GitHub API calls release-it needs, using the
+// Package github wraps the few GitHub API calls placet needs, using the
 // maintainer's gh login.
 package github
 

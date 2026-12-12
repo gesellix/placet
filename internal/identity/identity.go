@@ -19,13 +19,13 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/fsutil"
-	"github.com/gesellix/release-it/internal/signing"
+	"github.com/gesellix/placet/internal/fsutil"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 const (
 	// EnvPath overrides the default location of the identity file.
-	EnvPath = "RELEASE_IT_IDENTITY"
+	EnvPath = "PLACET_IDENTITY"
 
 	identityFile  = "identity.age"
 	recipientFile = "identity.pub"
@@ -43,9 +43,9 @@ type Paths struct {
 	Recipient string
 }
 
-// DefaultPaths returns the paths from RELEASE_IT_IDENTITY, or the user's
-// configuration directory (for example ~/.config/release-it on Linux,
-// ~/Library/Application Support/release-it on macOS).
+// DefaultPaths returns the paths from PLACET_IDENTITY, or the user's
+// configuration directory (for example ~/.config/placet on Linux,
+// ~/Library/Application Support/placet on macOS).
 func DefaultPaths() (Paths, error) {
 	if p := os.Getenv(EnvPath); p != "" {
 		return PathsFor(p), nil
@@ -54,7 +54,7 @@ func DefaultPaths() (Paths, error) {
 	if err != nil {
 		return Paths{}, fmt.Errorf("find the configuration directory (set %s): %w", EnvPath, err)
 	}
-	return PathsFor(filepath.Join(dir, "release-it", identityFile)), nil
+	return PathsFor(filepath.Join(dir, "placet", identityFile)), nil
 }
 
 // PathsFor returns the paths for an identity file at path. The recipient file
@@ -66,10 +66,10 @@ func PathsFor(path string) Paths {
 
 // FormatVersion is the identity format this version writes. Version 1
 // holds only the age key and has no header line; version 2 starts with
-// "release-it-identity 2" and adds the signing key.
+// "placet-identity 2" and adds the signing key.
 const FormatVersion = 2
 
-const header = "release-it-identity"
+const header = "placet-identity"
 
 // Identity is a maintainer's private keys.
 type Identity struct {
@@ -209,7 +209,7 @@ func encrypt(id *Identity, passphrase string) ([]byte, error) {
 func Load(p Paths, passphrase string) (*Identity, error) {
 	f, err := os.Open(p.Identity)
 	if err != nil {
-		return nil, fmt.Errorf("open the identity (create one with release-it keygen): %w", err)
+		return nil, fmt.Errorf("open the identity (create one with placet keygen): %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -241,14 +241,14 @@ func parseIdentity(r io.Reader) (*Identity, error) {
 					return nil, fmt.Errorf("invalid identity format %q", v)
 				}
 				if n > FormatVersion {
-					return nil, fmt.Errorf("identity format %d is newer than this release-it supports (%d), update release-it", n, FormatVersion)
+					return nil, fmt.Errorf("identity format %d is newer than this placet supports (%d), update placet", n, FormatVersion)
 				}
 				version = n
 				continue
 			}
 		}
 		switch {
-		case strings.HasPrefix(line, "RELEASE-IT-SIG-SECRET-"):
+		case strings.HasPrefix(line, "PLACET-SIG-SECRET-"):
 			if version < 2 || id.Signing != nil {
 				return nil, errors.New("unexpected signing key in the identity file")
 			}
@@ -295,7 +295,7 @@ func (p *Public) Marshal() []byte {
 func LoadPublic(p Paths) (*Public, error) {
 	b, err := os.ReadFile(p.Recipient)
 	if err != nil {
-		return nil, fmt.Errorf("read the public key (create one with release-it keygen): %w", err)
+		return nil, fmt.Errorf("read the public key (create one with placet keygen): %w", err)
 	}
 	pub := &Public{}
 	for _, line := range strings.Split(string(b), "\n") {

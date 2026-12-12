@@ -13,11 +13,11 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/delivery"
-	"github.com/gesellix/release-it/internal/github"
-	"github.com/gesellix/release-it/internal/oidc"
-	"github.com/gesellix/release-it/internal/profiles"
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/delivery"
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/oidc"
+	"github.com/gesellix/placet/internal/profiles"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 // GitHub is the part of the GitHub API deliver needs, bound to one
@@ -159,7 +159,7 @@ func (d *deliverer) pickRun() (*github.Run, error) {
 	}
 	switch len(candidates) {
 	case 0:
-		return nil, errors.New("no waiting or running run of a workflow in .release-it/delivery (pass --run)")
+		return nil, errors.New("no waiting or running run of a workflow in .placet/delivery (pass --run)")
 	case 1:
 		return &candidates[0], nil
 	default:
@@ -187,7 +187,7 @@ func (d *deliverer) approve(run *github.Run) error {
 		if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
 			return err
 		}
-		if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, "approved with release-it deliver"); err != nil {
+		if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, "approved with placet deliver"); err != nil {
 			return err
 		}
 		d.logf("Approved environment %s.", p.EnvironmentName)
@@ -343,7 +343,7 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 	matches := d.Profiles.Match(current.Workflow(), job.Name)
 	switch len(matches) {
 	case 0:
-		return nil, nil, nil, fmt.Errorf("no profile in .release-it/delivery for job %q of %s", job.Name, current.Workflow())
+		return nil, nil, nil, fmt.Errorf("no profile in .placet/delivery for job %q of %s", job.Name, current.Workflow())
 	case 1:
 	default:
 		var names []string

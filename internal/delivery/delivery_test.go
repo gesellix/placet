@@ -128,7 +128,7 @@ func TestArtifactNames(t *testing.T) {
 	if id, ok := AckCheckRunID(AckArtifact("555")); !ok || id != "555" {
 		t.Fatal("ack name does not round-trip")
 	}
-	for _, n := range []string{"release-it-request-", "release-it-request-sign", "release-it-ack-1a", "other-555"} {
+	for _, n := range []string{"placet-request-", "placet-request-sign", "placet-ack-1a", "other-555"} {
 		if _, ok := RequestCheckRunID(n); ok {
 			t.Errorf("%s accepted as request", n)
 		}
@@ -136,7 +136,7 @@ func TestArtifactNames(t *testing.T) {
 			t.Errorf("%s accepted as ack", n)
 		}
 	}
-	if got := PayloadRef(binding); got != "release-it/100-1-555" {
+	if got := PayloadRef(binding); got != "placet/100-1-555" {
 		t.Fatal(got)
 	}
 }

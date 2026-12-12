@@ -1,7 +1,9 @@
-# release-it: Specification (draft v1)
+# Placet: Specification (draft v1)
 
 Status: draft, 2026-12-11. Replaces the first draft, which is kept unchanged
-in [spec-v0.md](spec-v0.md). Section 3 explains what changed and why.
+in [spec-v0.md](spec-v0.md). Section 3 explains what changed and why. The
+project was called release-it until v0.1.0 and was renamed to placet before
+it became public (Latin "it pleases", the formal approving vote).
 
 Statements marked **(unverified)** are assumptions that still need a source or
 a test before code depends on them.
@@ -128,23 +130,23 @@ infrastructure.
 | Secret managers with GitHub OIDC (HashiCorp Vault JWT auth, 1Password, Infisical and others) | Secrets released to runs that match OIDC claims, such as the environment | External vault infrastructure or a hosted service, which goal 5 excludes. |
 | fastlane match, SOPS, git-crypt | Encrypted secrets in git | CI still needs a long-lived decryption key or passphrase. |
 | Bintray and Keybase era (vendor-held keys, out-of-band signing) | Inspiration for v0 | Bintray shut down in 2021. |
-| [OpenPubkey](https://github.com/openpubkey/openpubkey) | Binds a workload's public key to a GitHub OIDC ID token through the `aud` claim | Binds signing keys and delivers no secrets. release-it uses the same binding idea for an encryption key (section 6.3). |
+| [OpenPubkey](https://github.com/openpubkey/openpubkey) | Binds a workload's public key to a GitHub OIDC ID token through the `aud` claim | Binds signing keys and delivers no secrets. placet uses the same binding idea for an encryption key (section 6.3). |
 
 No maintained tool was found that delivers secrets from a maintainer into an
 approved, running CI job through an ephemeral key bound to that run.
 
 Product and project names in this document are trademarks or names of their
 respective owners. They are mentioned only to identify and compare
-approaches; release-it is not affiliated with or endorsed by any of them.
+approaches; placet is not affiliated with or endorsed by any of them.
 
 ## 5. Architecture
 
 ### 5.1 Roles
 
-- **Maintainer**: runs `release-it` locally, approves releases, holds a
+- **Maintainer**: runs `placet` locally, approves releases, holds a
   post-quantum age identity.
 - **Runner**: a GitHub Actions job that declares an Environment, runs
-  `release-it receive`, uses the secrets, and runs `release-it cleanup`.
+  `placet receive`, uses the secrets, and runs `placet cleanup`.
 - **GitHub**: issues OIDC ID tokens, enforces Environment approval, and
   carries the exchanged public key and ciphertext. It never sees plaintext.
 
@@ -153,7 +155,7 @@ approaches; release-it is not affiliated with or endorsed by any of them.
 Delivery does not care where the maintainer's CLI gets a secret from. Two
 kinds of sources:
 
-- **Team vault** (`.release-it/vault/`, committed): secrets encrypted with age
+- **Team vault** (`.placet/vault/`, committed): secrets encrypted with age
   to the post-quantum recipients of all maintainers. Any maintainer can
   release without passing secrets around. Needed as soon as more than one
   person releases.
@@ -172,20 +174,20 @@ add a vault when a second maintainer joins (section 10).
 2. **Approval.** The job that needs secrets declares
    `environment: <name>`. With required reviewers on the Environment, GitHub
    holds the job until a maintainer approves, and
-   `release-it deliver --run <id>` can approve the pending deployment itself.
+   `placet deliver --run <id>` can approve the pending deployment itself.
    Without them (required reviewers on private repositories depend on the
    GitHub plan), the job starts right away and waits for a delivery: running
    `deliver` is then the approval, since no secret reaches the job without
    it. The `environment` claim is in the OIDC token either way.
 3. **Runner key.** The job starts and runs the `receive` composite action
    (section 7), which:
-   - creates a post-quantum age keypair (`release-it receive prepare`),
+   - creates a post-quantum age keypair (`placet receive prepare`),
    - requests an OIDC ID token with
-     `aud = "release-it:" + sha256(recipient)`,
+     `aud = "placet:" + sha256(recipient)`,
    - uploads the recipient and the ID token as a workflow artifact,
    - waits for the encrypted payload with a timeout
-     (`release-it receive wait`).
-4. **Delivery.** `release-it deliver` on the maintainer's machine:
+     (`placet receive wait`).
+4. **Delivery.** `placet deliver` on the maintainer's machine:
    - waits for the recipient and ID token of that run,
    - verifies the token (section 6.3),
    - collects the secrets the workflow asks for, from the vault or local
@@ -195,7 +197,7 @@ add a vault when a second maintainer joins (section 10).
 5. **Use.** The runner decrypts the payload, masks every value in the log,
    writes the secrets to a memory-backed location with owner-only permissions,
    and exports their paths. The following steps sign and upload.
-6. **Cleanup.** `release-it cleanup` in an `if: always()` step deletes the
+6. **Cleanup.** `placet cleanup` in an `if: always()` step deletes the
    secret files, the ephemeral key, and the keychain or keystore copies the
    job created. `deliver` deletes the payload ref after the acknowledgement;
    the request and acknowledgement artifacts expire after a day.
@@ -203,7 +205,7 @@ add a vault when a second maintainer joins (section 10).
 
 ### 5.4 Delivery profiles
 
-`.release-it/delivery` (committed, reviewed through CODEOWNERS) says which
+`.placet/delivery` (committed, reviewed through CODEOWNERS) says which
 job may receive which secrets. `deliver` looks up the profile for the run's
 workflow file and the requesting job, checks the token's environment and ref
 against it, and refuses any secret the profile does not list.
@@ -238,17 +240,17 @@ jobs:
       id-token: write
     steps:
       - id: secrets
-        uses: gesellix/release-it/receive@<sha> # <version>
+        uses: gesellix/placet/receive@<sha> # <version>
         with:
           secrets: android-keystore android-keystore-password
       - run: ./gradlew bundleRelease   # reads files from steps.secrets.outputs.secrets-dir
       - if: always()
-        uses: gesellix/release-it/cleanup@<sha> # <version>
+        uses: gesellix/placet/cleanup@<sha> # <version>
         with:
           dir: ${{ steps.secrets.outputs.dir }}
 ```
 
-The `receive` action installs the release-it release that its commit names
+The `receive` action installs the placet release that its commit names
 (section 7.1); `version:` chooses another recorded release, or `source` to
 build from the action's source at the pinned commit.
 [`.github/workflows/delivery-test.yml`](../../.github/workflows/delivery-test.yml)
@@ -268,21 +270,21 @@ is a complete example that runs a delivery of two dummy secrets.
   `crypto/mldsa`). A signature is valid only if both parts verify, the same
   reasoning as age's hybrid recipients. Each use has its own context string.
 - Artifact signatures stay what registries require. PGP signatures are made
-  with `github.com/ProtonMail/gopenpgp/v3` where release-it signs itself.
+  with `github.com/ProtonMail/gopenpgp/v3` where placet signs itself.
 
 ### 6.2 Maintainer identities
 
-- `release-it keygen` creates an identity with two keys: a post-quantum age
+- `placet keygen` creates an identity with two keys: a post-quantum age
   key to decrypt, and a hybrid signing key (section 6.1) to sign vault
   entries. Both are stored in one passphrase-encrypted file (age scrypt,
   symmetric and therefore not weakened by quantum computers in a practical
   sense); the OS keychain is an open question (section 14).
 - No hardware-backed post-quantum age identity is known so far (for example,
   age-plugin-yubikey uses classical P-256) **(unverified)**.
-- The repository lists the maintainers in `.release-it/maintainers`: GitHub
+- The repository lists the maintainers in `.placet/maintainers`: GitHub
   login, age recipient and signing key per line. Changes go through a reviewed pull
-  request; a CODEOWNERS entry for `.release-it/` is recommended.
-- `release-it maintainers add/remove` updates the list and re-encrypts the
+  request; a CODEOWNERS entry for `.placet/` is recommended.
+- `placet maintainers add/remove` updates the list and re-encrypts the
   vault. It can cross-check that each listed login has `maintain` or `admin`
   permission on the repository.
 
@@ -292,7 +294,7 @@ The GitHub OIDC ID token lets the workload choose the audience, and the
 token carries claims about the run
 ([GitHub docs](https://docs.github.com/en/actions/reference/security/oidc)).
 The runner requests it with
-`aud = "release-it:" + hex(sha256(recipient))`. `release-it deliver`
+`aud = "placet:" + hex(sha256(recipient))`. `placet deliver`
 accepts the recipient only if:
 
 - the token signature verifies against GitHub's JWKS, and `iss` is
@@ -341,13 +343,13 @@ the receiving job must be allowed to do, since it holds the secrets.
 **Decided (spike, 2026-12-12): split by direction.**
 
 - **Runner to maintainer: a workflow artifact**
-  (`release-it-request-<check_run_id>`). The check run ID is unique per job,
+  (`placet-request-<check_run_id>`). The check run ID is unique per job,
   matrix leg and attempt, so matrix legs do not collide.
   Uploading needs no repository permission. The maintainer downloads it
   through the REST API while the run is still in progress (observed: one
   second after the upload).
 - **Maintainer to runner: a temporary ref pointing at a blob**,
-  `refs/release-it/<run_id>-<run_attempt>-<check_run_id>`, written through the REST
+  `refs/placet/<run_id>-<run_attempt>-<check_run_id>`, written through the REST
   API with the maintainer's `gh` login. The API accepts a ref to a blob
   directly, no commit needed. The job reads it with `contents: read`.
 - **Acknowledgement and cleanup:** the runner uploads a second artifact
@@ -357,8 +359,8 @@ the receiving job must be allowed to do, since it holds the secrets.
 The CLI cannot upload artifacts: the `gh` CLI only downloads them, and the
 REST API has no upload. Uploading works only from inside a job, through the
 internal runtime API behind `actions/upload-artifact`. So `receive` is a
-**composite action** with three steps: `release-it receive prepare` (key and
-token), `actions/upload-artifact` (the request), `release-it receive wait`
+**composite action** with three steps: `placet receive prepare` (key and
+token), `actions/upload-artifact` (the request), `placet receive wait`
 (payload). Between the first and the last step the ephemeral private key is
 kept in a `0600` file in memory-backed storage (section 8), where the
 delivered secrets go next anyway. Reimplementing the internal artifact API in
@@ -414,10 +416,10 @@ holds at the time.
 - The receiving job needs only `contents: read` and `id-token: write`.
 - Every secret value is registered with `::add-mask::` before use. GitHub
   masks its own secrets automatically; delivered secrets are not masked
-  unless release-it does it.
+  unless placet does it.
 - Secret paths are exported only to the steps that need them; the workflow
   examples pass them per step, never job-wide.
-- `release-it cleanup` runs in an `if: always()` step. Hosted runners are
+- `placet cleanup` runs in an `if: always()` step. Hosted runners are
   discarded after the job, which is the actual guarantee; explicit cleanup
   covers mistakes and self-hosted runners.
 - Actions in the receiving job are pinned to commit SHAs, and network tools
@@ -427,7 +429,7 @@ holds at the time.
 
 A target describes which secrets a job needs and, optionally, provides
 helper commands. First version: targets are documented workflow recipes plus
-named secret sets; Go code only where release-it does the work itself.
+named secret sets; Go code only where placet does the work itself.
 
 | Target | Secrets delivered | Notes |
 |---|---|---|
@@ -442,16 +444,16 @@ named secret sets; Go code only where release-it does the work itself.
 
 Two situations matter: a fresh project, and a project that already keeps its
 release secrets in GitHub. The mechanisms for both, and for changing
-release-it's own formats, must exist and be tested before the first public
+placet's own formats, must exist and be tested before the first public
 release.
 
 ### 10.1 Fresh project
 
-1. Each maintainer runs `release-it keygen`.
-2. `release-it init` creates `.release-it/` with the maintainer list; the
-   maintainer adds `.release-it/delivery` with one profile per receiving job
+1. Each maintainer runs `placet keygen`.
+2. `placet init` creates `.placet/` with the maintainer list; the
+   maintainer adds `.placet/delivery` with one profile per receiving job
    (section 5.4).
-3. Optionally `release-it vault add <name>` for each secret, or configure
+3. Optionally `placet vault add <name>` for each secret, or configure
    local sources.
 4. Add the `receive` action and the `cleanup` step to the workflow, and set
    required reviewers on the Environment where the GitHub plan offers them.
@@ -462,17 +464,17 @@ GitHub secrets cannot be read back, so they are re-added from the original
 files:
 
 1. Set up as in 10.1, adding each secret from its original file.
-2. Switch one job at a time to `release-it receive`.
+2. Switch one job at a time to `placet receive`.
 3. Run a release (or a dry run) and check the result.
 4. Delete the GitHub secrets of that job. Until then the old path keeps
    working, so the switch can be reverted.
 
-### 10.3 release-it's own formats
+### 10.3 placet's own formats
 
 - The identity, the maintainer list, the vault entries, the delivery
   profiles, the request, the payload and the acknowledgement each carry a
   format version.
-- Newer versions of release-it read older formats, and `release-it vault
+- Newer versions of placet read older formats, and `placet vault
   rekey` rewrites the vault in the current format (also needed after changing
   algorithms or after removing a maintainer).
 - Tests keep fixtures of every format version
@@ -481,14 +483,14 @@ files:
 The first migration is the move to signed vault entries (format 2 of
 identity, maintainer list and vault entries):
 
-1. Each maintainer runs `release-it keygen --upgrade`. It adds a signing key
+1. Each maintainer runs `placet keygen --upgrade`. It adds a signing key
    and keeps the age key, so nothing needs re-encryption; the old files stay
    as `*.v1`.
 2. Each maintainer updates their entry:
-   `release-it maintainers add --replace <login> $(release-it recipient)`.
+   `placet maintainers add --replace <login> $(placet recipient)`.
    A maintainer without a signing key keeps decrypting, but cannot write
    secrets.
-3. One maintainer runs `release-it vault rekey`. Format 1 entries are
+3. One maintainer runs `placet vault rekey`. Format 1 entries are
    unsigned; rekey lists them and asks whether the maintainer vouches for
    them before signing them. Until then `vault verify` and `deliver` refuse
    them, since anyone with write access could have planted an unsigned
@@ -496,7 +498,7 @@ identity, maintainer list and vault entries):
 
 ### 10.4 From local sources to a team vault
 
-`release-it vault add` takes a secret from a local source, so moving to a
+`placet vault add` takes a secret from a local source, so moving to a
 vault is one command per secret, followed by adding the other maintainers.
 
 ## 11. Risks and limits
@@ -510,7 +512,7 @@ vault is one command per secret, followed by adding the other maintainers.
   repository cannot plant an entry, but could change the maintainer list
   itself: add their own keys, so that a later `vault add` or `rekey`
   encrypts to them and accepts their signatures. Reviewed pull requests, a
-  CODEOWNERS entry for `.release-it/` and `maintainers check` (GitHub role
+  CODEOWNERS entry for `.placet/` and `maintainers check` (GitHub role
   per login) are the protection for now. Each entry also carries its name,
   so a file renamed to another secret's name is rejected.
 - **A compromised step in the receiving job** can read the secrets during
@@ -536,7 +538,7 @@ vault is one command per secret, followed by adding the other maintainers.
 |---|---|---|
 | `keygen [--upgrade]` | maintainer | Create an identity (age key and signing key), or add a signing key to an old one |
 | `recipient` | maintainer | Print the public keys |
-| `init` | maintainer | Create `.release-it/` |
+| `init` | maintainer | Create `.placet/` |
 | `maintainers add [--replace]/remove/list/check` | maintainer | Edit the maintainer list, re-encrypt the vault |
 | `vault add/remove/list/verify/rekey` | maintainer | Edit the team vault; entries are signed, rekey vouches for unsigned ones |
 | `deliver [--run <id>] [--yes]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref |
@@ -547,7 +549,7 @@ vault is one command per secret, followed by adding the other maintainers.
 On the runner, `receive prepare` and `receive wait` are wrapped in a
 composite action together with `actions/upload-artifact` (section 7).
 
-Go module `github.com/gesellix/release-it`, `cobra` for the CLI,
+Go module `github.com/gesellix/placet`, `cobra` for the CLI,
 `github.com/cli/go-gh/v2` for GitHub access with the maintainer's `gh` login.
 
 ## 13. Iteration plan
@@ -566,7 +568,7 @@ Go module `github.com/gesellix/release-it`, `cobra` for the CLI,
 
 - Storage of maintainer identities: passphrase file, OS keychain, or both.
 - macOS runner storage for secrets (section 8).
-- The project name: "release-it" is already taken by an established release
-  tool on npm ([release-it/release-it](https://github.com/release-it/release-it),
+- The project name: "placet" is already taken by an established release
+  tool on npm ([placet/placet](https://github.com/placet/placet),
   version 21.2.0 on 2026-12-11). A different name avoids confusion before the
   first public release.

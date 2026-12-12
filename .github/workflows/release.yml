@@ -73,7 +73,7 @@ jobs:
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/release-it-*
+          subject-path: dist/placet-*
       # A draft first, published only with all assets attached (immutable
       # releases do not accept assets afterwards).
       - name: Publish the release
@@ -85,5 +85,5 @@ jobs:
           pre=()
           if [[ "$TAG" == *-* ]]; then pre=(--prerelease); fi
           gh release create "$TAG" --draft --verify-tag --generate-notes \
-            --title "release-it $TAG" "${pre[@]}" dist/release-it-* dist/SHA256SUMS
+            --title "placet $TAG" "${pre[@]}" dist/placet-* dist/SHA256SUMS
           gh release edit "$TAG" --draft=false

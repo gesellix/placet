@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 // maxSecretSize bounds what vault add reads, as a guard against piping in
@@ -103,7 +103,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 			Short: "Re-encrypt and re-sign every secret for the current maintainers",
 			Long: `Re-encrypt every secret to the current maintainers and sign it again as you.
 Every existing signature is checked first. Secrets without a signature
-(written by an earlier release-it) are listed, and rekey asks whether you
+(written by an earlier placet) are listed, and rekey asks whether you
 vouch for them before signing them.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {

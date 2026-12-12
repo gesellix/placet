@@ -9,7 +9,7 @@
 // Format 2 adds the login of the maintainer who wrote the entry and their
 // signature over header and value, inside the encryption:
 //
-//	release-it-secret 2
+//	placet-secret 2
 //	name: <name>
 //	signer: <login>
 //	signature: <base64url>
@@ -38,8 +38,8 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/fsutil"
-	"github.com/gesellix/release-it/internal/signing"
+	"github.com/gesellix/placet/internal/fsutil"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 // FormatVersion is the format this version writes. Reading accepts every
@@ -48,15 +48,15 @@ const FormatVersion = 2
 
 const (
 	ext   = ".age"
-	magic = "release-it-secret"
+	magic = "placet-secret"
 
-	// signContext separates vault signatures from other release-it
+	// signContext separates vault signatures from other placet
 	// signatures.
-	signContext = "release-it vault entry"
+	signContext = "placet vault entry"
 )
 
 // ErrUnsigned marks a format 1 entry, which carries no signature.
-var ErrUnsigned = errors.New("the secret is unsigned (format 1): a maintainer must vouch for it with release-it vault rekey")
+var ErrUnsigned = errors.New("the secret is unsigned (format 1): a maintainer must vouch for it with placet vault rekey")
 
 // Signer signs the entries a maintainer writes.
 type Signer struct {
@@ -235,7 +235,7 @@ func (v *Vault) open(name string, identity age.Identity) (*Entry, error) {
 	if err != nil {
 		var noMatch *age.NoIdentityMatchError
 		if errors.As(err, &noMatch) {
-			return nil, fmt.Errorf("secret %q is not encrypted to your key (ask a maintainer to run release-it vault rekey): %w", name, err)
+			return nil, fmt.Errorf("secret %q is not encrypted to your key (ask a maintainer to run placet vault rekey): %w", name, err)
 		}
 		return nil, fmt.Errorf("decrypt secret %q: %w", name, err)
 	}
@@ -250,14 +250,14 @@ func parse(name string, r io.Reader) (*Entry, error) {
 	}
 	fields := strings.Fields(header)
 	if len(fields) != 2 || fields[0] != magic {
-		return nil, fmt.Errorf("secret %q: not a release-it secret", name)
+		return nil, fmt.Errorf("secret %q: not a placet secret", name)
 	}
 	version, err := strconv.Atoi(fields[1])
 	if err != nil || version < 1 {
 		return nil, fmt.Errorf("secret %q: invalid format version %q", name, fields[1])
 	}
 	if version > FormatVersion {
-		return nil, fmt.Errorf("secret %q: format %d is newer than this release-it supports (%d), update release-it", name, version, FormatVersion)
+		return nil, fmt.Errorf("secret %q: format %d is newer than this placet supports (%d), update placet", name, version, FormatVersion)
 	}
 	field := func(key string) (string, error) {
 		line, err := br.ReadString('\n')

@@ -1,11 +1,11 @@
-# release-it
+# Placet
 
 Securely release your artifacts: deliver signing keys and registry or store
 credentials into approved CI runs, without storing them in GitHub.
 
 Secrets live in the repository as a team vault, encrypted to every
 maintainer's post-quantum key and signed by the maintainer who wrote them.
-When a release job needs them, it waits; a maintainer runs `release-it
+When a release job needs them, it waits; a maintainer runs `placet
 deliver`, which checks that the job is the one its delivery profile allows
 (bound through GitHub's OIDC token) and sends the secrets encrypted to that
 job only.
@@ -18,20 +18,20 @@ read older ones, but details may still change. The design is in
 
 - [Guide](docs/guide.md): identities, the vault, delivery profiles, the
   workflow, delivering, repository settings.
-- [Security model](docs/security.md): what release-it protects, what it relies
+- [Security model](docs/security.md): what placet protects, what it relies
   on, known limitations.
 - [Troubleshooting](docs/troubleshooting.md): messages and what to do.
 
 ## Quick start
 
 ```sh
-release-it keygen                                # your identity, once
-release-it init                                  # .release-it/, with you as maintainer
-release-it vault add android-keystore --file release.jks
-release-it maintainers add <login> <age1pq1...> <release-it-sig1:...>
+placet keygen                                # your identity, once
+placet init                                  # .placet/, with you as maintainer
+placet vault add android-keystore --file release.jks
+placet maintainers add <login> <age1pq1...> <placet-sig1:...>
 ```
 
-`.release-it/delivery` says which job may receive which secrets:
+`.placet/delivery` says which job may receive which secrets:
 
 ```
 format: 1
@@ -53,30 +53,30 @@ The job receives them as files:
       id-token: write
     steps:
       - id: secrets
-        uses: gesellix/release-it/receive@<sha> # v0.1.0
+        uses: gesellix/placet/receive@<sha> # v0.1.0
         with:
           secrets: android-keystore
       - env:
           SECRETS_DIR: ${{ steps.secrets.outputs.secrets-dir }}
         run: ./build.sh "$SECRETS_DIR/android-keystore"
       - if: always()
-        uses: gesellix/release-it/cleanup@<sha> # v0.1.0
+        uses: gesellix/placet/cleanup@<sha> # v0.1.0
         with:
           dir: ${{ steps.secrets.outputs.dir }}
 ```
 
-While it waits, a maintainer runs `release-it deliver`.
+While it waits, a maintainer runs `placet deliver`.
 
 ## Install
 
 Binaries for Linux, macOS and Windows are attached to each
-[release](https://github.com/gesellix/release-it/releases), with
+[release](https://github.com/gesellix/placet/releases), with
 `SHA256SUMS` and, once this repository is public, a build provenance
-attestation (`gh attestation verify <file> --repo gesellix/release-it`). Or
+attestation (`gh attestation verify <file> --repo gesellix/placet`). Or
 build from source:
 
 ```sh
-go install github.com/gesellix/release-it/cmd/release-it@latest
+go install github.com/gesellix/placet/cmd/placet@latest
 ```
 
 The `receive` action installs the release its commit names and checks the
@@ -88,5 +88,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as
 described in [SECURITY.md](SECURITY.md).
 
 Product and project names are trademarks or names of their owners, mentioned
-only to identify them; release-it is not affiliated with or endorsed by any
+only to identify them; placet is not affiliated with or endorsed by any
 of them.

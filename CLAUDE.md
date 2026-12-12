@@ -5,13 +5,13 @@ repository. Read it before touching code.
 
 ## What this project is
 
-release-it delivers release secrets (signing keys, registry and store
+Placet delivers release secrets (signing keys, registry and store
 credentials) into approved GitHub Actions runs, without storing them in
 GitHub. The design, its history and the prior art are in
 [docs/spec/spec-v1.md](docs/spec/spec-v1.md); the first draft is kept
 unchanged in [docs/spec/spec-v0.md](docs/spec/spec-v0.md).
 
-**Module:** `github.com/gesellix/release-it`, binary `release-it`.
+**Module:** `github.com/gesellix/placet`, binary `placet`.
 
 ## How a session should start
 
@@ -27,7 +27,7 @@ make test-race      # tests with the race detector
 make vuln           # govulncheck
 make lint-actions   # actionlint and zizmor on .github/workflows
 make semgrep        # Semgrep security rules
-make build          # bin/release-it
+make build          # bin/placet
 make test-js        # tests of the setup action (Node)
 make release-check VERSION=vX.Y.Z   # reproduce a recorded release
 ```
@@ -37,16 +37,16 @@ CI uses the same ones. Keep both places in step when changing a version.
 
 ## Structure
 
-- `cmd/release-it`: main, wires the real terminal and GitHub client.
+- `cmd/placet`: main, wires the real terminal and GitHub client.
 - `internal/cli`: cobra commands; thin, testable through `cli.Env`.
 - `internal/identity`: a maintainer's identity: post-quantum age key and
   signing key, passphrase-encrypted.
 - `internal/signing`: hybrid Ed25519 + ML-DSA-65 signatures.
-- `internal/maintainers`: `.release-it/maintainers`, the list of logins and
+- `internal/maintainers`: `.placet/maintainers`, the list of logins and
   public keys.
-- `internal/vault`: `.release-it/vault/<name>.age`, one encrypted, signed
+- `internal/vault`: `.placet/vault/<name>.age`, one encrypted, signed
   file per secret.
-- `internal/profiles`: `.release-it/delivery`, which job may receive which
+- `internal/profiles`: `.placet/delivery`, which job may receive which
   secrets.
 - `internal/oidc`: verifying the runner's GitHub OIDC token.
 - `internal/delivery`: request, payload and acknowledgement formats.
@@ -73,7 +73,7 @@ CI uses the same ones. Keep both places in step when changing a version.
   says why in its `nolint` comment. Maintainer signatures are hybrid as well
   (Ed25519 and ML-DSA-65, `internal/signing`); never a classical scheme
   alone.
-- **Everything the user runs is built in.** release-it must not need `gh`,
+- **Everything the user runs is built in.** placet must not need `gh`,
   `jq`, `curl`, `base64`, `unzip`, `gpg`, `age` or other tools on the
   maintainer's machine or the runner: GitHub API calls go through go-gh
   (with the `gh` login or `GITHUB_TOKEN`, not the `gh` binary), archives,
@@ -86,10 +86,12 @@ CI uses the same ones. Keep both places in step when changing a version.
   names and sizes.
 - **File formats carry a version** (identity, maintainers file, vault
   entries, delivery profiles, request, payload, acknowledgement). Newer
-  release-it versions read older formats. Fixtures of every format version
+  placet versions read older formats. Fixtures of every format version
   live in `internal/compat/testdata/<format>/<version>/` and are never
   rewritten; a new version gets a new directory (see
-  `internal/compat/compat_test.go`).
+  `internal/compat/compat_test.go`). The one exception so far: the rename
+  from release-it to placet, before the repository was public, changed the
+  name strings in place and regenerated the affected fixtures.
 - **Pin every action to a commit SHA** with a version comment, set
   `persist-credentials: false` on checkouts, and give jobs only the
   permissions they need. `make lint-actions` checks this.
@@ -126,26 +128,26 @@ This repository will be public. Never commit:
 If you find any of this in the tree, stop, tell the maintainer, and propose a
 remediation before continuing.
 
-### This repository's own `.release-it/`
+### This repository's own `.placet/`
 
-Committing `.release-it/` (maintainers, delivery profiles, the encrypted
-vault) is how release-it is meant to be used; see
+Committing `.placet/` (maintainers, delivery profiles, the encrypted
+vault) is how placet is meant to be used; see
 [docs/guide.md](docs/guide.md), sections 3 to 5. This repository does that
 too, as a working example for `.github/workflows/delivery-test.yml`. It is
 not a violation of the rules above, under these conditions:
 
 - The vault holds **test values only** (`test-text`, `test-binary`), used
-  nowhere else. release-it itself needs no release secrets.
+  nowhere else. Placet itself needs no release secrets.
 - The maintainer keys there are test keys; they may be dropped and replaced
   at any time (then: new identity, `maintainers add --replace`, re-add the
   test values).
 - Changes go through reviewed pull requests, like in any repository that
-  uses release-it.
+  uses placet.
 - Never add a real secret to it. Format changes migrate it like users'
   data (`keygen --upgrade`, `vault rekey`), not by rewriting the files.
 
 ## Disclaimers
 
 Product and project names in the documentation are trademarks or names of
-their owners, mentioned only to identify and compare approaches. release-it
+their owners, mentioned only to identify and compare approaches. Placet
 is not affiliated with or endorsed by any of them.

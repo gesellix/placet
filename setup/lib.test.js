@@ -12,8 +12,8 @@ const releases = () => lib.parseReleases(JSON.stringify({
   repository: 'o/r',
   default: 'v0.2.0',
   releases: {
-    'v0.1.0': { 'release-it-linux-amd64': sha('old') },
-    'v0.2.0': { 'release-it-linux-amd64': sha('new') },
+    'v0.1.0': { 'placet-linux-amd64': sha('old') },
+    'v0.2.0': { 'placet-linux-amd64': sha('new') },
   },
 }));
 
@@ -38,17 +38,26 @@ test('resolveVersion', () => {
   assert.throws(() => lib.resolveVersion(r, 'v0.3.0'), /not recorded.*v0\.1\.0, v0\.2\.0/);
   assert.throws(() => lib.resolveVersion(r, 'latest'), /expected vMAJOR/);
   assert.throws(() => lib.resolveVersion(r, 'v0.1.0/../../x'), /expected vMAJOR/);
-  assert.throws(() => lib.resolveVersion(r, 'source'), /builds release-it from source/);
+  assert.throws(() => lib.resolveVersion(r, 'source'), /builds placet from source/);
   r.default = '';
   assert.throws(() => lib.resolveVersion(r, ''), /no release/);
 });
 
 test('assetName', () => {
-  assert.strictEqual(lib.assetName('linux', 'x64'), 'release-it-linux-amd64');
-  assert.strictEqual(lib.assetName('darwin', 'arm64'), 'release-it-darwin-arm64');
-  assert.strictEqual(lib.assetName('win32', 'x64'), 'release-it-windows-amd64.exe');
-  assert.throws(() => lib.assetName('freebsd', 'x64'), /no release-it binary/);
-  assert.throws(() => lib.assetName('linux', 'ia32'), /no release-it binary/);
+  assert.strictEqual(lib.assetName('linux', 'x64'), 'placet-linux-amd64');
+  assert.strictEqual(lib.assetName('darwin', 'arm64'), 'placet-darwin-arm64');
+  assert.strictEqual(lib.assetName('win32', 'x64'), 'placet-windows-amd64.exe');
+  assert.throws(() => lib.assetName('freebsd', 'x64'), /no placet binary/);
+  assert.throws(() => lib.assetName('linux', 'ia32'), /no placet binary/);
+});
+
+test('expectedSum refuses releases from before the rename', () => {
+  const r = lib.parseReleases(JSON.stringify({
+    format: 1, repository: 'o/r', default: '',
+    releases: { 'v0.1.0': { 'release-it-linux-amd64': sha('old') }, 'v0.2.0': { 'placet-linux-amd64': sha('new') } },
+  }));
+  assert.throws(() => lib.expectedSum(r, 'v0.1.0', 'placet-linux-amd64'), /before the rename/);
+  assert.strictEqual(lib.expectedSum(r, 'v0.2.0', 'placet-linux-amd64'), sha('new'));
 });
 
 test('verify', () => {
@@ -62,7 +71,7 @@ function fakeFetch({ body = Buffer.from('new'), assetURL, status = 200, length }
   const fn = async (url, opts) => {
     calls.push({ url, opts });
     if (url.includes('/releases/tags/')) {
-      const json = JSON.stringify({ assets: [{ name: 'release-it-linux-amd64', url: assetURL || 'https://api.github.com/repos/o/r/releases/assets/7' }] });
+      const json = JSON.stringify({ assets: [{ name: 'placet-linux-amd64', url: assetURL || 'https://api.github.com/repos/o/r/releases/assets/7' }] });
       return new Response(json, { status: 200 });
     }
     const headers = length ? { 'content-length': String(length) } : {};
@@ -74,7 +83,7 @@ function fakeFetch({ body = Buffer.from('new'), assetURL, status = 200, length }
 
 test('download through the API, with the token', async () => {
   const fetch = fakeFetch();
-  const data = await lib.download({ fetch, repository: 'o/r', version: 'v0.2.0', asset: 'release-it-linux-amd64', token: 't0k' });
+  const data = await lib.download({ fetch, repository: 'o/r', version: 'v0.2.0', asset: 'placet-linux-amd64', token: 't0k' });
   assert.strictEqual(data.toString(), 'new');
   assert.strictEqual(fetch.calls[0].url, 'https://api.github.com/repos/o/r/releases/tags/v0.2.0');
   assert.strictEqual(fetch.calls[1].opts.headers.Accept, 'application/octet-stream');
@@ -82,9 +91,9 @@ test('download through the API, with the token', async () => {
 });
 
 test('download refuses missing assets, foreign asset URLs, errors and oversize', async () => {
-  const args = { repository: 'o/r', version: 'v0.2.0', asset: 'release-it-linux-arm64' };
+  const args = { repository: 'o/r', version: 'v0.2.0', asset: 'placet-linux-arm64' };
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch() }), /no asset/);
-  args.asset = 'release-it-linux-amd64';
+  args.asset = 'placet-linux-amd64';
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ assetURL: 'https://evil.example/x' }) }), /no asset/);
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ status: 404 }) }), /HTTP 404/);
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ length: lib.MAX_BINARY + 1 }) }), /larger than/);

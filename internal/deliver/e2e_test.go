@@ -26,15 +26,15 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/deliver"
-	"github.com/gesellix/release-it/internal/delivery"
-	"github.com/gesellix/release-it/internal/github"
-	"github.com/gesellix/release-it/internal/maintainers"
-	"github.com/gesellix/release-it/internal/oidc"
-	"github.com/gesellix/release-it/internal/profiles"
-	"github.com/gesellix/release-it/internal/runner"
-	"github.com/gesellix/release-it/internal/signing"
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/deliver"
+	"github.com/gesellix/placet/internal/delivery"
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/maintainers"
+	"github.com/gesellix/placet/internal/oidc"
+	"github.com/gesellix/placet/internal/profiles"
+	"github.com/gesellix/placet/internal/runner"
+	"github.com/gesellix/placet/internal/signing"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 // fakeGitHub keeps runs, artifacts and refs in memory.
@@ -426,7 +426,7 @@ func TestEndToEnd(t *testing.T) {
 	if len(s.gh.refs) != 0 {
 		t.Fatalf("refs left behind: %v", s.gh.refs)
 	}
-	if len(s.gh.refsEver) != 1 || s.gh.refsEver[0] != "release-it/100-1-555" {
+	if len(s.gh.refsEver) != 1 || s.gh.refsEver[0] != "placet/100-1-555" {
 		t.Fatalf("refs created: %v", s.gh.refsEver)
 	}
 
@@ -483,7 +483,7 @@ func TestDeliverRefuses(t *testing.T) {
 			mutate: func(s *setup) {
 				s.gh.jobs[555] = github.Job{ID: 555, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "build"}
 			},
-			want: `no profile in .release-it/delivery for job "build"`,
+			want: `no profile in .placet/delivery for job "build"`,
 		},
 		"request published under another job": {
 			secrets: []string{"keystore"},
@@ -608,7 +608,7 @@ func TestRunnerRejectsPayloadForAnotherRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	sha, _ := s.gh.CreateBlob(sealed)
-	_ = s.gh.CreateRef("release-it/100-1-555", sha)
+	_ = s.gh.CreateRef("placet/100-1-555", sha)
 	if _, err := runner.Wait(context.Background(), s.renv, prep.Dir, time.Second, 10*time.Millisecond); err == nil {
 		t.Fatal("accepted a payload for another attempt")
 	}
@@ -616,7 +616,7 @@ func TestRunnerRejectsPayloadForAnotherRun(t *testing.T) {
 
 func TestCleanupRefusesForeignDirectory(t *testing.T) {
 	s := newSetup(t)
-	foreign := filepath.Join(t.TempDir(), "release-it-foreign")
+	foreign := filepath.Join(t.TempDir(), "placet-foreign")
 	if err := os.Mkdir(foreign, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +680,7 @@ func TestDeliverMatrixLegs(t *testing.T) {
 	}
 	refs := append([]string(nil), s.gh.refsEver...)
 	sort.Strings(refs)
-	if strings.Join(refs, ",") != "release-it/100-1-601,release-it/100-1-602" || len(s.gh.refs) != 0 {
+	if strings.Join(refs, ",") != "placet/100-1-601,placet/100-1-602" || len(s.gh.refs) != 0 {
 		t.Fatalf("refs created %v, left %v", refs, s.gh.refs)
 	}
 }
