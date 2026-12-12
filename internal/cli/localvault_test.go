@@ -156,3 +156,37 @@ func TestVaultAddFromLocalVault(t *testing.T) {
 		}
 	}
 }
+
+// An unknown repository skips local vaults. That stays silent for users
+// without any, and says how local vaults are found for users who have some.
+func TestUnknownRepositoryHintsOnlyWhenLocalVaultsExist(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("HOME", cfg)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("AppData", cfg)
+	t.Setenv(localvault.EnvPath, "")
+	u := newUser(t, "alice", t.TempDir()) // no origin remote
+	u.answer(pass, pass)
+	u.mustRun("", "keygen")
+	u.mustRun("", "init")
+	u.answer(pass)
+	u.mustRun("repo value", "vault", "add", "repo-secret")
+
+	if out := u.mustRun("", "vault", "list"); out != "repo-secret\n" {
+		t.Fatalf("without local vaults the output is unchanged, got %q", out)
+	}
+
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "placet", "repos", "o", "r"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := u.mustRun("", "vault", "list")
+	for _, want := range []string{"repo-secret\n", "Local vaults were not looked up", "--repo owner/name", localvault.EnvPath} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+}
