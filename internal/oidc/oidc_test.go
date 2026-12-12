@@ -81,6 +81,8 @@ func goodClaims() map[string]any {
 		"workflow_ref":     "owner/repo/.github/workflows/release.yml@refs/tags/v1.2.3",
 		"job_workflow_ref": "owner/repo/.github/workflows/release.yml@refs/tags/v1.2.3",
 		"workflow_sha":     "abc",
+		"check_run_id":     "555",
+		"ref_protected":    "true",
 	}
 }
 
@@ -93,6 +95,9 @@ func goodExpect() Expect {
 		Environment:  "release",
 		Workflow:     ".github/workflows/release.yml",
 		RefPatterns:  []string{"refs/tags/v*"},
+		CheckRunID:   "555",
+		// Exercised by the good token, which has ref_protected "true".
+		RequireProtectedRef: true,
 	}
 }
 
@@ -179,6 +184,11 @@ func TestCheckRejects(t *testing.T) {
 		"no expiry":           func(c map[string]any, _ *Expect) { delete(c, "exp") },
 		"empty expectation":   func(_ map[string]any, e *Expect) { e.Environment = "" },
 		"audience list wrong": func(c map[string]any, _ *Expect) { c["aud"] = []string{"x", "y"} },
+		"other check run":     func(c map[string]any, _ *Expect) { c["check_run_id"] = "556" },
+		"no check run":        func(c map[string]any, _ *Expect) { delete(c, "check_run_id") },
+		"empty check run":     func(c map[string]any, e *Expect) { c["check_run_id"] = ""; e.CheckRunID = "" },
+		"unprotected ref":     func(c map[string]any, _ *Expect) { c["ref_protected"] = "false" },
+		"no ref_protected":    func(c map[string]any, _ *Expect) { delete(c, "ref_protected") },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -253,5 +263,32 @@ func TestWorkflowPath(t *testing.T) {
 		if got := workflowPath(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestUnprotectedRefAllowedWhenNotRequired(t *testing.T) {
+	s := newSigner(t)
+	keys, _ := ParseJWKS(s.jwks(t))
+	claims, want := goodClaims(), goodExpect()
+	claims["ref_protected"] = "false"
+	want.RequireProtectedRef = false
+	c, err := Verify(s.sign(t, header, claims), keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(c, want, now, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadUnverified(t *testing.T) {
+	s := newSigner(t)
+	tok := s.sign(t, header, goodClaims())
+	c, err := ReadUnverified(tok)
+	if err != nil || c.CheckRunID != "555" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := ReadUnverified("a.b"); err == nil {
+		t.Fatal("accepted a non-JWT")
 	}
 }

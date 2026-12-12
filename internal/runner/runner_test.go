@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,16 +16,23 @@ func TestPrepareNeedsIDTokenPermission(t *testing.T) {
 		Out:    &bytes.Buffer{},
 		ShmDir: t.TempDir(),
 	}
-	_, err := Prepare(context.Background(), env, "", []string{"k"})
+	_, err := Prepare(context.Background(), env, []string{"k"})
 	if err == nil || !strings.Contains(err.Error(), "id-token: write") {
 		t.Fatalf("got %v", err)
 	}
 }
 
-func TestPrepareRejectsBadJob(t *testing.T) {
-	env := &Env{Getenv: func(string) string { return "" }, Out: &bytes.Buffer{}, ShmDir: t.TempDir()}
-	if _, err := Prepare(context.Background(), env, "a/b", []string{"k"}); err == nil {
-		t.Fatal("accepted a job name with a slash")
+func TestOwnCheckRunID(t *testing.T) {
+	tok := func(claims string) string {
+		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+	}
+	if id, err := ownCheckRunID(tok(`{"check_run_id":"555"}`)); err != nil || id != "555" {
+		t.Fatalf("%q %v", id, err)
+	}
+	for _, claims := range []string{`{}`, `{"check_run_id":"5x"}`, `not json`} {
+		if _, err := ownCheckRunID(tok(claims)); err == nil {
+			t.Errorf("accepted %s", claims)
+		}
 	}
 }
 

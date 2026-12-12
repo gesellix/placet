@@ -102,13 +102,7 @@ type PrepareResult struct {
 
 // Prepare creates the ephemeral key, requests the OIDC token bound to it,
 // and writes the request.
-func Prepare(ctx context.Context, env *Env, job string, secrets []string) (*PrepareResult, error) {
-	if job == "" {
-		job = env.Getenv("GITHUB_JOB")
-	}
-	if err := delivery.ValidateJob(job); err != nil {
-		return nil, err
-	}
+func Prepare(ctx context.Context, env *Env, secrets []string) (*PrepareResult, error) {
 	base, err := env.baseDir()
 	if err != nil {
 		return nil, err
@@ -134,10 +128,13 @@ func Prepare(ctx context.Context, env *Env, job string, secrets []string) (*Prep
 	if err != nil {
 		return nil, err
 	}
+	checkRunID, err := ownCheckRunID(token)
+	if err != nil {
+		return nil, err
+	}
 
 	req := delivery.Request{
 		Format:    delivery.FormatVersion,
-		Job:       job,
 		Recipient: recipient,
 		IDToken:   token,
 		Secrets:   secrets,
@@ -156,8 +153,24 @@ func Prepare(ctx context.Context, env *Env, job string, secrets []string) (*Prep
 	if err := os.WriteFile(filepath.Join(reqDir, delivery.RequestFile), body, 0o600); err != nil {
 		return nil, err
 	}
-	env.logf("Requesting %s for job %s.", strings.Join(secrets, ", "), job)
-	return &PrepareResult{Dir: dir, RequestDir: reqDir, Artifact: delivery.RequestArtifact(job)}, nil
+	env.logf("Requesting %s for this job (check run %s).", strings.Join(secrets, ", "), checkRunID)
+	return &PrepareResult{Dir: dir, RequestDir: reqDir, Artifact: delivery.RequestArtifact(checkRunID)}, nil
+}
+
+// ownCheckRunID reads the job's check run ID from its own token, which came
+// straight from the Actions runtime.
+func ownCheckRunID(token string) (string, error) {
+	claims, err := oidc.ReadUnverified(token)
+	if err != nil {
+		return "", err
+	}
+	if claims.CheckRunID == "" {
+		return "", errors.New("the OIDC token has no check_run_id claim; release-it needs it to identify the job")
+	}
+	if err := delivery.ValidateCheckRunID(claims.CheckRunID); err != nil {
+		return "", err
+	}
+	return claims.CheckRunID, nil
 }
 
 // requestIDToken asks the Actions runtime for an OIDC token with the given
@@ -230,7 +243,11 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 	if err != nil {
 		return nil, err
 	}
-	binding := delivery.Binding{RunID: env.Getenv("GITHUB_RUN_ID"), RunAttempt: env.Getenv("GITHUB_RUN_ATTEMPT"), Job: req.Job}
+	checkRunID, err := ownCheckRunID(req.IDToken)
+	if err != nil {
+		return nil, err
+	}
+	binding := delivery.Binding{RunID: env.Getenv("GITHUB_RUN_ID"), RunAttempt: env.Getenv("GITHUB_RUN_ATTEMPT"), CheckRunID: checkRunID}
 	if binding.RunID == "" || binding.RunAttempt == "" {
 		return nil, errors.New("GITHUB_RUN_ID or GITHUB_RUN_ATTEMPT is not set")
 	}
@@ -239,7 +256,7 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 	if err != nil {
 		return nil, err
 	}
-	ref := delivery.PayloadRef(binding.RunID, binding.RunAttempt, binding.Job)
+	ref := delivery.PayloadRef(binding)
 	env.logf("Waiting up to %s for a maintainer to run: release-it deliver --run %s", timeout, binding.RunID)
 	ciphertext, err := pollRef(ctx, env, gh, ref, timeout, interval)
 	if err != nil {
@@ -274,7 +291,7 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 	if err := os.Mkdir(ackDir, 0o700); err != nil {
 		return nil, err
 	}
-	ack, err := json.Marshal(delivery.Ack{Format: delivery.FormatVersion, RunID: binding.RunID, RunAttempt: binding.RunAttempt, Job: binding.Job})
+	ack, err := json.Marshal(delivery.Ack{Format: delivery.FormatVersion, Binding: binding})
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +299,7 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 		return nil, err
 	}
 	env.logf("Received %s.", strings.Join(payload.Names(), ", "))
-	return &WaitResult{SecretsDir: secretsDir, AckDir: ackDir, Artifact: delivery.AckArtifact(binding.Job)}, nil
+	return &WaitResult{SecretsDir: secretsDir, AckDir: ackDir, Artifact: delivery.AckArtifact(binding.CheckRunID)}, nil
 }
 
 func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, interval time.Duration) ([]byte, error) {

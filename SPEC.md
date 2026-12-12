@@ -219,8 +219,14 @@ ref:         refs/tags/v*
 secrets:     android-keystore android-keystore-password
 ```
 
-`ref` and `secrets` take several values and may be repeated. The job uses
-the actions from this repository:
+`ref` and `secrets` take several values and may be repeated. `job` is a
+pattern for the job's name as GitHub shows it (the job ID or its `name:`,
+with matrix values in parentheses): `*` matches any text, so `sign (*)`
+covers every leg of a matrix job. A job that fits several profiles is
+refused. `protected-ref: false` allows refs without branch or tag
+protection; by default the token's `ref_protected` claim must be `true`.
+
+The job uses the actions from this repository:
 
 ```yaml
 jobs:
@@ -288,9 +294,14 @@ accepts the recipient only if:
 - `repository_id` matches the repository (IDs, not names, so a renamed or
   recreated repository does not match),
 - `run_id` and `run_attempt` match the run the maintainer delivers to,
+- `check_run_id` names the job: it matches the request's artifact name, and
+  the API reports that job as in progress in this run and attempt. The
+  profile is chosen by that job's name from the API, never by a name the
+  runner states, so one job cannot ask for another job's secrets,
 - `environment` matches the configured Environment,
 - `workflow_ref` or `job_workflow_ref` matches the configured workflow file,
   `ref` is the expected tag or branch, and `ref_type` fits it,
+- `ref_protected` is `true`, unless the profile says `protected-ref: false`,
 - the token is not expired, **or** the GitHub API reports this run and
   attempt as still in progress (see below).
 
@@ -310,8 +321,8 @@ requires breaking GitHub's signing key while the run waits, and there is
 nothing stored for later decryption. Confidentiality comes from the
 post-quantum age recipient.
 
-The payload also carries the run ID and attempt it was made for, and the
-runner rejects a payload for another run.
+The payload also carries the run ID, attempt and check run ID it was made
+for, and the runner rejects a payload for another job.
 
 ## 7. Exchange channel
 
@@ -322,12 +333,14 @@ the receiving job must be allowed to do, since it holds the secrets.
 
 **Decided (spike, 2026-12-12): split by direction.**
 
-- **Runner to maintainer: a workflow artifact** (`release-it-request-<job>`).
+- **Runner to maintainer: a workflow artifact**
+  (`release-it-request-<check_run_id>`). The check run ID is unique per job,
+  matrix leg and attempt, so matrix legs do not collide.
   Uploading needs no repository permission. The maintainer downloads it
   through the REST API while the run is still in progress (observed: one
   second after the upload).
 - **Maintainer to runner: a temporary ref pointing at a blob**,
-  `refs/release-it/<run_id>-<run_attempt>-<job>`, written through the REST
+  `refs/release-it/<run_id>-<run_attempt>-<check_run_id>`, written through the REST
   API with the maintainer's `gh` login. The API accepts a ref to a blob
   directly, no commit needed. The job reads it with `contents: read`.
 - **Acknowledgement and cleanup:** the runner uploads a second artifact

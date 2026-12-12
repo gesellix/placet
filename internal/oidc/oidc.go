@@ -55,6 +55,10 @@ type Claims struct {
 	JobWorkflowRef string   `json:"job_workflow_ref"`
 	Actor          string   `json:"actor"`
 	EventName      string   `json:"event_name"`
+	// CheckRunID identifies the job (and matrix leg and attempt).
+	CheckRunID string `json:"check_run_id"`
+	// RefProtected is "true" when branch or tag protection covers the ref.
+	RefProtected string `json:"ref_protected"`
 }
 
 // audience accepts the "aud" claim as a string or an array of strings.
@@ -167,16 +171,35 @@ func Verify(token string, keys KeySet) (*Claims, error) {
 		return nil, errors.New("token signature does not verify")
 	}
 
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	c, err := decodeClaims(parts[1])
+	if err != nil {
+		return nil, err
+	}
+	if c.Issuer != Issuer {
+		return nil, fmt.Errorf("token issuer %q, want %q", c.Issuer, Issuer)
+	}
+	return c, nil
+}
+
+// ReadUnverified returns a token's claims without checking the signature.
+// Only for a runner reading its own token, which it got directly from the
+// Actions runtime; anyone else must use Verify.
+func ReadUnverified(token string) (*Claims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("not a JWT")
+	}
+	return decodeClaims(parts[1])
+}
+
+func decodeClaims(segment string) (*Claims, error) {
+	payload, err := base64.RawURLEncoding.DecodeString(segment)
 	if err != nil {
 		return nil, fmt.Errorf("token claims: %w", err)
 	}
 	var c Claims
 	if err := json.Unmarshal(payload, &c); err != nil {
 		return nil, fmt.Errorf("token claims: %w", err)
-	}
-	if c.Issuer != Issuer {
-		return nil, fmt.Errorf("token issuer %q, want %q", c.Issuer, Issuer)
 	}
 	return &c, nil
 }
@@ -197,6 +220,10 @@ type Expect struct {
 	// RefPatterns are path.Match patterns for the ref, for example
 	// "refs/tags/v*". At least one must match.
 	RefPatterns []string
+	// CheckRunID is the job the request came from.
+	CheckRunID string
+	// RequireProtectedRef refuses refs without branch or tag protection.
+	RequireProtectedRef bool
 }
 
 // Leeway is the clock difference tolerated for exp, nbf and iat.
@@ -242,6 +269,12 @@ func checkRun(c *Claims, want Expect) []string {
 	}
 	if !refTypeFits(c.Ref, c.RefType) {
 		add("ref_type %q does not fit ref %q", c.RefType, c.Ref)
+	}
+	if c.CheckRunID == "" || c.CheckRunID != want.CheckRunID {
+		add("check_run_id %q, want %q", c.CheckRunID, want.CheckRunID)
+	}
+	if want.RequireProtectedRef && c.RefProtected != "true" {
+		add("ref %q is not protected (ref_protected %q)", c.Ref, c.RefProtected)
 	}
 	return problems
 }
