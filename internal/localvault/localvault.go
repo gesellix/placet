@@ -19,8 +19,12 @@
 // answer and a newline to the standard input of each command of the vault.
 // Without it the command inherits the terminal.
 //
-// A command line is split like a shell would (quotes, backslash escapes)
-// but runs without a shell; only a leading '~' of a word is expanded.
+// A command line is split like a POSIX shell would (quotes, backslash
+// escapes) but runs without a shell; only a leading '~' of a word is
+// expanded. On Windows the backslash is an ordinary character, so paths such
+// as C:\Secrets\release.kdbx need no doubling; quotes still group words
+// (single quotes also protect a double quote character, which cannot
+// otherwise appear in a word there).
 package localvault
 
 import (
@@ -31,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -270,7 +275,7 @@ func (v *Vault) set(key, value string) error {
 		if value == "" {
 			return fmt.Errorf("secret %s needs a command", name)
 		}
-		args, tilde, err := splitCommand(value)
+		args, tilde, err := splitCommand(value, runtime.GOOS != "windows")
 		if err != nil {
 			return fmt.Errorf("secret %s: %w", name, err)
 		}
@@ -315,8 +320,10 @@ func (v *Vault) validate() error {
 
 // splitCommand splits a command line into words like a POSIX shell would
 // for quotes and backslashes, without any expansion. tilde[i] reports
-// whether word i starts with an unquoted '~'.
-func splitCommand(line string) (words []string, tilde []bool, err error) {
+// whether word i starts with an unquoted '~'. With posix false (Windows),
+// the backslash is a literal character everywhere, also inside double
+// quotes; quotes still group.
+func splitCommand(line string, posix bool) (words []string, tilde []bool, err error) {
 	var (
 		cur     strings.Builder
 		inWord  bool
@@ -337,6 +344,11 @@ func splitCommand(line string) (words []string, tilde []bool, err error) {
 		case ' ', '\t':
 			flush()
 		case '\\':
+			if !posix {
+				cur.WriteRune(c)
+				inWord = true
+				continue
+			}
 			if i+1 >= len(rs) {
 				return nil, nil, errors.New("command ends with a backslash")
 			}
@@ -344,7 +356,7 @@ func splitCommand(line string) (words []string, tilde []bool, err error) {
 			cur.WriteRune(rs[i])
 			inWord = true
 		case '\'', '"':
-			end, err := quoted(&cur, rs, i)
+			end, err := quoted(&cur, rs, i, posix)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -364,14 +376,15 @@ func splitCommand(line string) (words []string, tilde []bool, err error) {
 
 // quoted copies the quoted text that starts at rs[i] (a quote character) to
 // cur and returns the index of the closing quote. Single quotes are
-// literal; in double quotes a backslash escapes only '"' and '\'.
-func quoted(cur *strings.Builder, rs []rune, i int) (int, error) {
+// literal; in double quotes a backslash escapes only '"' and '\' (not when
+// posix is false).
+func quoted(cur *strings.Builder, rs []rune, i int, posix bool) (int, error) {
 	q := rs[i]
 	for j := i + 1; j < len(rs); j++ {
 		switch {
 		case rs[j] == q:
 			return j, nil
-		case q == '"' && rs[j] == '\\' && j+1 < len(rs) && (rs[j+1] == '"' || rs[j+1] == '\\'):
+		case posix && q == '"' && rs[j] == '\\' && j+1 < len(rs) && (rs[j+1] == '"' || rs[j+1] == '\\'):
 			j++
 			cur.WriteRune(rs[j])
 		default:
