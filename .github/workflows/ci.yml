@@ -12,11 +12,6 @@ on:
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
-    inputs:
-      other-os:
-        description: 'Also run the tests on macOS and Windows (paid minutes while the repository is private)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -85,14 +80,11 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
-  # macOS and Windows minutes cost money in a private repository (a macOS
-  # minute counts ten times, a Windows minute twice), so these run only when
-  # started by hand with "other-os". Windows matters for the passphrase prompt,
-  # which has its own code path there. Make it automatic once the repository
-  # is public.
+  # macOS and Windows: Windows matters for the passphrase prompt, which has
+  # its own code path there, and both for the secrets outside /dev/shm.
   test-other-os:
     name: Tests (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' && inputs.other-os
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
