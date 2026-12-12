@@ -1,0 +1,25 @@
+name: release-it setup
+description: >-
+  Install a release of release-it and check it against the SHA-256 checksum
+  recorded at the commit of this action. Without "version", it installs the
+  release this commit of the action names.
+inputs:
+  version:
+    description: >-
+      The release to install, such as v0.1.0. Empty means the default of this
+      commit of the action. Only releases recorded at this commit can be
+      installed, since only their checksums are known here.
+    required: false
+    default: ''
+  token:
+    description: Token to read the release (needed while the repository is private).
+    required: false
+    default: ${{ github.token }}
+outputs:
+  path:
+    description: Path of the installed binary (its directory is added to PATH).
+  version:
+    description: The installed version.
+runs:
+  using: node24
+  main: index.js

@@ -35,6 +35,8 @@ type GitHub interface {
 // Env carries everything the commands touch outside of their arguments, so
 // tests can replace it.
 type Env struct {
+	// Version is the release-it version, shown by --version.
+	Version  string
 	Stdin    io.Reader
 	Stdout   io.Writer
 	Stderr   io.Writer
@@ -68,6 +70,10 @@ func NewRootCommand(env *Env) *cobra.Command {
 		Short:         "Deliver release secrets into approved CI runs, without storing them in GitHub",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       env.Version,
+	}
+	if root.Version == "" {
+		root.Version = "dev"
 	}
 	root.SetIn(env.Stdin)
 	root.SetOut(env.Stdout)

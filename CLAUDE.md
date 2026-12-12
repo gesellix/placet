@@ -27,6 +27,8 @@ make vuln           # govulncheck
 make lint-actions   # actionlint and zizmor on .github/workflows
 make semgrep        # Semgrep security rules
 make build          # bin/release-it
+make test-js        # tests of the setup action (Node)
+make release-check VERSION=vX.Y.Z   # reproduce a recorded release
 ```
 
 Tool versions are pinned in the Makefile and in `.github/tools/Dockerfile`;
@@ -53,6 +55,10 @@ CI uses the same ones. Keep both places in step when changing a version.
 - `internal/compat`: fixtures of every format version.
 - `internal/fsutil`: atomic and exclusive file writes.
 - `receive/`, `cleanup/`: the composite actions.
+- `setup/`: Node action that installs a recorded release (`releases.json`,
+  checksums per version); no dependencies, tests in `lib.test.js`.
+- `tools/release`: the reproducible release build, recording or checking
+  checksums.
 
 ## Load-bearing rules
 
@@ -86,6 +92,17 @@ CI uses the same ones. Keep both places in step when changing a version.
   the maintainer: history rewrites, deleting branches or files, force pushes.
   The maintainer pushes; agents commit locally and hand over the push
   command.
+
+## Releases
+
+1. `make release-record VERSION=vX.Y.Z` builds in the pinned Go image and
+   adds the checksums to `setup/releases.json` as the new default. Entries
+   are never changed or removed, also not by hand.
+2. Commit that ("Release vX.Y.Z"); after it is on main, the maintainer tags
+   that commit and pushes the tag. `.github/workflows/release.yml` rebuilds,
+   compares and publishes.
+3. The Go version in `go.mod` and the `golang` image in
+   `.github/tools/Dockerfile` must match; `tools/release` refuses otherwise.
 
 ## What never goes into this repo
 

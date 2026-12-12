@@ -12,6 +12,14 @@ inputs:
     description: How long to wait for a maintainer, as a Go duration (for example 15m).
     required: false
     default: 15m
+  version:
+    description: >-
+      The release of release-it to run, such as v0.1.0. Empty means the
+      release this commit of the action names; only releases recorded at this
+      commit can be chosen. "source" builds release-it from the action's own
+      source at this commit instead.
+    required: false
+    default: ''
 outputs:
   dir:
     description: The work directory; pass it to gesellix/release-it/cleanup.
@@ -22,18 +30,26 @@ outputs:
 runs:
   using: composite
   steps:
-    # Until release-it publishes binaries, build it from the action's own
-    # source, at the commit the workflow pinned.
+    # A release, checked against the checksums committed next to the setup
+    # action ("$/" is this repository at the commit the workflow pinned).
+    - name: Install release-it
+      if: inputs.version != 'source'
+      uses: $/setup
+      with:
+        version: ${{ inputs.version }}
+    # Or the action's own source at that commit.
     - name: Set up Go
+      if: inputs.version == 'source'
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ github.action_path }}/../go.mod
         cache: false
     - name: Build release-it
+      if: inputs.version == 'source'
       shell: bash
       env:
         SRC: ${{ github.action_path }}/..
-      run: go build -C "$SRC" -trimpath -o "$RUNNER_TEMP/release-it-bin/release-it" ./cmd/release-it
+      run: go build -C "$SRC" -trimpath -ldflags "-X main.version=source" -o "$RUNNER_TEMP/release-it-bin/release-it" ./cmd/release-it
     - name: Prepare the request
       id: prepare
       shell: bash

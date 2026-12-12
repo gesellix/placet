@@ -9,9 +9,18 @@ into CI runs work; user documentation follows.
 
 ## Install
 
+Binaries for Linux, macOS and Windows are attached to each release, with
+`SHA256SUMS` and a build provenance attestation
+(`gh attestation verify <file> --repo gesellix/release-it`). Or build from
+source:
+
 ```sh
 go install github.com/gesellix/release-it/cmd/release-it@latest
 ```
+
+In workflows, `gesellix/release-it/receive` installs the release that its
+commit names and checks the binary against the checksum committed with it;
+see `.github/workflows/delivery-test.yml` for a complete job.
 
 ## Maintainer identity
 

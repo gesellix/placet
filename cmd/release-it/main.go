@@ -9,8 +9,12 @@ import (
 	"github.com/gesellix/release-it/internal/cli"
 )
 
+// version is set at release builds (tools/release) with -ldflags -X.
+var version = "dev"
+
 func main() {
 	env := &cli.Env{
+		Version:  version,
 		Stdin:    os.Stdin,
 		Stdout:   os.Stdout,
 		Stderr:   os.Stderr,

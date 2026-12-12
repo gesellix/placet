@@ -50,7 +50,7 @@ tool_image = $(shell awk '$$1 == "FROM" && $$4 == "$(1)" { print $$2 }' .github/
 lint-actions:
 	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,actionlint) -no-color \
 		-ignore 'specifying action "\$$/[^"]*" in invalid format'
-	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,zizmor) --offline .github/workflows receive cleanup
+	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,zizmor) --offline .github/workflows receive cleanup setup
 
 # Findings fail the target (--error). SEMGREP_ARGS adds options, for example
 # --sarif-output=semgrep.sarif in CI.
@@ -59,14 +59,34 @@ SEMGREP_ARGS ?=
 semgrep:
 	docker run --rm -v "$(CURDIR)":/src -w /src $(call tool_image,semgrep) \
 		semgrep scan --config p/security-audit --config p/secrets --config p/golang \
-		--metrics=off --error --exclude=bin $(SEMGREP_ARGS)
+		--metrics=off --error --exclude=bin --exclude=dist $(SEMGREP_ARGS)
 
 .PHONY: vuln
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
+# The setup action (plain Node, no dependencies).
+.PHONY: test-js
+test-js:
+	node --test setup/lib.test.js
+
+# Releases (see tools/release): record the checksums of VERSION in
+# setup/releases.json, built in the pinned Go image; commit, then tag that
+# commit. release-check builds and compares without recording.
+release_build = docker run --rm -v "$(CURDIR)":/src -w /src --user "$$(id -u):$$(id -g)" \
+	-e HOME=/tmp -e GOCACHE=/tmp/go-cache -e GOMODCACHE=/tmp/go-mod \
+	$(call tool_image,golang) go run ./tools/release -version "$(VERSION)" -out dist
+
+.PHONY: release-record release-check
+release-record:
+	@test -n "$(VERSION)" || { echo "usage: make release-record VERSION=v0.1.0"; exit 1; }
+	$(release_build) -record
+release-check:
+	@test -n "$(VERSION)" || { echo "usage: make release-check VERSION=v0.1.0"; exit 1; }
+	$(release_build)
+
 .PHONY: check
-check: fmt-check vet lint test
+check: fmt-check vet lint test test-js
 
 .PHONY: clean
 clean:
