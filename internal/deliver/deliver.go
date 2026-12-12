@@ -309,6 +309,12 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 		Binding: delivery.Binding{RunID: claims.RunID, RunAttempt: claims.RunAttempt, CheckRunID: claims.CheckRunID},
 		Secrets: map[string][]byte{},
 	}
+	// Wipe every value once it is sealed, or when something fails.
+	defer func() {
+		for _, v := range payload.Secrets {
+			clear(v)
+		}
+	}()
 	for _, name := range req.Secrets {
 		value, err := d.secret(ctx, name, sources[name])
 		if err != nil {

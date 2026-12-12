@@ -21,9 +21,10 @@ import (
 const ConfigDir = ".placet"
 
 // Prompter asks the user for secret input without echoing it, and for
-// yes/no confirmations.
+// yes/no confirmations. ReadSecret returns bytes, not a string, so that the
+// caller can wipe them (clear) after use.
 type Prompter interface {
-	ReadSecret(prompt string) (string, error)
+	ReadSecret(prompt string) ([]byte, error)
 	Confirm(question string) (bool, error)
 }
 
@@ -127,9 +128,12 @@ func (p project) repo(override string) (github.Repo, error) {
 }
 
 // localVaults loads the maintainer's local vaults for the project's
-// repository (--repo, or the origin remote). Without a file, or when the
-// repository cannot be determined without --repo, there are none (nil); a
-// file that cannot be read or parsed is an error.
+// repository (--repo, or the origin remote). Without a file there are none;
+// a file that cannot be read or parsed is an error. When the repository
+// cannot be determined (no --repo, no origin remote, no PLACET_VAULTS), local
+// vaults are skipped, which keeps repositories without a remote working; if
+// this user has local vaults at all, a hint on stderr says how they are
+// found.
 func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 	override, _ := cmd.Flags().GetString("repo")
 	repo, err := p.repo(override)

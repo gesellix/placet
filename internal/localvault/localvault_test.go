@@ -208,9 +208,9 @@ secret d: {exe} pass pw3 vd
 	asked := map[string]int{}
 	r := &localvault.Runner{
 		Stderr: &bytes.Buffer{},
-		Prompt: func(p string) (string, error) {
+		Prompt: func(p string) ([]byte, error) {
 			asked[p]++
-			return map[string]string{"First: ": "pw1", "Second: ": "pw2"}[p], nil
+			return []byte(map[string]string{"First: ": "pw1", "Second: ": "pw2"}[p]), nil
 		},
 	}
 	for _, c := range []struct{ name, want string }{{"a", "va"}, {"b", "vb"}, {"c", "vc"}, {"a", "va"}} {
@@ -234,7 +234,7 @@ secret d: {exe} pass pw3 vd
 func TestRunnerWrongPassphrase(t *testing.T) {
 	s, _ := vaults(t, "format: 1\n[vault v]\ntype: command\npassphrase: P\nsecret a: {exe} pass right x\n")
 	var errOut bytes.Buffer
-	r := &localvault.Runner{Stderr: &errOut, Prompt: func(string) (string, error) { return "wrong", nil }}
+	r := &localvault.Runner{Stderr: &errOut, Prompt: func(string) ([]byte, error) { return []byte("wrong"), nil }}
 	if _, err := getAll(t, r, s, "a"); err == nil {
 		t.Fatal("no error")
 	}
@@ -243,9 +243,49 @@ func TestRunnerWrongPassphrase(t *testing.T) {
 	}
 }
 
+func TestRunnerForgetsAWrongPassphrase(t *testing.T) {
+	s, _ := vaults(t, `format: 1
+[vault v]
+type: command
+passphrase: P
+secret a: {exe} pass right x
+secret b: {exe} pass right y
+`)
+	answers := [][]byte{[]byte("wrong"), []byte("right")}
+	asked := 0
+	r := &localvault.Runner{Stderr: &bytes.Buffer{}, Prompt: func(string) ([]byte, error) {
+		asked++
+		a := answers[0]
+		answers = answers[1:]
+		return a, nil
+	}}
+	if _, err := getAll(t, r, s, "a"); err == nil {
+		t.Fatal("the wrong passphrase was accepted")
+	}
+	// The next secret of the vault asks again instead of reusing "wrong".
+	if v, err := getAll(t, r, s, "b"); err != nil || string(v) != "y" || asked != 2 {
+		t.Fatalf("%q %v, asked %d times", v, err, asked)
+	}
+	// A right passphrase stays remembered.
+	if _, err := getAll(t, r, s, "a"); err != nil || asked != 2 {
+		t.Fatalf("%v, asked %d times", err, asked)
+	}
+}
+
+func TestRunnerReadsOutputOfAnySize(t *testing.T) {
+	s, _ := vaults(t, "format: 1\n[vault v]\ntype: command\nsecret a: {exe} big 100000\nsecret b: {exe} big 5000000\n")
+	r := &localvault.Runner{Stderr: &bytes.Buffer{}}
+	for name, n := range map[string]int{"a": 100000, "b": 5000000} {
+		v, err := getAll(t, r, s, name)
+		if err != nil || len(v) != n {
+			t.Fatalf("%s: %d bytes, %v", name, len(v), err)
+		}
+	}
+}
+
 func TestRunnerPromptError(t *testing.T) {
 	s, _ := vaults(t, "format: 1\n[vault v]\ntype: command\npassphrase: P\nsecret a: {exe} pass x y\n")
-	r := &localvault.Runner{Stderr: &bytes.Buffer{}, Prompt: func(string) (string, error) { return "", errors.New("no terminal") }}
+	r := &localvault.Runner{Stderr: &bytes.Buffer{}, Prompt: func(string) ([]byte, error) { return nil, errors.New("no terminal") }}
 	if _, err := getAll(t, r, s, "a"); err == nil || !strings.Contains(err.Error(), "no terminal") {
 		t.Fatalf("%v", err)
 	}
@@ -254,7 +294,7 @@ func TestRunnerPromptError(t *testing.T) {
 func TestRunnerWithoutPassphraseInheritsStdin(t *testing.T) {
 	s, _ := vaults(t, "format: 1\n[vault v]\ntype: command\nsecret a: {exe} cat\n")
 	r := &localvault.Runner{Stderr: &bytes.Buffer{}, Stdin: strings.NewReader("from the terminal"),
-		Prompt: func(string) (string, error) { t.Fatal("asked"); return "", nil }}
+		Prompt: func(string) ([]byte, error) { t.Fatal("asked"); return nil, nil }}
 	if v, err := getAll(t, r, s, "a"); err != nil || string(v) != "from the terminal" {
 		t.Fatalf("%q %v", v, err)
 	}
