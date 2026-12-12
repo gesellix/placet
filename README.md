@@ -10,8 +10,8 @@ into CI runs work; user documentation follows.
 ## Install
 
 Binaries for Linux, macOS and Windows are attached to each release, with
-`SHA256SUMS` and a build provenance attestation
-(`gh attestation verify <file> --repo gesellix/release-it`). Or build from
+`SHA256SUMS` and, once this repository is public, a build provenance
+attestation (`gh attestation verify <file> --repo gesellix/release-it`). Or build from
 source:
 
 ```sh
