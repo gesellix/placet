@@ -1,12 +1,12 @@
 # A real delivery with the receive and cleanup actions of the running commit
 # ("$/" resolves to it, without a checkout), and a reference for workflows
-# that receive secrets. Start it by hand, then run "release-it deliver" while
+# that receive secrets. Start it by hand, then run "placet deliver" while
 # the job waits. The secrets are dummies; the job prints only their names,
 # sizes and SHA-256 sums.
 #
-# The matching profile is [test] in .release-it/delivery, and the test
-# values are in .release-it/vault (see CLAUDE.md, "This repository's own
-# .release-it/"). It allows runs on main only; to try a branch, add it to
+# The matching profile is [test] in .placet/delivery, and the test
+# values are in .placet/vault (see CLAUDE.md, "This repository's own
+# .placet/"). It allows runs on main only; to try a branch, add it to
 # "ref:" in a local, uncommitted copy of the profile.
 name: Delivery test
 
@@ -16,7 +16,7 @@ on:
       version:
         # An empty input arrives as the default, so "release" stands for
         # the empty version of the receive action.
-        description: 'release-it to run: "source" (this commit), "release" (the release this commit names) or a recorded release such as v0.1.0'
+        description: 'placet to run: "source" (this commit), "release" (the release this commit names) or a recorded release such as v0.1.0'
         type: string
         default: source
 
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   receive:
     runs-on: ubuntu-latest
-    environment: release-it-test
+    environment: placet-test
     timeout-minutes: 20
     permissions:
       contents: read

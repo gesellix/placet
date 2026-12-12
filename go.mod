@@ -1,4 +1,4 @@
-module github.com/gesellix/release-it
+module github.com/gesellix/placet
 
 go 1.27.5
 

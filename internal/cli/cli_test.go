@@ -10,7 +10,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/identity"
+	"github.com/gesellix/placet/internal/identity"
 )
 
 type fixedPrompter struct {
@@ -103,7 +103,7 @@ func (u *user) mustRun(stdin string, args ...string) string {
 
 func (u *user) answer(a ...string) { u.prompter.answers = append(u.prompter.answers, a...) }
 
-// keys returns the public keys "release-it recipient" prints, as the
+// keys returns the public keys "placet recipient" prints, as the
 // arguments "maintainers add" takes.
 func (u *user) keys() []string {
 	return strings.Fields(u.mustRun("", "recipient"))
@@ -182,7 +182,7 @@ func TestMaintainerLifecycle(t *testing.T) {
 	if out = bob.mustRun("", "vault", "verify"); !strings.Contains(out, "signed by bob") {
 		t.Fatalf("after removing alice, bob signed the entries: %s", out)
 	}
-	if got := alice.mustRun("", "maintainers", "list"); !strings.HasPrefix(got, "bob  age1pq1") || !strings.Contains(got, "signing key release-it-sig1:") {
+	if got := alice.mustRun("", "maintainers", "list"); !strings.HasPrefix(got, "bob  age1pq1") || !strings.Contains(got, "signing key placet-sig1:") {
 		t.Fatalf("list: %q", got)
 	}
 
@@ -242,12 +242,12 @@ func TestMaintainersCheck(t *testing.T) {
 
 func TestCommandsOutsideAProject(t *testing.T) {
 	u := newUser(t, "alice", t.TempDir())
-	if _, err := u.run("", "vault", "list"); err == nil || !strings.Contains(err.Error(), "release-it init") {
+	if _, err := u.run("", "vault", "list"); err == nil || !strings.Contains(err.Error(), "placet init") {
 		t.Fatalf("got %v", err)
 	}
 }
 
-// writeV1Project writes what an earlier release-it left behind: a format 1
+// writeV1Project writes what an earlier placet left behind: a format 1
 // identity, maintainers file and vault entry.
 func writeV1Project(t *testing.T, u *user, login string) {
 	t.Helper()
@@ -274,7 +274,7 @@ func writeV1Project(t *testing.T, u *user, login string) {
 	write(u.paths.Identity, encrypt("# public key: "+a.Recipient().String()+"\n"+a.String()+"\n", sr))
 	write(u.paths.Recipient, []byte(a.Recipient().String()+"\n"))
 	write(filepath.Join(u.repo, ConfigDir, "maintainers"), []byte("format 1\n"+login+" "+a.Recipient().String()+"\n"))
-	write(filepath.Join(u.repo, ConfigDir, "vault", "token.age"), encrypt("release-it-secret 1\nname: token\n\nold value", a.Recipient()))
+	write(filepath.Join(u.repo, ConfigDir, "vault", "token.age"), encrypt("placet-secret 1\nname: token\n\nold value", a.Recipient()))
 }
 
 func TestMigrationFromVersion1(t *testing.T) {
@@ -294,7 +294,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 
 	alice.answer(pass)
 	out := alice.mustRun("", "keygen", "--upgrade")
-	if !strings.Contains(out, "release-it-sig1:") {
+	if !strings.Contains(out, "placet-sig1:") {
 		t.Fatalf("upgrade output: %s", out)
 	}
 	// The age key is unchanged: updating the entry needs no re-encryption

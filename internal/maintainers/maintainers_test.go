@@ -7,7 +7,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/signing"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 func newRecipient(t *testing.T) *age.HybridRecipient {
@@ -88,7 +88,7 @@ func TestParseErrors(t *testing.T) {
 		"comment only":     "# nothing\n",
 		"extra field":      "format 1\nalice " + r + " extra\n",
 		"sig key in v1":    "format 1\nalice " + r + " " + sig + "\n",
-		"bad sig key":      "format 2\nalice " + r + " release-it-sig1:AAAA\n",
+		"bad sig key":      "format 2\nalice " + r + " placet-sig1:AAAA\n",
 		"v2 extra field":   "format 2\nalice " + r + " " + sig + " extra\n",
 		"duplicate sig":    "format 2\nalice " + r + " " + sig + "\nbob " + newRecipient(t).String() + " " + sig + "\n",
 		"bad format token": "version 1\n",

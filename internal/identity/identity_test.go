@@ -47,7 +47,7 @@ func TestGenerateLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "AGE-SECRET-KEY") || strings.Contains(string(raw), "RELEASE-IT-SIG-SECRET") {
+	if strings.Contains(string(raw), "AGE-SECRET-KEY") || strings.Contains(string(raw), "PLACET-SIG-SECRET") {
 		t.Fatal("identity file holds the key in plaintext")
 	}
 	if runtime.GOOS != "windows" {
@@ -107,7 +107,7 @@ func TestDefaultPathsFromEnv(t *testing.T) {
 	}
 }
 
-// writeV1 writes an identity as release-it wrote it in format 1: comments
+// writeV1 writes an identity as placet wrote it in format 1: comments
 // and the age key, no header line, a one-line public key file.
 func writeV1(t *testing.T, p Paths) *age.HybridIdentity {
 	t.Helper()
@@ -180,10 +180,10 @@ func TestParseIdentityErrors(t *testing.T) {
 	a, _ := age.GenerateHybridIdentity()
 	cases := map[string]string{
 		"empty":          "# nothing\n",
-		"newer":          "release-it-identity 3\n" + a.String() + "\n",
-		"bad version":    "release-it-identity x\n" + a.String() + "\n",
-		"v2 without sig": "release-it-identity 2\n" + a.String() + "\n",
-		"sig in v1":      a.String() + "\nRELEASE-IT-SIG-SECRET-1:AAAA\n",
+		"newer":          "placet-identity 3\n" + a.String() + "\n",
+		"bad version":    "placet-identity x\n" + a.String() + "\n",
+		"v2 without sig": "placet-identity 2\n" + a.String() + "\n",
+		"sig in v1":      a.String() + "\nPLACET-SIG-SECRET-1:AAAA\n",
 		"two age keys":   a.String() + "\n" + a.String() + "\n",
 		"not an age key": "hello\n",
 	}

@@ -14,11 +14,11 @@ import (
 	"filippo.io/age"
 	"github.com/spf13/cobra"
 
-	"github.com/gesellix/release-it/internal/deliver"
-	"github.com/gesellix/release-it/internal/github"
-	"github.com/gesellix/release-it/internal/oidc"
-	"github.com/gesellix/release-it/internal/profiles"
-	"github.com/gesellix/release-it/internal/runner"
+	"github.com/gesellix/placet/internal/deliver"
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/oidc"
+	"github.com/gesellix/placet/internal/profiles"
+	"github.com/gesellix/placet/internal/runner"
 )
 
 func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "delivery") }
@@ -35,15 +35,15 @@ func newDeliverCommand(env *Env) *cobra.Command {
 		Short: "Deliver secrets to a waiting workflow run",
 		Long: `Deliver the secrets a workflow run asks for, after checking that the run's key
 really belongs to it (OIDC token: repository, run, attempt, job, environment,
-workflow, ref) and that .release-it/delivery allows them for that job.
+workflow, ref) and that .placet/delivery allows them for that job.
 
 Without --run, deliver takes the one waiting or running run of a workflow
-listed in .release-it/delivery. It approves a pending deployment if the
+listed in .placet/delivery. It approves a pending deployment if the
 Environment requires reviewers, asks before delivering, and removes the
 payload ref when done.
 
 deliver writes to the repository with your gh login: it creates and deletes
-refs/release-it/<run>-<attempt>-<check run>, which holds only the encrypted
+refs/placet/<run>-<attempt>-<check run>, which holds only the encrypted
 payload.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -182,9 +182,9 @@ func newReceiveCommand(_ *Env) *cobra.Command {
 action, which uploads the request and the acknowledgement as artifacts
 between these steps:
 
-  release-it receive prepare <secret>...     key, OIDC token, request
+  placet receive prepare <secret>...     key, OIDC token, request
   (actions/upload-artifact: the request)
-  release-it receive wait --work-dir <dir>   payload, secrets, acknowledgement
+  placet receive wait --work-dir <dir>   payload, secrets, acknowledgement
   (actions/upload-artifact: the acknowledgement)
 
 The job needs "permissions: contents: read, id-token: write" and an

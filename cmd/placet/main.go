@@ -1,4 +1,4 @@
-// Command release-it delivers release secrets into approved CI runs, without
+// Command placet delivers release secrets into approved CI runs, without
 // storing them in GitHub.
 package main
 
@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/gesellix/release-it/internal/cli"
+	"github.com/gesellix/placet/internal/cli"
 )
 
 // version is set at release builds (tools/release) with -ldflags -X.
@@ -21,7 +21,7 @@ func main() {
 		Prompter: cli.TerminalPrompter{},
 	}
 	if err := cli.NewRootCommand(env).Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "release-it:", err)
+		fmt.Fprintln(os.Stderr, "placet:", err)
 		os.Exit(1)
 	}
 }

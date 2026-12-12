@@ -46,7 +46,7 @@ func TestMask(t *testing.T) {
 }
 
 func TestWaitRefusesForeignDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "release-it-x")
+	dir := filepath.Join(t.TempDir(), "placet-x")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,10 @@
-name: release-it cleanup
+name: placet cleanup
 description: >-
-  Remove the ephemeral key and the secrets that gesellix/release-it/receive
+  Remove the ephemeral key and the secrets that gesellix/placet/receive
   wrote. Run it with "if: always()".
 inputs:
   dir:
-    description: The dir output of gesellix/release-it/receive.
+    description: The dir output of gesellix/placet/receive.
     required: true
 runs:
   using: composite
@@ -14,10 +14,10 @@ runs:
       env:
         DIR: ${{ inputs.dir }}
       run: |
-        bin="$RUNNER_TEMP/release-it-bin/release-it"
+        bin="$RUNNER_TEMP/placet-bin/placet"
         if [ -x "$bin" ]; then
           "$bin" cleanup --work-dir "$DIR"
-        elif [ -n "$DIR" ] && [ -f "$DIR/.release-it-receive" ]; then
+        elif [ -n "$DIR" ] && [ -f "$DIR/.placet-receive" ]; then
           rm -rf -- "$DIR"
           echo "Removed the ephemeral key and the secrets."
         else

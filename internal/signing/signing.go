@@ -5,8 +5,8 @@
 //
 // Text encodings, with a version in the prefix:
 //
-//	public key:  release-it-sig1:<base64url(ed25519 public key || ML-DSA-65 public key)>
-//	private key: RELEASE-IT-SIG-SECRET-1:<base64url(ed25519 seed || ML-DSA-65 seed)>
+//	public key:  placet-sig1:<base64url(ed25519 public key || ML-DSA-65 public key)>
+//	private key: PLACET-SIG-SECRET-1:<base64url(ed25519 seed || ML-DSA-65 seed)>
 package signing
 
 import (
@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	publicPrefix  = "release-it-sig1:"
-	privatePrefix = "RELEASE-IT-SIG-SECRET-1:"
+	publicPrefix  = "placet-sig1:"
+	privatePrefix = "PLACET-SIG-SECRET-1:"
 
 	edSeedSize = ed25519.SeedSize
 	mlSeedSize = mldsa.PrivateKeySize
@@ -79,7 +79,7 @@ func fromSeed(seed []byte) (*PrivateKey, error) {
 func ParsePrivateKey(s string) (*PrivateKey, error) {
 	rest, ok := strings.CutPrefix(s, privatePrefix)
 	if !ok {
-		return nil, errors.New("not a release-it signing key")
+		return nil, errors.New("not a placet signing key")
 	}
 	seed, err := base64.RawURLEncoding.DecodeString(rest)
 	if err != nil {
@@ -116,7 +116,7 @@ func (k *PrivateKey) Sign(context string, message []byte) ([]byte, error) {
 func ParsePublicKey(s string) (*PublicKey, error) {
 	rest, ok := strings.CutPrefix(s, publicPrefix)
 	if !ok {
-		return nil, fmt.Errorf("not a release-it signing key (%s...)", publicPrefix)
+		return nil, fmt.Errorf("not a placet signing key (%s...)", publicPrefix)
 	}
 	b, err := base64.RawURLEncoding.DecodeString(rest)
 	if err != nil {

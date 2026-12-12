@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gesellix/release-it/internal/identity"
+	"github.com/gesellix/placet/internal/identity"
 )
 
 func newKeygenCommand(env *Env) *cobra.Command {
@@ -23,7 +23,7 @@ keys; share them with the other maintainers, keep the passphrase to yourself.
 The identity is stored in the user configuration directory, or at
 $` + identity.EnvPath + ` if set. An existing identity is never overwritten.
 
---upgrade adds a signing key to an identity made by an earlier release-it,
+--upgrade adds a signing key to an identity made by an earlier placet,
 keeping its age key, and keeps the old files with the suffix ".v1".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -43,7 +43,7 @@ keeping its age key, and keeps the old files with the suffix ".v1".`,
 				}
 				fmt.Fprintf(out, "Added a signing key to %s (old files kept as *.v1).\n", paths.Identity)
 				printPublic(out, paths, id.Public())
-				fmt.Fprintln(out, "Update your entry: release-it maintainers add --replace <login> $(release-it recipient)")
+				fmt.Fprintln(out, "Update your entry: placet maintainers add --replace <login> $(placet recipient)")
 				return nil
 			}
 			pass, err := env.Prompter.ReadSecret(fmt.Sprintf("New passphrase (at least %d characters): ", identity.MinPassphraseLen))
@@ -94,7 +94,7 @@ func newRecipientCommand(env *Env) *cobra.Command {
 			}
 			fmt.Fprint(cmd.OutOrStdout(), string(pub.Marshal()))
 			if pub.Signing == nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "No signing key yet: run release-it keygen --upgrade.")
+				fmt.Fprintln(cmd.ErrOrStderr(), "No signing key yet: run placet keygen --upgrade.")
 			}
 			return nil
 		},

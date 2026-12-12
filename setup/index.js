@@ -1,5 +1,5 @@
 'use strict';
-// Installs a release-it binary of a recorded release and checks it against
+// Installs a placet binary of a recorded release and checks it against
 // the checksum committed next to this file.
 
 const fs = require('node:fs');
@@ -32,16 +32,16 @@ async function main() {
   if (!tmp) {
     throw new Error('RUNNER_TEMP is not set');
   }
-  const dir = path.join(tmp, 'release-it-bin');
+  const dir = path.join(tmp, 'placet-bin');
   fs.mkdirSync(dir, { recursive: true });
-  const bin = path.join(dir, process.platform === 'win32' ? 'release-it.exe' : 'release-it');
+  const bin = path.join(dir, process.platform === 'win32' ? 'placet.exe' : 'placet');
   fs.writeFileSync(bin, data, { mode: 0o755 });
   fs.chmodSync(bin, 0o755);
 
   appendFile('GITHUB_OUTPUT', `path=${bin}`);
   appendFile('GITHUB_OUTPUT', `version=${version}`);
   appendFile('GITHUB_PATH', dir);
-  console.log(`Installed release-it ${version} (${asset}, sha256 ${want}).`);
+  console.log(`Installed placet ${version} (${asset}, sha256 ${want}).`);
 }
 
 main().catch((err) => {

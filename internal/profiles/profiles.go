@@ -1,4 +1,4 @@
-// Package profiles reads .release-it/delivery: named profiles that say which
+// Package profiles reads .placet/delivery: named profiles that say which
 // workflow job may receive which secrets (spec-v1.md section 5.3).
 //
 // Format (version 1), comments start with '#':
@@ -39,7 +39,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 // FormatVersion is the format this version reads and documents.
@@ -231,7 +231,7 @@ func parseFormat(line string) (int, error) {
 		return 0, fmt.Errorf("invalid format version %q", value)
 	}
 	if v > FormatVersion {
-		return 0, fmt.Errorf("format %d is newer than this release-it supports (%d), update release-it", v, FormatVersion)
+		return 0, fmt.Errorf("format %d is newer than this placet supports (%d), update placet", v, FormatVersion)
 	}
 	return v, nil
 }

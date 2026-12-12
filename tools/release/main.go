@@ -1,4 +1,4 @@
-// Command release builds the release binaries of release-it reproducibly and
+// Command release builds the release binaries of placet reproducibly and
 // records or checks their SHA-256 checksums in setup/releases.json.
 //
 // The build uses the committed state only: it exports HEAD with git archive
@@ -46,7 +46,7 @@ type Target struct{ OS, Arch string }
 
 // Asset is the file name of the binary on the release page.
 func (t Target) Asset() string {
-	name := "release-it-" + t.OS + "-" + t.Arch
+	name := "placet-" + t.OS + "-" + t.Arch
 	if t.OS == "windows" {
 		name += ".exe"
 	}
@@ -113,6 +113,24 @@ func (r *Releases) Check(version string, sums map[string]string) error {
 	}
 	if len(bad) > 0 {
 		return fmt.Errorf("the build of %s differs from the recorded checksums: %s", version, strings.Join(bad, ", "))
+	}
+	return nil
+}
+
+// legacyAssetPrefix names the assets of releases made before the project was
+// renamed to placet (v0.1.0). Their entries stay as recorded.
+const legacyAssetPrefix = "release-it-"
+
+// completeRecorded accepts a recorded entry with either asset names.
+func completeRecorded(sums map[string]string) error {
+	if complete(sums) == nil {
+		return nil
+	}
+	for _, t := range Targets {
+		legacy := legacyAssetPrefix + strings.TrimPrefix(t.Asset(), "placet-")
+		if len(sums[legacy]) != sha256.Size*2 {
+			return fmt.Errorf("no checksum for %s", t.Asset())
+		}
 	}
 	return nil
 }
@@ -255,7 +273,7 @@ func build(version, out string) (map[string]string, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return nil, err
 	}
-	src, err := os.MkdirTemp("", "release-it-src-")
+	src, err := os.MkdirTemp("", "placet-src-")
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +289,7 @@ func build(version, out string) (map[string]string, error) {
 		path := filepath.Join(out, t.Asset())
 		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false",
 			"-ldflags", "-s -w -buildid= -X main.version="+version,
-			"-o", path, "./cmd/release-it")
+			"-o", path, "./cmd/placet")
 		// Everything that changes the output is fixed here; later entries
 		// override the caller's environment.
 		cmd.Env = append(os.Environ(),

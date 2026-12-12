@@ -1,10 +1,10 @@
 // Package maintainers reads and writes the list of maintainers and their
-// public keys (.release-it/maintainers).
+// public keys (.placet/maintainers).
 //
 // Format (version 2), one entry per line, comments start with '#':
 //
 //	format 2
-//	<github-login> <age1pq1... recipient> [<release-it-sig1:... signing key>]
+//	<github-login> <age1pq1... recipient> [<placet-sig1:... signing key>]
 //
 // The signing key is optional, so a maintainer who has not upgraded their
 // identity yet keeps their entry; such a maintainer cannot sign vault
@@ -25,8 +25,8 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/fsutil"
-	"github.com/gesellix/release-it/internal/signing"
+	"github.com/gesellix/placet/internal/fsutil"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 // FormatVersion is the format this version writes. Reading accepts every
@@ -194,7 +194,7 @@ func Parse(r io.Reader) (*List, error) {
 				return nil, fmt.Errorf("line %d: invalid format version %q", n, fields[1])
 			}
 			if v > FormatVersion {
-				return nil, fmt.Errorf("line %d: format %d is newer than this release-it supports (%d), update release-it", n, v, FormatVersion)
+				return nil, fmt.Errorf("line %d: format %d is newer than this placet supports (%d), update placet", n, v, FormatVersion)
 			}
 			version = v
 			continue
@@ -262,7 +262,7 @@ func Load(path string) (*List, error) {
 // Marshal renders the list in the current format.
 func (l *List) Marshal() []byte {
 	var b bytes.Buffer
-	b.WriteString("# release-it maintainers: GitHub login, post-quantum age public key,\n")
+	b.WriteString("# placet maintainers: GitHub login, post-quantum age public key,\n")
 	b.WriteString("# and signing key. Change this file only through a reviewed pull request.\n")
 	fmt.Fprintf(&b, "format %d\n", FormatVersion)
 	for _, m := range l.entries {

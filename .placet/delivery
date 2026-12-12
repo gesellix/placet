@@ -3,7 +3,7 @@ format: 1
 [test]
 workflow:    .github/workflows/delivery-test.yml
 job:         receive
-environment: release-it-test
+environment: placet-test
 ref:         refs/heads/main
 secrets:     test-text test-binary
 protected-ref: true

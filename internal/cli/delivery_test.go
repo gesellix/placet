@@ -24,11 +24,11 @@ func TestSetOutputs(t *testing.T) {
 	}
 	t.Setenv("GITHUB_OUTPUT", out)
 	cmd := &cobra.Command{}
-	if err := setOutputs(cmd, "dir", "/dev/shm/release-it-1", "artifact", "a"); err != nil {
+	if err := setOutputs(cmd, "dir", "/dev/shm/placet-1", "artifact", "a"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(out)
-	if string(b) != "x=1\ndir=/dev/shm/release-it-1\nartifact=a\n" {
+	if string(b) != "x=1\ndir=/dev/shm/placet-1\nartifact=a\n" {
 		t.Fatalf("%q", b)
 	}
 	if err := setOutputs(cmd, "dir", "a\nb=c"); err == nil {

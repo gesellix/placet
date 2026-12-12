@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "repository": "gesellix/release-it",
+  "repository": "gesellix/placet",
   "default": "v0.1.0",
   "releases": {
     "v0.1.0": {

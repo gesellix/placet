@@ -13,7 +13,7 @@ linters:
     - ineffassign
     - staticcheck
     - unused
-    # Error handling: release-it reports why a secret could not be read or
+    # Error handling: placet reports why a secret could not be read or
     # delivered, so wrapped errors must stay inspectable.
     - errorlint
     - nilerr
@@ -99,4 +99,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/gesellix/release-it
+        - github.com/gesellix/placet

@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"github.com/gesellix/release-it/internal/github"
+	"github.com/gesellix/placet/internal/github"
 )
 
 type ghClient struct {

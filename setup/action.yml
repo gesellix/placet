@@ -1,6 +1,6 @@
-name: release-it setup
+name: placet setup
 description: >-
-  Install a release of release-it and check it against the SHA-256 checksum
+  Install a release of placet and check it against the SHA-256 checksum
   recorded at the commit of this action. Without "version", it installs the
   release this commit of the action names.
 inputs:

@@ -2,14 +2,14 @@
 GOLANGCI_LINT_VERSION ?= v2.14.0
 GOVULNCHECK_VERSION ?= v1.8.0
 
-BINARY ?= bin/release-it
+BINARY ?= bin/placet
 
 .PHONY: all
 all: check build
 
 .PHONY: build
 build:
-	go build -o $(BINARY) ./cmd/release-it
+	go build -o $(BINARY) ./cmd/placet
 
 .PHONY: test
 test:

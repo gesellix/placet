@@ -1,7 +1,7 @@
-// Package compat checks that this release-it reads every file format
+// Package compat checks that this placet reads every file format
 // version that was written before (spec-v1.md section 10.3, CLAUDE.md).
 //
-// testdata/<format>/<version>/ holds files as an earlier release-it wrote
+// testdata/<format>/<version>/ holds files as an earlier placet wrote
 // them. They are never rewritten: when a format changes, add a directory for
 // the new version and keep the old ones.
 //
@@ -28,11 +28,11 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/delivery"
-	"github.com/gesellix/release-it/internal/identity"
-	"github.com/gesellix/release-it/internal/maintainers"
-	"github.com/gesellix/release-it/internal/profiles"
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/delivery"
+	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/maintainers"
+	"github.com/gesellix/placet/internal/profiles"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 var update = flag.Bool("update", false, "write missing fixtures")
@@ -63,7 +63,7 @@ protected-ref: true
 [test]
 workflow:    .github/workflows/delivery-test.yml
 job:         receive
-environment: release-it-test
+environment: placet-test
 ref:         refs/heads/main refs/heads/delivery-test
 secrets:     test-text
 secrets:     test-binary
@@ -130,9 +130,31 @@ func generateV1(t *testing.T) {
 	t.Helper()
 	requireFrozen(t,
 		td("identity", "1", "identity.age"), td("identity", "1", "identity.pub"),
-		td("maintainers", "1", "maintainers"),
-		td("vault", "1", "vault", "test-text.age"), td("vault", "1", "vault", "test-binary.age"))
+		td("maintainers", "1", "maintainers"))
 	rcpt := fixtureIdentity(t, "1").Age.Recipient()
+
+	// Vault entries of format 1 are unsigned; the current code no longer
+	// writes them, so they are written here by hand. (Regenerated once when
+	// the project was renamed from release-it to placet, before it was
+	// public.)
+	for name, value := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
+		path := td("vault", "1", "vault", name+".age")
+		if exists(t, path) {
+			continue
+		}
+		var buf bytes.Buffer
+		w, err := age.Encrypt(&buf, rcpt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(append([]byte("placet-secret 1\nname: "+name+"\n\n"), value...)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		writeMissing(t, path, buf.Bytes())
+	}
 
 	writeMissing(t, td("delivery", "1", "delivery"), []byte(deliveryV1))
 

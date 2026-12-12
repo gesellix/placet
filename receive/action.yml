@@ -1,8 +1,8 @@
-name: release-it receive
+name: placet receive
 description: >-
-  Receive release secrets from a maintainer running "release-it deliver".
+  Receive release secrets from a maintainer running "placet deliver".
   The job needs an environment and "permissions: contents: read, id-token: write".
-  Run gesellix/release-it/cleanup with "if: always()" after the last step that
+  Run gesellix/placet/cleanup with "if: always()" after the last step that
   uses the secrets.
 inputs:
   secrets:
@@ -14,15 +14,15 @@ inputs:
     default: 15m
   version:
     description: >-
-      The release of release-it to run, such as v0.1.0. Empty means the
+      The release of placet to run, such as v0.1.0. Empty means the
       release this commit of the action names; only releases recorded at this
-      commit can be chosen. "source" builds release-it from the action's own
+      commit can be chosen. "source" builds placet from the action's own
       source at this commit instead.
     required: false
     default: ''
 outputs:
   dir:
-    description: The work directory; pass it to gesellix/release-it/cleanup.
+    description: The work directory; pass it to gesellix/placet/cleanup.
     value: ${{ steps.prepare.outputs.dir }}
   secrets-dir:
     description: Directory with one file per secret, named like the secret.
@@ -32,7 +32,7 @@ runs:
   steps:
     # A release, checked against the checksums committed next to the setup
     # action ("$/" is this repository at the commit the workflow pinned).
-    - name: Install release-it
+    - name: Install placet
       if: inputs.version != 'source'
       uses: $/setup
       with:
@@ -44,12 +44,12 @@ runs:
       with:
         go-version-file: ${{ github.action_path }}/../go.mod
         cache: false
-    - name: Build release-it
+    - name: Build placet
       if: inputs.version == 'source'
       shell: bash
       env:
         SRC: ${{ github.action_path }}/..
-      run: go build -C "$SRC" -trimpath -ldflags "-X main.version=source" -o "$RUNNER_TEMP/release-it-bin/release-it" ./cmd/release-it
+      run: go build -C "$SRC" -trimpath -ldflags "-X main.version=source" -o "$RUNNER_TEMP/placet-bin/placet" ./cmd/placet
     - name: Prepare the request
       id: prepare
       shell: bash
@@ -57,7 +57,7 @@ runs:
         SECRETS: ${{ inputs.secrets }}
       run: |
         # shellcheck disable=SC2086 # word splitting of the names is wanted
-        "$RUNNER_TEMP/release-it-bin/release-it" receive prepare $SECRETS
+        "$RUNNER_TEMP/placet-bin/placet" receive prepare $SECRETS
     - name: Upload the request
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -72,7 +72,7 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         DIR: ${{ steps.prepare.outputs.dir }}
         TIMEOUT: ${{ inputs.timeout }}
-      run: '"$RUNNER_TEMP/release-it-bin/release-it" receive wait --work-dir "$DIR" --timeout "$TIMEOUT"'
+      run: '"$RUNNER_TEMP/placet-bin/placet" receive wait --work-dir "$DIR" --timeout "$TIMEOUT"'
     - name: Confirm receipt
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

@@ -15,20 +15,20 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 // FormatVersion is the version of the request and payload formats this
-// release-it writes. Reading accepts every version up to it.
+// placet writes. Reading accepts every version up to it.
 const FormatVersion = 1
 
 const (
 	// RequestFile is the file name of the request inside the artifact.
-	RequestFile = "release-it-request.json"
+	RequestFile = "placet-request.json"
 	// AckFile is the file name of the acknowledgement inside its artifact.
-	AckFile = "release-it-ack.json"
+	AckFile = "placet-ack.json"
 
-	payloadMagic = "release-it-payload"
+	payloadMagic = "placet-payload"
 
 	// maxPayloadSize bounds a decrypted payload.
 	maxPayloadSize = 64 << 20
@@ -48,8 +48,8 @@ func ValidateCheckRunID(id string) error {
 }
 
 const (
-	requestPrefix = "release-it-request-"
-	ackPrefix     = "release-it-ack-"
+	requestPrefix = "placet-request-"
+	ackPrefix     = "placet-ack-"
 )
 
 // RequestArtifact is the name of the artifact holding a job's request.
@@ -73,7 +73,7 @@ func AckCheckRunID(artifact string) (string, bool) {
 // PayloadRef is the ref (without "refs/") the payload for a job is
 // published at.
 func PayloadRef(b Binding) string {
-	return fmt.Sprintf("release-it/%s-%s-%s", b.RunID, b.RunAttempt, b.CheckRunID)
+	return fmt.Sprintf("placet/%s-%s-%s", b.RunID, b.RunAttempt, b.CheckRunID)
 }
 
 // Request is what a runner publishes: its ephemeral recipient, the OIDC
@@ -90,7 +90,7 @@ type Request struct {
 // separately (internal/oidc).
 func (r *Request) Validate() error {
 	if r.Format < 1 || r.Format > FormatVersion {
-		return fmt.Errorf("request format %d, this release-it reads up to %d", r.Format, FormatVersion)
+		return fmt.Errorf("request format %d, this placet reads up to %d", r.Format, FormatVersion)
 	}
 	if _, err := age.ParseHybridRecipient(r.Recipient); err != nil {
 		return fmt.Errorf("the runner's key is not a post-quantum age recipient: %w", err)
@@ -143,7 +143,7 @@ func ParseAck(data []byte) (*Ack, error) {
 		return nil, fmt.Errorf("parse the acknowledgement: %w", err)
 	}
 	if a.Format < 1 || a.Format > FormatVersion {
-		return nil, fmt.Errorf("acknowledgement format %d, this release-it reads up to %d", a.Format, FormatVersion)
+		return nil, fmt.Errorf("acknowledgement format %d, this placet reads up to %d", a.Format, FormatVersion)
 	}
 	if err := a.Validate(); err != nil {
 		return nil, err
@@ -227,10 +227,10 @@ func Open(ciphertext []byte, identity age.Identity, want Binding) (*Payload, err
 	}
 	var version int
 	if _, err := fmt.Sscanf(string(header), payloadMagic+" %d", &version); err != nil {
-		return nil, errors.New("not a release-it payload")
+		return nil, errors.New("not a placet payload")
 	}
 	if version < 1 || version > FormatVersion {
-		return nil, fmt.Errorf("payload format %d, this release-it reads up to %d", version, FormatVersion)
+		return nil, fmt.Errorf("payload format %d, this placet reads up to %d", version, FormatVersion)
 	}
 	var p payloadJSON
 	if err := json.Unmarshal(body, &p); err != nil {

@@ -11,21 +11,21 @@ import (
 	"filippo.io/age"
 	"github.com/spf13/cobra"
 
-	"github.com/gesellix/release-it/internal/fsutil"
-	"github.com/gesellix/release-it/internal/github"
-	"github.com/gesellix/release-it/internal/identity"
-	"github.com/gesellix/release-it/internal/maintainers"
-	"github.com/gesellix/release-it/internal/signing"
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/fsutil"
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/maintainers"
+	"github.com/gesellix/placet/internal/signing"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 func newInitCommand(env *Env) *cobra.Command {
 	var login string
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Set up release-it in this repository, with you as the first maintainer",
+		Short: "Set up placet in this repository, with you as the first maintainer",
 		Long: `Create ` + ConfigDir + `/maintainers in the repository directory (--dir, default:
-the working directory), listing you with your public key from release-it keygen.
+the working directory), listing you with your public key from placet keygen.
 Your GitHub login comes from the gh login unless --login is given.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -52,7 +52,7 @@ Your GitHub login comes from the gh login unless --login is given.`,
 				return err
 			}
 			if pub.Signing == nil {
-				return errors.New("your identity has no signing key: run release-it keygen --upgrade first")
+				return errors.New("your identity has no signing key: run placet keygen --upgrade first")
 			}
 			if login == "" {
 				gh, err := env.github()
@@ -73,7 +73,7 @@ Your GitHub login comes from the gh login unless --login is given.`,
 			}
 			if err := fsutil.WriteFileExclusive(p.maintainersPath(), l.Marshal(), 0o644); err != nil {
 				if errors.Is(err, os.ErrExist) {
-					return fmt.Errorf("%s exists already: release-it is set up here", p.maintainersPath())
+					return fmt.Errorf("%s exists already: placet is set up here", p.maintainersPath())
 				}
 				return err
 			}
@@ -151,13 +151,13 @@ func newMaintainersAddCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <login> <age-key> [<signing-key>]",
 		Short: "Add a maintainer and re-encrypt the vault to include them",
-		Long: `Add a maintainer with the public keys "release-it recipient" prints, and
+		Long: `Add a maintainer with the public keys "placet recipient" prints, and
 re-encrypt the vault to include them:
 
-  release-it maintainers add <login> <age1pq1...> <release-it-sig1:...>
+  placet maintainers add <login> <age1pq1...> <placet-sig1:...>
 
 --replace changes the keys of an existing maintainer, for example after
-"release-it keygen --upgrade" added a signing key. The vault is re-encrypted
+"placet keygen --upgrade" added a signing key. The vault is re-encrypted
 only if the age key changes.`,
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -263,9 +263,9 @@ func signerFor(l *maintainers.List, id *identity.Identity) (vault.Signer, error)
 	if !ok {
 		return vault.Signer{}, errors.New("your key is not in the maintainers list")
 	}
-	fix := fmt.Sprintf("release-it maintainers add --replace %s $(release-it recipient)", m.Login)
+	fix := fmt.Sprintf("placet maintainers add --replace %s $(placet recipient)", m.Login)
 	if id.Signing == nil {
-		return vault.Signer{}, fmt.Errorf("your identity has no signing key: run release-it keygen --upgrade, then %s", fix)
+		return vault.Signer{}, fmt.Errorf("your identity has no signing key: run placet keygen --upgrade, then %s", fix)
 	}
 	if m.Signing == nil || !m.Signing.Equal(id.Signing.Public()) {
 		return vault.Signer{}, fmt.Errorf("your entry in the maintainers list does not have your signing key: run %s", fix)
@@ -279,7 +279,7 @@ func (e *Env) vouch(cmd *cobra.Command, login string) func([]string) (bool, erro
 	return func(unsigned []string) (bool, error) {
 		out := cmd.OutOrStdout()
 		fmt.Fprintf(out, "These secrets are unsigned: %s\n", strings.Join(unsigned, ", "))
-		fmt.Fprintln(out, "An earlier release-it wrote them, or someone who can change the repository")
+		fmt.Fprintln(out, "An earlier placet wrote them, or someone who can change the repository")
 		fmt.Fprintln(out, "but is no maintainer. Check in the git history who added them before going on.")
 		return e.Prompter.Confirm(fmt.Sprintf("Sign them as %s?", login))
 	}

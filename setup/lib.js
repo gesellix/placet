@@ -29,11 +29,11 @@ function parseReleases(text) {
 function resolveVersion(releases, input) {
   const v = (input || '').trim();
   if (v === 'source') {
-    throw new Error('version "source" builds release-it from source; the receive action does that, setup installs releases only');
+    throw new Error('version "source" builds placet from source; the receive action does that, setup installs releases only');
   }
   if (v === '') {
     if (!releases.default) {
-      throw new Error('no release of release-it is recorded at this commit of the action; pin a released version of the action, or use version: source with receive');
+      throw new Error('no release of placet is recorded at this commit of the action; pin a released version of the action, or use version: source with receive');
     }
     return releases.default;
   }
@@ -42,7 +42,7 @@ function resolveVersion(releases, input) {
   }
   if (!releases.releases[v]) {
     const known = Object.keys(releases.releases).sort().join(', ') || 'none';
-    throw new Error(`release-it ${v} is not recorded at this commit of the action (known: ${known}); use an action version that knows it`);
+    throw new Error(`placet ${v} is not recorded at this commit of the action (known: ${known}); use an action version that knows it`);
   }
   return v;
 }
@@ -55,13 +55,16 @@ function assetName(platform, arch) {
   const os = OS[platform];
   const a = ARCH[arch];
   if (!os || !a) {
-    throw new Error(`no release-it binary for ${platform}/${arch}`);
+    throw new Error(`no placet binary for ${platform}/${arch}`);
   }
-  return `release-it-${os}-${a}${os === 'windows' ? '.exe' : ''}`;
+  return `placet-${os}-${a}${os === 'windows' ? '.exe' : ''}`;
 }
 
 function expectedSum(releases, version, asset) {
   const sum = releases.releases[version][asset];
+  if (sum === undefined && Object.keys(releases.releases[version]).some((k) => k.startsWith('release-it-'))) {
+    throw new Error(`${version} was released before the rename to placet and cannot be installed by this action; choose a later release`);
+  }
   if (typeof sum !== 'string' || !/^[0-9a-f]{64}$/.test(sum)) {
     throw new Error(`no checksum for ${asset} of ${version}`);
   }
@@ -91,7 +94,7 @@ async function readLimited(res, limit) {
 // and (with a token that can read the repository) private repositories.
 async function download({ fetch, repository, version, asset, token, timeoutMs = 120000 }) {
   const api = 'https://api.github.com';
-  const headers = { 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'release-it-setup' };
+  const headers = { 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'placet-setup' };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }

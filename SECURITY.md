@@ -1,6 +1,6 @@
 # Security Policy
 
-release-it handles signing keys and release credentials, so security reports
+Placet handles signing keys and release credentials, so security reports
 are welcome and handled with priority.
 
 ## Reporting a vulnerability
@@ -11,7 +11,7 @@ privately through GitHub's private vulnerability reporting: the repository's
 
 Helpful details:
 
-- the release-it version (`release-it --version`) or commit
+- the placet version (`placet --version`) or commit
 - what an attacker can do, and what they need for it (write access to the
   repository, a maintainer's machine, a workflow run, the network, ...)
 - steps to reproduce, with freshly generated test keys and no real secrets
@@ -22,13 +22,13 @@ be.
 
 ## Supported versions
 
-release-it is in early development (0.x). Security fixes go into the latest
+Placet is in early development (0.x). Security fixes go into the latest
 release only; update the pinned `receive` and `cleanup` actions to it.
 
 ## Security model
 
-What release-it protects, what it relies on and its known limitations are
+What placet protects, what it relies on and its known limitations are
 described in [docs/security.md](docs/security.md). The most important
-limitation today: the maintainer list (`.release-it/maintainers`) is not
-signed, so changes to `.release-it/` must go through reviewed pull requests
+limitation today: the maintainer list (`.placet/maintainers`) is not
+signed, so changes to `.placet/` must go through reviewed pull requests
 with CODEOWNERS.

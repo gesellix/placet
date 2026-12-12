@@ -12,7 +12,7 @@ import (
 )
 
 // TerminalPrompter reads secrets from the controlling terminal, so that
-// stdin stays free for piped input (for example release-it vault add).
+// stdin stays free for piped input (for example placet vault add).
 type TerminalPrompter struct{}
 
 // ReadSecret prints prompt to the terminal and reads a line without echo.

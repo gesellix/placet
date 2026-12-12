@@ -25,16 +25,16 @@ import (
 const Issuer = "https://token.actions.githubusercontent.com"
 
 // AudiencePrefix starts the audience that binds a token to a recipient.
-const AudiencePrefix = "release-it:"
+const AudiencePrefix = "placet:"
 
 // Audience returns the audience a runner requests for its recipient:
-// "release-it:" + hex(sha256(recipient)).
+// "placet:" + hex(sha256(recipient)).
 func Audience(recipient string) string {
 	sum := sha256.Sum256([]byte(recipient))
 	return AudiencePrefix + hex.EncodeToString(sum[:])
 }
 
-// Claims are the parts of a GitHub Actions ID token release-it uses. GitHub
+// Claims are the parts of a GitHub Actions ID token placet uses. GitHub
 // sends the numeric IDs as strings.
 type Claims struct {
 	Issuer         string   `json:"iss"`

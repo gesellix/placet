@@ -11,7 +11,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/signing"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 func newIdentity(t *testing.T) *age.HybridIdentity {
@@ -126,7 +126,7 @@ func TestGetRefusesUnauthenticated(t *testing.T) {
 	ver := verifierOf(alice)
 
 	// Format 1: no signature at all.
-	writeRaw(t, dir, "v1", "release-it-secret 1\nname: v1\n\nx", id)
+	writeRaw(t, dir, "v1", "placet-secret 1\nname: v1\n\nx", id)
 	if _, err := v.Get("v1", id, ver); !errors.Is(err, ErrUnsigned) {
 		t.Fatalf("format 1: got %v", err)
 	}
@@ -156,7 +156,7 @@ func TestGetRefusesUnauthenticated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeRaw(t, dir, "real", "release-it-secret 2\nname: real\nsigner: alice\nsignature: "+
+	writeRaw(t, dir, "real", "placet-secret 2\nname: real\nsigner: alice\nsignature: "+
 		base64.RawURLEncoding.EncodeToString(e.signature)+"\n\nbad!", id)
 	if _, err := v.Get("real", id, ver); err == nil || !strings.Contains(err.Error(), "does not verify") {
 		t.Fatalf("changed value: got %v", err)
@@ -193,7 +193,7 @@ func TestRenamedFileIsRejected(t *testing.T) {
 func TestNewerFormatIsRejected(t *testing.T) {
 	dir := t.TempDir()
 	id := newIdentity(t)
-	writeRaw(t, dir, "s", "release-it-secret 3\nname: s\n\nx", id)
+	writeRaw(t, dir, "s", "placet-secret 3\nname: s\n\nx", id)
 	if _, err := New(dir).Get("s", id, keys{}); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("got %v", err)
 	}
@@ -203,10 +203,10 @@ func TestMalformedEntries(t *testing.T) {
 	dir := t.TempDir()
 	id := newIdentity(t)
 	cases := map[string]string{
-		"no signer":     "release-it-secret 2\nname: s\nsignature: AAAA\n\nx",
-		"no signature":  "release-it-secret 2\nname: s\nsigner: alice\n\nx",
-		"bad base64":    "release-it-secret 2\nname: s\nsigner: alice\nsignature: !!\n\nx",
-		"no blank line": "release-it-secret 2\nname: s\nsigner: alice\nsignature: AAAA\nx",
+		"no signer":     "placet-secret 2\nname: s\nsignature: AAAA\n\nx",
+		"no signature":  "placet-secret 2\nname: s\nsigner: alice\n\nx",
+		"bad base64":    "placet-secret 2\nname: s\nsigner: alice\nsignature: !!\n\nx",
+		"no blank line": "placet-secret 2\nname: s\nsigner: alice\nsignature: AAAA\nx",
 		"not ours":      "something else\n",
 	}
 	for label, plain := range cases {
@@ -277,7 +277,7 @@ func TestRekeyMigratesUnsignedEntries(t *testing.T) {
 	v := New(dir)
 	id := newIdentity(t)
 	sa := newSigner(t, "alice")
-	writeRaw(t, dir, "old", "release-it-secret 1\nname: old\n\nvalue", id)
+	writeRaw(t, dir, "old", "placet-secret 1\nname: old\n\nvalue", id)
 	if err := v.Put("new", []byte("n"), []age.Recipient{id.Recipient()}, sa); err != nil {
 		t.Fatal(err)
 	}

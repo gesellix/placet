@@ -6,7 +6,7 @@
 
 # The maintainer list and the vault: anyone who can write here could replace
 # a vault entry (see SECURITY.md, "Known limitations").
-/.release-it/ @gesellix
+/.placet/ @gesellix
 
 # Workflows and their pinned tools decide what runs with which permissions.
 /.github/ @gesellix

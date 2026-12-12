@@ -1,13 +1,13 @@
 # Security model
 
-What release-it protects, what it relies on, and what it does not protect.
+What placet protects, what it relies on, and what it does not protect.
 The design and its reasoning are in [the specification](spec/spec-v1.md) (sections 5 to 8
 and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
-## What release-it protects
+## What placet protects
 
 - **Release secrets are not stored in GitHub.** They live in the repository
-  as ciphertext (`.release-it/vault/`), encrypted to every maintainer, or on
+  as ciphertext (`.placet/vault/`), encrypted to every maintainer, or on
   a maintainer's machine. A leaked repository, a leaked `GITHUB_TOKEN` or a
   compromised workflow outside the release job does not expose them.
 - **Only the approved job receives them, only during its run.** deliver
@@ -27,14 +27,14 @@ and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Maintainer identities are encrypted with a passphrase** (age scrypt) on
   the maintainer's machine.
 - **The binaries the actions run are pinned.** `receive` installs the
-  release-it release that its commit names and checks it against a SHA-256
+  placet release that its commit names and checks it against a SHA-256
   checksum committed with that commit. Release binaries are built
   reproducibly, and a release is published only if the release workflow's
   build matches the checksums a maintainer recorded.
 
 ## What deliver checks before delivering
 
-For each request, `release-it deliver`:
+For each request, `placet deliver`:
 
 1. verifies the job's OIDC token against GitHub's published keys (issuer,
    signature, expiry while the run is active), with an audience derived
@@ -53,7 +53,7 @@ For each request, `release-it deliver`:
 The payload is encrypted to the job's ephemeral key and bound to the run,
 attempt and job, so it cannot be replayed into another job.
 
-## What release-it relies on
+## What placet relies on
 
 - **GitHub** for the identity of runs and jobs (OIDC tokens, the jobs API),
   for Environment approvals, and for rulesets. A compromise of GitHub's OIDC
@@ -61,18 +61,18 @@ attempt and job, so it cannot be replayed into another job.
 - **The maintainers' machines.** A compromised machine exposes that
   maintainer's identity once the passphrase is entered, and with it the
   vault.
-- **Repository settings** that release-it does not control: rulesets for the
-  release refs, an Environment, CODEOWNERS for `.release-it/` (see the
+- **Repository settings** that placet does not control: rulesets for the
+  release refs, an Environment, CODEOWNERS for `.placet/` (see the
   [guide](guide.md#8-repository-settings)).
 
 ## Known limitations
 
 - **The maintainer list is not signed.** Someone who can change
-  `.release-it/maintainers` could add their own keys, so that a later `vault
+  `.placet/maintainers` could add their own keys, so that a later `vault
   add` or `rekey` encrypts to them and their signatures are accepted. Until
-  list changes are authenticated, protect `.release-it/` with CODEOWNERS and
+  list changes are authenticated, protect `.placet/` with CODEOWNERS and
   required reviews, compare keys with new maintainers over a second channel,
-  and run `release-it maintainers check`.
+  and run `placet maintainers check`.
 - **Every step of the receiving job can read the secrets**, including build
   scripts and third-party actions. That is the same exposure as GitHub
   secrets today; the gain is that the secrets are absent at all other times

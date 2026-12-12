@@ -22,15 +22,15 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/gesellix/release-it/internal/delivery"
-	"github.com/gesellix/release-it/internal/oidc"
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/delivery"
+	"github.com/gesellix/placet/internal/oidc"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 const (
-	marker       = ".release-it-receive"
+	marker       = ".placet-receive"
 	identityFile = "identity"
-	dirPrefix    = "release-it-"
+	dirPrefix    = "placet-"
 )
 
 // GitHub is the part of the GitHub API the runner needs.
@@ -165,7 +165,7 @@ func ownCheckRunID(token string) (string, error) {
 		return "", err
 	}
 	if claims.CheckRunID == "" {
-		return "", errors.New("the OIDC token has no check_run_id claim; release-it needs it to identify the job")
+		return "", errors.New("the OIDC token has no check_run_id claim; placet needs it to identify the job")
 	}
 	if err := delivery.ValidateCheckRunID(claims.CheckRunID); err != nil {
 		return "", err
@@ -257,7 +257,7 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 		return nil, err
 	}
 	ref := delivery.PayloadRef(binding)
-	env.logf("Waiting up to %s for a maintainer to run: release-it deliver --run %s", timeout, binding.RunID)
+	env.logf("Waiting up to %s for a maintainer to run: placet deliver --run %s", timeout, binding.RunID)
 	ciphertext, err := pollRef(ctx, env, gh, ref, timeout, interval)
 	if err != nil {
 		return nil, err
@@ -359,10 +359,10 @@ func checkWorkDir(dir string) error {
 		return errors.New("no work directory given")
 	}
 	if !strings.HasPrefix(filepath.Base(dir), dirPrefix) {
-		return fmt.Errorf("%s is not a release-it work directory", dir)
+		return fmt.Errorf("%s is not a placet work directory", dir)
 	}
 	if _, err := os.Stat(filepath.Join(dir, marker)); err != nil {
-		return fmt.Errorf("%s is not a release-it work directory", dir)
+		return fmt.Errorf("%s is not a placet work directory", dir)
 	}
 	return nil
 }

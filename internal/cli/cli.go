@@ -1,4 +1,4 @@
-// Package cli implements the release-it command line.
+// Package cli implements the placet command line.
 package cli
 
 import (
@@ -10,14 +10,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gesellix/release-it/internal/github"
-	"github.com/gesellix/release-it/internal/identity"
-	"github.com/gesellix/release-it/internal/maintainers"
-	"github.com/gesellix/release-it/internal/vault"
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/maintainers"
+	"github.com/gesellix/placet/internal/vault"
 )
 
-// ConfigDir is the directory release-it keeps in a repository.
-const ConfigDir = ".release-it"
+// ConfigDir is the directory placet keeps in a repository.
+const ConfigDir = ".placet"
 
 // Prompter asks the user for secret input without echoing it, and for
 // yes/no confirmations.
@@ -35,7 +35,7 @@ type GitHub interface {
 // Env carries everything the commands touch outside of their arguments, so
 // tests can replace it.
 type Env struct {
-	// Version is the release-it version, shown by --version.
+	// Version is the placet version, shown by --version.
 	Version  string
 	Stdin    io.Reader
 	Stdout   io.Writer
@@ -66,7 +66,7 @@ func (e *Env) getwd() (string, error) {
 // NewRootCommand builds the command tree.
 func NewRootCommand(env *Env) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "release-it",
+		Use:           "placet",
 		Short:         "Deliver release secrets into approved CI runs, without storing them in GitHub",
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -93,7 +93,7 @@ func NewRootCommand(env *Env) *cobra.Command {
 	return root
 }
 
-// project is a repository that release-it is set up in.
+// project is a repository that placet is set up in.
 type project struct {
 	root string
 }
@@ -105,13 +105,13 @@ func (p project) vault() *vault.Vault     { return vault.New(filepath.Join(p.con
 func (p project) maintainers() (*maintainers.List, error) {
 	l, err := maintainers.Load(p.maintainersPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no %s (run release-it init)", p.maintainersPath())
+		return nil, fmt.Errorf("no %s (run placet init)", p.maintainersPath())
 	}
 	return l, err
 }
 
 // findProject uses --dir, or walks up from the working directory to the
-// first directory that holds .release-it.
+// first directory that holds .placet.
 // repo returns the GitHub repository: the override if given, else the
 // one the project's checkout has as its "origin" remote.
 func (p project) repo(override string) (github.Repo, error) {
@@ -143,7 +143,7 @@ func findProject(cmd *cobra.Command, env *Env) (project, error) {
 		}
 		parent := filepath.Dir(d)
 		if parent == d {
-			return project{}, fmt.Errorf("no %s directory in %s or above (run release-it init, or pass --dir)", ConfigDir, wd)
+			return project{}, fmt.Errorf("no %s directory in %s or above (run placet init, or pass --dir)", ConfigDir, wd)
 		}
 		d = parent
 	}

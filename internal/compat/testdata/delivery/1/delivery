@@ -12,7 +12,7 @@ protected-ref: true
 [test]
 workflow:    .github/workflows/delivery-test.yml
 job:         receive
-environment: release-it-test
+environment: placet-test
 ref:         refs/heads/main refs/heads/delivery-test
 secrets:     test-text
 secrets:     test-binary

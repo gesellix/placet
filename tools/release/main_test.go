@@ -35,7 +35,7 @@ func TestRecordAndCheck(t *testing.T) {
 		t.Fatal("re-recorded a version")
 	}
 	incomplete := sums("c")
-	delete(incomplete, "release-it-windows-arm64.exe")
+	delete(incomplete, "placet-windows-arm64.exe")
 	if err := r.Record("v0.2.0", incomplete); err == nil {
 		t.Fatal("recorded without all assets")
 	}
@@ -43,8 +43,8 @@ func TestRecordAndCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := sums("a")
-	changed["release-it-linux-amd64"] = strings.Repeat("f", 64)
-	if err := r.Check("v0.1.0", changed); err == nil || !strings.Contains(err.Error(), "release-it-linux-amd64") {
+	changed["placet-linux-amd64"] = strings.Repeat("f", 64)
+	if err := r.Check("v0.1.0", changed); err == nil || !strings.Contains(err.Error(), "placet-linux-amd64") {
 		t.Fatalf("check of a changed binary: %v", err)
 	}
 
@@ -110,7 +110,7 @@ func TestAssetNames(t *testing.T) {
 		}
 		seen[a] = true
 	}
-	if !seen["release-it-windows-amd64.exe"] || !seen["release-it-linux-amd64"] {
+	if !seen["placet-windows-amd64.exe"] || !seen["placet-linux-amd64"] {
 		t.Fatalf("names %v", seen)
 	}
 }
@@ -129,7 +129,7 @@ func TestCommittedReleasesFile(t *testing.T) {
 		if err := ValidateVersion(v); err != nil {
 			t.Error(err)
 		}
-		if err := complete(s); err != nil {
+		if err := completeRecorded(s); err != nil {
 			t.Errorf("%s: %v", v, err)
 		}
 	}

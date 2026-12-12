@@ -1,6 +1,6 @@
-# Contributing to release-it
+# Contributing to placet
 
-Thanks for your interest. release-it is security tooling, so changes are
+Thanks for your interest. Placet is security tooling, so changes are
 reviewed with that in mind: small, focused pull requests are much easier to
 review than large ones.
 

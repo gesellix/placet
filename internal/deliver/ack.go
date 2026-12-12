@@ -3,7 +3,7 @@ package deliver
 import (
 	"fmt"
 
-	"github.com/gesellix/release-it/internal/delivery"
+	"github.com/gesellix/placet/internal/delivery"
 )
 
 func checkAck(data []byte, want delivery.Binding) error {
