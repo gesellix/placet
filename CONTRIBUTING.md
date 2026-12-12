@@ -20,7 +20,7 @@ make semgrep        # Semgrep security rules
 
 ## Changes
 
-- Read [SPEC.md](SPEC.md) first for anything beyond a small fix, and open an
+- Read the specification ([docs/spec/spec-v1.md](docs/spec/spec-v1.md)) first for anything beyond a small fix, and open an
   issue for larger changes, so the design can be discussed before the work
   starts.
 - Follow Go conventions and the style of the surrounding code. Keep the CLI
@@ -30,7 +30,7 @@ make semgrep        # Semgrep security rules
 - Never print secret values, in commands or in tests.
 - File formats carry a version. A format change keeps reading the older
   versions, with a test for each.
-- Update the documentation (README, `docs/`, SPEC.md, command help) together
+- Update the documentation (README, `docs/`, the specification, command help) together
   with the behaviour it describes.
 - Commit messages: a short subject in the imperative that says what changes,
   and a body explaining why when that is not obvious.

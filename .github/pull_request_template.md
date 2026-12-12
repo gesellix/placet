@@ -10,7 +10,7 @@
 
 - [ ] `make check` passes
 - [ ] Tests added or updated
-- [ ] Documentation updated (README, SPEC.md, command help) if behaviour changed
+- [ ] Documentation updated (README, docs/, the specification, command help) if behaviour changed
 - [ ] No real secrets, keys, identities or personal data in code, tests or fixtures
 - [ ] No secret values printed or logged
 - [ ] For format changes: older format versions still read, with a test

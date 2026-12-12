@@ -1,5 +1,5 @@
 // Package delivery defines what travels between a runner and a maintainer
-// (SPEC.md sections 5.3 and 7): the runner's request, published as a
+// (spec-v1.md sections 5.3 and 7): the runner's request, published as a
 // workflow artifact, and the encrypted payload, published as a git ref.
 package delivery
 

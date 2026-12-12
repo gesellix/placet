@@ -1,4 +1,4 @@
-// Package deliver implements the maintainer side of a delivery (SPEC.md
+// Package deliver implements the maintainer side of a delivery (spec-v1.md
 // sections 5.3, 6.3 and 7).
 package deliver
 

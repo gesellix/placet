@@ -1,7 +1,7 @@
 # release-it: Specification (draft v1)
 
 Status: draft, 2026-12-11. Replaces the first draft, which is kept unchanged
-in [docs/spec-v0.md](docs/spec-v0.md). Section 3 explains what changed and why.
+in [spec-v0.md](spec-v0.md). Section 3 explains what changed and why.
 
 Statements marked **(unverified)** are assumptions that still need a source or
 a test before code depends on them.
@@ -59,7 +59,7 @@ that today.
 
 ## 3. How we got here (v0 to v1)
 
-The first draft ([docs/spec-v0.md](docs/spec-v0.md)) took its idea from the
+The first draft ([spec-v0.md](spec-v0.md)) took its idea from the
 Bintray and Keybase era: CI builds unsigned artifacts, maintainers sign them
 on their own machines, and no private key ever enters CI. Its main points:
 
@@ -251,7 +251,7 @@ jobs:
 The `receive` action installs the release-it release that its commit names
 (section 7.1); `version:` chooses another recorded release, or `source` to
 build from the action's source at the pinned commit.
-[`.github/workflows/delivery-test.yml`](.github/workflows/delivery-test.yml)
+[`.github/workflows/delivery-test.yml`](../../.github/workflows/delivery-test.yml)
 is a complete example that runs a delivery of two dummy secrets.
 
 ## 6. Cryptography and trust

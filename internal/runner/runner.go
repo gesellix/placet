@@ -1,4 +1,4 @@
-// Package runner implements the runner side of a delivery (SPEC.md sections
+// Package runner implements the runner side of a delivery (spec-v1.md sections
 // 5.3, 7 and 8): prepare (key, OIDC token, request), wait (payload,
 // secrets, acknowledgement) and cleanup. The composite action runs prepare,
 // uploads the request with actions/upload-artifact, runs wait, and uploads
@@ -76,7 +76,7 @@ func (e *Env) logf(format string, args ...any) {
 }
 
 // baseDir picks memory-backed storage for the key and the secrets:
-// /dev/shm on Linux, otherwise RUNNER_TEMP (SPEC.md section 8; macOS is
+// /dev/shm on Linux, otherwise RUNNER_TEMP (spec-v1.md section 8; macOS is
 // still open).
 func (e *Env) baseDir() (string, error) {
 	shm := e.ShmDir

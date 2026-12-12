@@ -1,7 +1,7 @@
 # Security model
 
 What release-it protects, what it relies on, and what it does not protect.
-The design and its reasoning are in [SPEC.md](../SPEC.md) (sections 5 to 8
+The design and its reasoning are in [the specification](spec/spec-v1.md) (sections 5 to 8
 and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## What release-it protects
