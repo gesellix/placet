@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/gesellix/release-it/internal/vault"
 )
 
 // maxSecretSize bounds what vault add reads, as a guard against piping in
@@ -57,7 +59,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "verify",
-			Short: "Check that you can decrypt every secret (prints sizes, never values)",
+			Short: "Check that you can decrypt every secret and who signed it (prints sizes, never values)",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				p, err := findProject(cmd, env)
@@ -72,30 +74,38 @@ func newVaultCommand(env *Env) *cobra.Command {
 					fmt.Fprintln(cmd.OutOrStdout(), "The vault is empty.")
 					return nil
 				}
+				l, err := p.maintainers()
+				if err != nil {
+					return err
+				}
 				id, err := env.loadIdentity()
 				if err != nil {
 					return err
 				}
 				failed := 0
 				for _, n := range names {
-					v, err := p.vault().Get(n, id)
+					e, err := p.vault().Get(n, id.Age, l)
 					if err != nil {
 						failed++
 						fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", n, err)
 						continue
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "%s: ok (%d bytes)\n", n, len(v))
+					fmt.Fprintf(cmd.OutOrStdout(), "%s: ok (%d bytes, signed by %s)\n", n, len(e.Value), e.Signer)
 				}
 				if failed > 0 {
-					return fmt.Errorf("%d secret(s) could not be decrypted", failed)
+					return fmt.Errorf("%d secret(s) could not be decrypted or verified", failed)
 				}
 				return nil
 			},
 		},
 		&cobra.Command{
 			Use:   "rekey",
-			Short: "Re-encrypt every secret to the current maintainers",
-			Args:  cobra.NoArgs,
+			Short: "Re-encrypt and re-sign every secret for the current maintainers",
+			Long: `Re-encrypt every secret to the current maintainers and sign it again as you.
+Every existing signature is checked first. Secrets without a signature
+(written by an earlier release-it) are listed, and rekey asks whether you
+vouch for them before signing them.`,
+			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				p, err := findProject(cmd, env)
 				if err != nil {
@@ -109,7 +119,13 @@ func newVaultCommand(env *Env) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				names, err := p.vault().Rekey(id, l.Recipients())
+				signer, err := signerFor(l, id)
+				if err != nil {
+					return err
+				}
+				names, err := p.vault().Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+					Verifier: l, Signer: signer, Vouch: env.vouch(cmd, signer.Login),
+				})
 				if err != nil {
 					return err
 				}
@@ -128,12 +144,12 @@ func newVaultAddCommand(env *Env) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "add <name>",
-		Short: "Encrypt a secret into the vault, from a file or stdin",
-		Long: `Encrypt a secret to all maintainers and store it in the vault.
+		Short: "Sign and encrypt a secret into the vault, from a file or stdin",
+		Long: `Sign a secret as you, encrypt it to all maintainers, and store it in the vault.
 
 The value comes from --file, or from stdin. On a terminal, stdin is read
 without echo, up to the end of the line; a pipe is read completely, unchanged.
-Adding needs no passphrase: anyone can encrypt to the public keys.`,
+Signing needs your passphrase, which is asked for after the value.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -159,7 +175,15 @@ Adding needs no passphrase: anyone can encrypt to the public keys.`,
 			if len(value) == 0 {
 				return errors.New("the secret is empty")
 			}
-			if err := p.vault().Put(name, value, l.Recipients()); err != nil {
+			id, err := env.loadIdentity()
+			if err != nil {
+				return err
+			}
+			signer, err := signerFor(l, id)
+			if err != nil {
+				return err
+			}
+			if err := p.vault().Put(name, value, l.Recipients(), signer); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s).\n", name, len(value), len(l.Entries()))

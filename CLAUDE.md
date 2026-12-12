@@ -36,21 +36,32 @@ CI uses the same ones. Keep both places in step when changing a version.
 
 - `cmd/release-it`: main, wires the real terminal and GitHub client.
 - `internal/cli`: cobra commands; thin, testable through `cli.Env`.
-- `internal/identity`: a maintainer's post-quantum age identity
-  (passphrase-encrypted).
+- `internal/identity`: a maintainer's identity: post-quantum age key and
+  signing key, passphrase-encrypted.
+- `internal/signing`: hybrid Ed25519 + ML-DSA-65 signatures.
 - `internal/maintainers`: `.release-it/maintainers`, the list of logins and
   public keys.
-- `internal/vault`: `.release-it/vault/<name>.age`, one encrypted file per
-  secret.
-- `internal/github`: the GitHub API calls, through the gh login.
+- `internal/vault`: `.release-it/vault/<name>.age`, one encrypted, signed
+  file per secret.
+- `internal/profiles`: `.release-it/delivery`, which job may receive which
+  secrets.
+- `internal/oidc`: verifying the runner's GitHub OIDC token.
+- `internal/delivery`: request, payload and acknowledgement formats.
+- `internal/deliver`: the maintainer side of a delivery.
+- `internal/runner`: the runner side (`receive prepare/wait`, `cleanup`).
+- `internal/github`: the GitHub API calls, through go-gh.
+- `internal/compat`: fixtures of every format version.
 - `internal/fsutil`: atomic and exclusive file writes.
+- `receive/`, `cleanup/`: the composite actions.
 
 ## Load-bearing rules
 
 - **Post-quantum recipients only.** Encrypt to `age.HybridRecipient`; never
   add SSH, X25519-only or plugin recipients (see SPEC.md section 3). Code
   that must use a deprecated classical key (a test that checks rejection)
-  says why in its `nolint` comment.
+  says why in its `nolint` comment. Maintainer signatures are hybrid as well
+  (Ed25519 and ML-DSA-65, `internal/signing`); never a classical scheme
+  alone.
 - **Everything the user runs is built in.** release-it must not need `gh`,
   `jq`, `curl`, `base64`, `unzip`, `gpg`, `age` or other tools on the
   maintainer's machine or the runner: GitHub API calls go through go-gh

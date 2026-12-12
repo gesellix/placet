@@ -1,12 +1,15 @@
 package identity
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"filippo.io/age"
 )
 
 const pass = "correct horse battery"
@@ -17,31 +20,34 @@ func TestGenerateLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(id.Recipient().String(), "age1pq1") {
-		t.Fatalf("not a post-quantum recipient: %s", id.Recipient())
+	if !strings.HasPrefix(id.Age.Recipient().String(), "age1pq1") {
+		t.Fatalf("not a post-quantum recipient: %s", id.Age.Recipient())
+	}
+	if id.Signing == nil {
+		t.Fatal("no signing key")
 	}
 
 	loaded, err := Load(p, pass)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.String() != id.String() {
+	if loaded.Age.String() != id.Age.String() || loaded.Signing.String() != id.Signing.String() {
 		t.Fatal("loaded identity differs")
 	}
 
-	rcpt, err := LoadRecipient(p)
+	pub, err := LoadPublic(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rcpt.String() != id.Recipient().String() {
-		t.Fatal("recipient file differs")
+	if pub.Recipient.String() != id.Age.Recipient().String() || !pub.Signing.Equal(id.Signing.Public()) {
+		t.Fatal("public key file differs")
 	}
 
 	raw, err := os.ReadFile(p.Identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "AGE-SECRET-KEY") {
+	if strings.Contains(string(raw), "AGE-SECRET-KEY") || strings.Contains(string(raw), "RELEASE-IT-SIG-SECRET") {
 		t.Fatal("identity file holds the key in plaintext")
 	}
 	if runtime.GOOS != "windows" {
@@ -98,5 +104,92 @@ func TestDefaultPathsFromEnv(t *testing.T) {
 	}
 	if p.Identity != "/x/y/id.age" || p.Recipient != "/x/y/id.pub" {
 		t.Fatalf("got %+v", p)
+	}
+}
+
+// writeV1 writes an identity as release-it wrote it in format 1: comments
+// and the age key, no header line, a one-line public key file.
+func writeV1(t *testing.T, p Paths) *age.HybridIdentity {
+	t.Helper()
+	a, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr, _ := age.NewScryptRecipient(pass)
+	var enc bytes.Buffer
+	w, _ := age.Encrypt(&enc, sr)
+	_, _ = w.Write([]byte("# created: 2026-12-01T00:00:00Z\n# public key: " + a.Recipient().String() + "\n" + a.String() + "\n"))
+	_ = w.Close()
+	if err := os.WriteFile(p.Identity, enc.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Recipient, []byte(a.Recipient().String()+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestUpgrade(t *testing.T) {
+	p := PathsFor(filepath.Join(t.TempDir(), "identity.age"))
+	a := writeV1(t, p)
+
+	v1, err := Load(p, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1.Signing != nil || v1.Age.String() != a.String() {
+		t.Fatal("version 1 not read as such")
+	}
+	pub, err := LoadPublic(p)
+	if err != nil || pub.Signing != nil {
+		t.Fatalf("version 1 public key: %+v %v", pub, err)
+	}
+	if _, err := Upgrade(p, "wrong passphrase!"); err == nil {
+		t.Fatal("upgraded with a wrong passphrase")
+	}
+
+	up, err := Upgrade(p, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.Age.String() != a.String() || up.Signing == nil {
+		t.Fatal("upgrade changed the age key or added no signing key")
+	}
+	loaded, err := Load(p, pass)
+	if err != nil || loaded.Signing == nil || loaded.Signing.String() != up.Signing.String() {
+		t.Fatalf("upgraded identity does not load: %v", err)
+	}
+	pub, err = LoadPublic(p)
+	if err != nil || !pub.Signing.Equal(up.Signing.Public()) || pub.Recipient.String() != a.Recipient().String() {
+		t.Fatalf("upgraded public key: %v", err)
+	}
+	for _, f := range []string{p.Identity + ".v1", p.Recipient + ".v1"} {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("no copy of the old identity: %v", err)
+		}
+	}
+	if old, err := Load(PathsFor(p.Identity+".v1"), pass); err != nil || old.Age.String() != a.String() {
+		t.Fatalf("copy of the old identity unreadable: %v", err)
+	}
+	if _, err := Upgrade(p, pass); !errors.Is(err, ErrCurrent) {
+		t.Fatalf("second upgrade: %v", err)
+	}
+}
+
+func TestParseIdentityErrors(t *testing.T) {
+	a, _ := age.GenerateHybridIdentity()
+	cases := map[string]string{
+		"empty":          "# nothing\n",
+		"newer":          "release-it-identity 3\n" + a.String() + "\n",
+		"bad version":    "release-it-identity x\n" + a.String() + "\n",
+		"v2 without sig": "release-it-identity 2\n" + a.String() + "\n",
+		"sig in v1":      a.String() + "\nRELEASE-IT-SIG-SECRET-1:AAAA\n",
+		"two age keys":   a.String() + "\n" + a.String() + "\n",
+		"not an age key": "hello\n",
+	}
+	for name, in := range cases {
+		if _, err := parseIdentity(strings.NewReader(in)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

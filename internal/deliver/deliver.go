@@ -41,6 +41,8 @@ type Deps struct {
 	GitHub   GitHub
 	Profiles *profiles.Set
 	Vault    *vault.Vault
+	// Maintainers verifies who signed a vault entry.
+	Maintainers vault.Verifier
 	// Identity decrypts the maintainer's identity; called once, when the
 	// first secret is needed (it asks for the passphrase).
 	Identity func() (age.Identity, error)
@@ -381,7 +383,11 @@ func (d *deliverer) secret(name string) ([]byte, error) {
 		}
 		d.identity = id
 	}
-	return d.Vault.Get(name, d.identity)
+	e, err := d.Vault.Get(name, d.identity, d.Maintainers)
+	if err != nil {
+		return nil, err
+	}
+	return e.Value, nil
 }
 
 // publish writes the payload ref, waits for the acknowledgement, and deletes

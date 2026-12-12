@@ -3,28 +3,48 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 
-	"filippo.io/age"
 	"github.com/spf13/cobra"
 
 	"github.com/gesellix/release-it/internal/identity"
 )
 
 func newKeygenCommand(env *Env) *cobra.Command {
-	return &cobra.Command{
+	var upgrade bool
+	cmd := &cobra.Command{
 		Use:   "keygen",
-		Short: "Create your post-quantum age identity, protected by a passphrase",
-		Long: `Create your post-quantum age identity (ML-KEM-768 + X25519), encrypted with
-a passphrase, and print its public key. Share the public key with the other
-maintainers; keep the passphrase to yourself.
+		Short: "Create your post-quantum identity, protected by a passphrase",
+		Long: `Create your identity: a post-quantum age key (ML-KEM-768 + X25519) to decrypt
+the vault, and a signing key (Ed25519 + ML-DSA-65) to sign what you write
+into it. Both are encrypted with a passphrase. keygen prints the public
+keys; share them with the other maintainers, keep the passphrase to yourself.
 
 The identity is stored in the user configuration directory, or at
-$` + identity.EnvPath + ` if set. An existing identity is never overwritten.`,
+$` + identity.EnvPath + ` if set. An existing identity is never overwritten.
+
+--upgrade adds a signing key to an identity made by an earlier release-it,
+keeping its age key, and keeps the old files with the suffix ".v1".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := env.identityPaths()
 			if err != nil {
 				return err
+			}
+			out := cmd.OutOrStdout()
+			if upgrade {
+				pass, err := env.Prompter.ReadSecret("Passphrase for " + paths.Identity + ": ")
+				if err != nil {
+					return err
+				}
+				id, err := identity.Upgrade(paths, pass)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(out, "Added a signing key to %s (old files kept as *.v1).\n", paths.Identity)
+				printPublic(out, paths, id.Public())
+				fmt.Fprintln(out, "Update your entry: release-it maintainers add --replace <login> $(release-it recipient)")
+				return nil
 			}
 			pass, err := env.Prompter.ReadSecret(fmt.Sprintf("New passphrase (at least %d characters): ", identity.MinPassphraseLen))
 			if err != nil {
@@ -44,37 +64,45 @@ $` + identity.EnvPath + ` if set. An existing identity is never overwritten.`,
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Identity: %s\n", paths.Identity)
-			fmt.Fprintf(out, "Public key (also in %s):\n%s\n", paths.Recipient, id.Recipient())
+			printPublic(out, paths, id.Public())
 			fmt.Fprintln(out, "Losing the passphrase or the identity file means another maintainer must re-add you.")
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&upgrade, "upgrade", false, "add a signing key to an existing identity")
+	return cmd
+}
+
+func printPublic(out io.Writer, paths identity.Paths, pub *identity.Public) {
+	fmt.Fprintf(out, "Public keys (also in %s):\n%s", paths.Recipient, pub.Marshal())
 }
 
 func newRecipientCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "recipient",
-		Short: "Print your public key",
+		Short: "Print your public keys (age key and signing key)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			paths, err := env.identityPaths()
 			if err != nil {
 				return err
 			}
-			r, err := identity.LoadRecipient(paths)
+			pub, err := identity.LoadPublic(paths)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), r)
+			fmt.Fprint(cmd.OutOrStdout(), string(pub.Marshal()))
+			if pub.Signing == nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "No signing key yet: run release-it keygen --upgrade.")
+			}
 			return nil
 		},
 	}
 }
 
 // loadIdentity asks for the passphrase and decrypts the identity.
-func (e *Env) loadIdentity() (*age.HybridIdentity, error) {
+func (e *Env) loadIdentity() (*identity.Identity, error) {
 	paths, err := e.identityPaths()
 	if err != nil {
 		return nil, err
