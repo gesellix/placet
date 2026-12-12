@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,6 +14,46 @@ import (
 )
 
 const pass = "correct horse battery"
+
+func TestMain(m *testing.M) {
+	UseFastKDFForTests()
+	os.Exit(m.Run())
+}
+
+// TestDefaultWorkFactor checks that identities are encrypted with age's
+// default scrypt work factor unless a test lowers it.
+func TestDefaultWorkFactor(t *testing.T) {
+	workFactor = 0
+	t.Cleanup(func() { workFactor = FastWorkFactor })
+	p := PathsFor(filepath.Join(t.TempDir(), "identity.age"))
+	if _, err := Generate(p, pass); err != nil {
+		t.Fatal(err)
+	}
+	if got := scryptLogN(t, p.Identity); got != 18 {
+		t.Errorf("work factor 2^%d, want age's default 2^18", got)
+	}
+}
+
+// scryptLogN reads the work factor from the scrypt stanza of an age file.
+func scryptLogN(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 4 && f[0] == "->" && f[1] == "scrypt" {
+			n, err := strconv.Atoi(f[3])
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+	}
+	t.Fatal("no scrypt stanza")
+	return 0
+}
 
 func TestGenerateLoadRoundTrip(t *testing.T) {
 	p := PathsFor(filepath.Join(t.TempDir(), "sub", "identity.age"))
@@ -116,6 +157,7 @@ func writeV1(t *testing.T, p Paths) *age.HybridIdentity {
 		t.Fatal(err)
 	}
 	sr, _ := age.NewScryptRecipient(pass)
+	sr.SetWorkFactor(FastWorkFactor)
 	var enc bytes.Buffer
 	w, _ := age.Encrypt(&enc, sr)
 	_, _ = w.Write([]byte("# created: 2026-12-01T00:00:00Z\n# public key: " + a.Recipient().String() + "\n" + a.String() + "\n"))

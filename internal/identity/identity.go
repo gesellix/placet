@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"filippo.io/age"
@@ -177,6 +178,26 @@ func Upgrade(p Paths, passphrase string) (*Identity, error) {
 	return id, nil
 }
 
+// workFactor is the scrypt work factor (log2 of N) for identity files
+// written by this process; 0 keeps age's default. Only tests lower it, with
+// UseFastKDFForTests.
+var workFactor int
+
+// FastWorkFactor is the scrypt work factor that UseFastKDFForTests sets.
+const FastWorkFactor = 10
+
+// UseFastKDFForTests makes the identity files written afterwards cheap to
+// encrypt and decrypt, so tests that create many identities stay fast,
+// especially under the race detector. It panics outside a test binary: a
+// placet build always encrypts identities with age's default work factor.
+// Call it from TestMain, before any test runs.
+func UseFastKDFForTests() {
+	if !testing.Testing() {
+		panic("identity: UseFastKDFForTests called outside a test")
+	}
+	workFactor = FastWorkFactor
+}
+
 func encrypt(id *Identity, passphrase string) ([]byte, error) {
 	pub := id.Public()
 	var plain bytes.Buffer
@@ -189,6 +210,9 @@ func encrypt(id *Identity, passphrase string) ([]byte, error) {
 	sr, err := age.NewScryptRecipient(passphrase)
 	if err != nil {
 		return nil, err
+	}
+	if workFactor != 0 {
+		sr.SetWorkFactor(workFactor)
 	}
 	var enc bytes.Buffer
 	w, err := age.Encrypt(&enc, sr)

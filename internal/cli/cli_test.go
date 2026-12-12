@@ -62,6 +62,11 @@ type user struct {
 
 const pass = "correct horse battery"
 
+func TestMain(m *testing.M) {
+	identity.UseFastKDFForTests()
+	os.Exit(m.Run())
+}
+
 func newUser(t *testing.T, login, repo string) *user {
 	t.Helper()
 	u := &user{
@@ -263,6 +268,7 @@ func writeV1Project(t *testing.T, u *user, login string) {
 		return b.Bytes()
 	}
 	sr, _ := age.NewScryptRecipient(pass)
+	sr.SetWorkFactor(identity.FastWorkFactor)
 	write := func(path string, data []byte) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)

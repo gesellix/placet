@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"filippo.io/age"
@@ -100,15 +101,26 @@ func writeMissing(t *testing.T, path string, data []byte) {
 	t.Logf("wrote %s", path)
 }
 
+// fixtureIdentities caches the loaded fixture identities: they are
+// encrypted with age's default scrypt work factor, so each load takes
+// seconds under the race detector. Each is still decrypted once per run.
+var fixtureIdentities sync.Map
+
 // fixtureIdentity loads the fixture identity of a format version. Both
 // versions hold the same age key only if they were made so; here they are
 // independent keys.
 func fixtureIdentity(t *testing.T, version string) *identity.Identity {
 	t.Helper()
+	if v, ok := fixtureIdentities.Load(version); ok {
+		if id, ok := v.(*identity.Identity); ok {
+			return id
+		}
+	}
 	id, err := identity.Load(identity.PathsFor(td("identity", version, "identity.age")), fixturePassphrase)
 	if err != nil {
 		t.Fatalf("load the fixture identity %s: %v", version, err)
 	}
+	fixtureIdentities.Store(version, id)
 	return id
 }
 
@@ -221,6 +233,17 @@ func generateV2(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestMain makes identities written by the tests (the upgrades) cheap to
+// encrypt, but not when writing fixtures: those keep age's default work
+// factor, like a real identity file.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if !*update {
+		identity.UseFastKDFForTests()
+	}
+	os.Exit(m.Run())
 }
 
 func TestFixtures(t *testing.T) {
