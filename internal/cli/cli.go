@@ -138,6 +138,11 @@ func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 	override, _ := cmd.Flags().GetString("repo")
 	repo, err := p.repo(override)
 	if err != nil && os.Getenv(localvault.EnvPath) == "" {
+		if localvault.HasUserVaults() {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Local vaults were not looked up: %v\n"+
+				"They are found by the repository's owner and name, so pass --repo owner/name, add an origin remote, or set %s to the file.\n",
+				err, localvault.EnvPath)
+		}
 		return &localvault.Set{}, nil
 	}
 	path, err := localvault.PathFor(repo)

@@ -153,6 +153,22 @@ func PathFor(repo github.Repo) (string, error) {
 	return filepath.Join(dir, "placet", "repos", strings.ToLower(repo.Owner), strings.ToLower(repo.Name), "vaults"), nil
 }
 
+// HasUserVaults reports whether this user has local vaults of any
+// repository: the PLACET_VAULTS file exists, or the directory
+// <user config dir>/placet/repos does.
+func HasUserVaults() bool {
+	if p := os.Getenv(EnvPath); p != "" {
+		_, err := os.Stat(p)
+		return err == nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(dir, "placet", "repos"))
+	return err == nil && fi.IsDir()
+}
+
 // Load reads the file at path. A missing file is os.ErrNotExist.
 func Load(path string) (*Set, error) {
 	f, err := os.Open(path)
