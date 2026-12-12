@@ -102,6 +102,25 @@ Placet uses your `gh` login (or `GITHUB_TOKEN`) for the API. Log in with
 The repository is taken from the `origin` remote of the checkout. Pass
 `--repo owner/name` when there is no such remote or it points elsewhere.
 
+### deliver: `secret "<name>" is in more than one vault: ...` or `is in no vault`
+
+A secret must be in exactly one place: the repository vault or one local
+vault. Remove it from all but one (`placet vault list` shows where each name
+comes from), or add it where it is missing. Nothing was delivered.
+
+### `Local vaults were not looked up: find the GitHub repository ...`
+
+Local vaults are found by the repository's owner and name, and placet could
+not tell them (no `origin` remote, no `--repo`). Pass `--repo owner/name`,
+add the remote, or set `PLACET_VAULTS` to the file.
+
+### deliver: `secret <name> of vault <vault>: command "<tool>" failed: ...`
+
+The command of a local vault exited with an error; its standard error is
+shown above. With a `passphrase:` the cause is often a mistyped passphrase:
+placet forgets it after a failure, so the next secret of that vault asks
+again. A stuck command can be stopped with Ctrl-C.
+
 ## In the workflow
 
 ### receive: `no OIDC token available: the job needs "permissions: id-token: write"`
