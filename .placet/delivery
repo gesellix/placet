@@ -5,5 +5,5 @@ workflow:    .github/workflows/delivery-test.yml
 job:         receive
 environment: placet-test
 ref:         refs/heads/main
-secrets:     test-text test-binary
+secrets:     test-text test-binary test-local-text test-local-binary
 protected-ref: true
