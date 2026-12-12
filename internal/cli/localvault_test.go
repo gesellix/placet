@@ -1,0 +1,132 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gesellix/placet/internal/localvault"
+	"github.com/gesellix/placet/internal/localvault/fakecmd"
+)
+
+// localUser is a maintainer with a project, a vault entry and a local
+// vaults file.
+func localUser(t *testing.T, vaultsFile string, repoSecrets ...string) (*user, string) {
+	t.Helper()
+	exe, log := fakecmd.Setup(t)
+	u := newUser(t, "alice", t.TempDir())
+	u.answer(pass, pass)
+	u.mustRun("", "keygen")
+	u.mustRun("", "init")
+	for _, n := range repoSecrets {
+		u.answer(pass)
+		u.mustRun("repo value", "vault", "add", n)
+	}
+	path := filepath.Join(t.TempDir(), "vaults")
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(vaultsFile, "{exe}", exe)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(localvault.EnvPath, path)
+	return u, log
+}
+
+const cliVaults = `format: 1
+[vault kdbx]
+type: command
+passphrase: Master password
+secret local-text: {exe} pass pw "local value"
+secret local-bin: {exe} pass pw "x"
+[vault plain]
+type: command
+secret plain-bin: {exe} hex 0001ff
+`
+
+func TestVaultListShowsSources(t *testing.T) {
+	u, log := localUser(t, cliVaults, "repo-secret")
+	out := u.mustRun("", "vault", "list")
+	want := `local-bin  (local vault kdbx)
+local-text  (local vault kdbx)
+plain-bin  (local vault plain)
+repo-secret  (repository vault)
+`
+	if out != want {
+		t.Fatalf("list:\n%s", out)
+	}
+	if len(fakecmd.Calls(t, log)) != 0 || len(u.prompter.answers) != 0 {
+		t.Fatal("list ran a command or asked for a passphrase")
+	}
+}
+
+func TestVaultListWithoutLocalFileIsUnchanged(t *testing.T) {
+	u, _ := localUser(t, cliVaults, "repo-secret")
+	t.Setenv(localvault.EnvPath, filepath.Join(t.TempDir(), "missing"))
+	if out := u.mustRun("", "vault", "list"); out != "repo-secret\n" {
+		t.Fatalf("list: %q", out)
+	}
+}
+
+func TestVaultVerifyRunsCommandsAndPrintsOnlySizes(t *testing.T) {
+	u, log := localUser(t, cliVaults, "repo-secret")
+	u.answer(pass, "pw") // identity, then the vault passphrase
+	out := u.mustRun("", "vault", "verify")
+	for _, want := range []string{
+		"repo-secret: ok (10 bytes, signed by alice)",
+		"local-text: ok (11 bytes, local vault kdbx)",
+		"local-bin: ok (1 bytes, local vault kdbx)",
+		"plain-bin: ok (3 bytes, local vault plain)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "local value") || strings.Contains(out, "repo value") {
+		t.Fatalf("a value was printed:\n%s", out)
+	}
+	if len(fakecmd.Calls(t, log)) != 3 || len(u.prompter.answers) != 0 {
+		t.Fatalf("calls %v, unused answers %v", fakecmd.Calls(t, log), u.prompter.answers)
+	}
+}
+
+func TestVaultVerifyOnlyLocalNeedsNoIdentity(t *testing.T) {
+	u, _ := localUser(t, "format: 1\n[vault plain]\ntype: command\nsecret a: {exe} text abc\n")
+	// No answers: asking for the identity passphrase would fail.
+	if out := u.mustRun("", "vault", "verify"); !strings.Contains(out, "a: ok (3 bytes, local vault plain)") {
+		t.Fatalf("verify:\n%s", out)
+	}
+}
+
+func TestVaultVerifyReportsConflictAndFailure(t *testing.T) {
+	u, _ := localUser(t, `format: 1
+[vault a]
+type: command
+secret repo-secret: {exe} text x
+secret broken: {exe} fail
+secret fine: {exe} text y
+`, "repo-secret")
+	out, err := u.run("", "vault", "verify")
+	if err == nil {
+		t.Fatal("verify succeeded")
+	}
+	for _, want := range []string{
+		"repo-secret: conflict, it is in repository vault, local vault a",
+		"fake failure: no such entry", // the command's stderr
+		"broken: secret broken of vault a",
+		"fine: ok (1 bytes, local vault a)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "LEAKED") {
+		t.Fatal("stdout of a failing command was printed")
+	}
+}
+
+func TestLocalVaultsFileErrorsAreReported(t *testing.T) {
+	u, _ := localUser(t, "format: 1\n[vault a]\ntype: command\nsecret x: cmd\ncolour: red\n")
+	_, err := u.run("", "vault", "list")
+	if err == nil || !strings.Contains(err.Error(), "line 5: unknown setting") {
+		t.Fatalf("%v", err)
+	}
+}

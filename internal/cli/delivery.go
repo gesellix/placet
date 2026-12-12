@@ -66,6 +66,10 @@ payload.`,
 			if err != nil {
 				return err
 			}
+			local, err := p.localVaults(cmd)
+			if err != nil {
+				return err
+			}
 			client, err := github.NewClient()
 			if err != nil {
 				return err
@@ -78,6 +82,8 @@ payload.`,
 				GitHub:      boundGitHub{c: client, repo: r},
 				Profiles:    set,
 				Vault:       p.vault(),
+				Local:       local,
+				Commands:    env.localRunner(cmd),
 				Maintainers: l,
 				Identity: func() (age.Identity, error) {
 					id, err := env.loadIdentity()

@@ -11,6 +11,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/localvault/fakecmd"
 )
 
 type fixedPrompter struct {
@@ -63,6 +64,7 @@ type user struct {
 const pass = "correct horse battery"
 
 func TestMain(m *testing.M) {
+	fakecmd.Serve()
 	identity.UseFastKDFForTests()
 	os.Exit(m.Run())
 }

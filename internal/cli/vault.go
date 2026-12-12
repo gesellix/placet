@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/vault"
 )
 
@@ -18,12 +21,13 @@ const maxSecretSize = 16 << 20
 func newVaultCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault",
-		Short: "Manage the team vault of encrypted secrets",
+		Short: "Manage the team vault of encrypted secrets (and show local vaults)",
 	}
+	cmd.PersistentFlags().String("repo", "", "GitHub repository as owner/name, to find the local vaults file (default: the origin remote of the checkout)")
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:   "list",
-			Short: "List the secrets (names only, nothing is decrypted)",
+			Short: "List the secrets and where they come from (names only, nothing is decrypted or run)",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				p, err := findProject(cmd, env)
@@ -34,8 +38,26 @@ func newVaultCommand(env *Env) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				for _, n := range names {
-					fmt.Fprintln(cmd.OutOrStdout(), n)
+				local, err := p.localVaults(cmd)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if local == nil {
+					for _, n := range names {
+						fmt.Fprintln(out, n)
+					}
+					return nil
+				}
+				for _, n := range sortedNames(names, local) {
+					sources := sourcesOf(n, names, local)
+					note := ""
+					if len(sources) > 1 {
+						note = "  CONFLICT: deliver refuses a secret that is in more than one vault"
+					}
+					for _, src := range sources {
+						fmt.Fprintf(out, "%s  (%s)%s\n", n, src, note)
+					}
 				}
 				return nil
 			},
@@ -59,8 +81,12 @@ func newVaultCommand(env *Env) *cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "verify",
-			Short: "Check that you can decrypt every secret and who signed it (prints sizes, never values)",
-			Args:  cobra.NoArgs,
+			Short: "Check that every secret can be read (prints sizes and sources, never values)",
+			Long: `Check that you can decrypt every secret of the repository vault and who signed
+it, and run the command of every local vault entry (see "placet deliver").
+Prints sizes and where each secret comes from, never values. A local vault
+that has a passphrase asks for it once.`,
+			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				p, err := findProject(cmd, env)
 				if err != nil {
@@ -70,30 +96,62 @@ func newVaultCommand(env *Env) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if len(names) == 0 {
+				local, err := p.localVaults(cmd)
+				if err != nil {
+					return err
+				}
+				all := sortedNames(names, local)
+				if len(all) == 0 {
 					fmt.Fprintln(cmd.OutOrStdout(), "The vault is empty.")
 					return nil
 				}
-				l, err := p.maintainers()
-				if err != nil {
-					return err
-				}
-				id, err := env.loadIdentity()
-				if err != nil {
-					return err
-				}
+				out := cmd.OutOrStdout()
 				failed := 0
+				var repoOnly []string // not in a local vault as well
 				for _, n := range names {
-					e, err := p.vault().Get(n, id.Age, l)
+					if len(local.Find(n)) == 0 {
+						repoOnly = append(repoOnly, n)
+					}
+				}
+				if len(repoOnly) > 0 {
+					l, err := p.maintainers()
 					if err != nil {
+						return err
+					}
+					id, err := env.loadIdentity()
+					if err != nil {
+						return err
+					}
+					for _, n := range repoOnly {
+						e, err := p.vault().Get(n, id.Age, l)
+						if err != nil {
+							failed++
+							fmt.Fprintf(out, "%s: %v\n", n, err)
+							continue
+						}
+						fmt.Fprintf(out, "%s: ok (%d bytes, signed by %s)\n", n, len(e.Value), e.Signer)
+					}
+				}
+				runner := env.localRunner(cmd)
+				defer runner.Close()
+				for _, n := range local.Names() {
+					entries := local.Find(n)
+					if sources := sourcesOf(n, names, local); len(sources) > 1 {
 						failed++
-						fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", n, err)
+						fmt.Fprintf(out, "%s: conflict, it is in %s (deliver refuses it)\n", n, strings.Join(sources, ", "))
 						continue
 					}
-					fmt.Fprintf(cmd.OutOrStdout(), "%s: ok (%d bytes, signed by %s)\n", n, len(e.Value), e.Signer)
+					e := entries[0]
+					value, err := runner.Get(cmd.Context(), e.Vault, e.Secret)
+					if err != nil {
+						failed++
+						fmt.Fprintf(out, "%s: %v\n", n, err)
+						continue
+					}
+					fmt.Fprintf(out, "%s: ok (%d bytes, local vault %s)\n", n, len(value), e.Vault.Name)
 				}
 				if failed > 0 {
-					return fmt.Errorf("%d secret(s) could not be decrypted or verified", failed)
+					return fmt.Errorf("%d secret(s) could not be read, decrypted or verified", failed)
 				}
 				return nil
 			},
@@ -222,4 +280,33 @@ func readLimited(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxSecretSize)
 	}
 	return os.ReadFile(path)
+}
+
+// sortedNames merges the names of the repository vault and the local
+// vaults.
+func sortedNames(repoNames []string, local *localvault.Set) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, n := range append(append([]string(nil), repoNames...), local.Names()...) {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// sourcesOf describes every vault that holds a secret.
+func sourcesOf(name string, repoNames []string, local *localvault.Set) []string {
+	var out []string
+	for _, n := range repoNames {
+		if n == name {
+			out = append(out, "repository vault")
+		}
+	}
+	for _, e := range local.Find(name) {
+		out = append(out, "local vault "+e.Vault.Name)
+	}
+	return out
 }
