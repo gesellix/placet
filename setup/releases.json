@@ -1,7 +1,7 @@
 {
   "format": 1,
   "repository": "gesellix/placet",
-  "default": "v0.2.0",
+  "default": "v0.3.0",
   "releases": {
     "v0.1.0": {
       "release-it-darwin-amd64": "a668ac67064c0f69612a2b3a5ca8a70a9518407e56bd11a24f28615fd692cc77",
@@ -18,6 +18,14 @@
       "placet-linux-arm64": "73c062b0112d573af9d41f494a2cb80fec2d9b90a5254fb64fb301500d79f6f9",
       "placet-windows-amd64.exe": "5d4dbc7deee1c655d1188a7bfff18226486244af19830a14f9ea39ca693ad982",
       "placet-windows-arm64.exe": "47e7a68f90c147d0487d249b565e3f3867b46c8a68dbcba9357aad29f6fa2103"
+    },
+    "v0.3.0": {
+      "placet-darwin-amd64": "86e7ffdc216ff6f18c9aa5dc8c7bae76e1ebcd97ac5e9186a227f41e7f0ff737",
+      "placet-darwin-arm64": "7ec914c28b053f2ba95eafffe50847bec85c5ec2220e28783f47def85ef4b650",
+      "placet-linux-amd64": "21843ca103803b3e1acd40aaa98ef3288c5fa241b4baa3661dd1a0d63c2eeade",
+      "placet-linux-arm64": "ff6cd2c3be87a3d18f4986d0dfade23ebb861022ca6a8394f8ec4b34e5d08443",
+      "placet-windows-amd64.exe": "2467c454649d508829cccfcf75adcd20e1caca9dc346c870daf81144889aea4b",
+      "placet-windows-arm64.exe": "21e2862bdd2668c9e90feba884f8ccd50b5124559d63383a93b45fc16f5f0d63"
     }
   }
 }
