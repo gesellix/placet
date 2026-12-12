@@ -1,0 +1,18 @@
+format: 1
+
+# A release job with all settings.
+[android]
+workflow:      .github/workflows/release.yml
+job:           sign (*)
+environment:   release
+ref:           refs/tags/v*
+secrets:       keystore keystore-password
+protected-ref: true
+
+[test]
+workflow:    .github/workflows/delivery-test.yml
+job:         receive
+environment: release-it-test
+ref:         refs/heads/main refs/heads/delivery-test
+secrets:     test-text
+secrets:     test-binary
