@@ -15,6 +15,7 @@ import (
 
 	"github.com/gesellix/placet/internal/delivery"
 	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/vault"
@@ -41,6 +42,11 @@ type Deps struct {
 	GitHub   GitHub
 	Profiles *profiles.Set
 	Vault    *vault.Vault
+	// Local are the maintainer's local vaults (nil: none); Commands runs
+	// their commands and holds the passphrases. Deliver wipes Commands when
+	// it returns.
+	Local    *localvault.Set
+	Commands *localvault.Runner
 	// Maintainers verifies who signed a vault entry.
 	Maintainers vault.Verifier
 	// Identity decrypts the maintainer's identity; called once, when the
@@ -109,6 +115,9 @@ func (d *deliverer) confirm(question string) error {
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	d := &deliverer{Deps: deps, opts: opts}
+	if d.Commands != nil {
+		defer d.Commands.Close()
+	}
 	run, err := d.pickRun()
 	if err != nil {
 		return err
@@ -273,6 +282,11 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 		return fmt.Errorf("profile [%s] does not allow %s", profile.Name, strings.Join(denied, ", "))
 	}
 
+	sources, err := d.plan(req.Secrets)
+	if err != nil {
+		return err
+	}
+
 	protected := "not protected"
 	if claims.RefProtected == "true" {
 		protected = "protected"
@@ -282,6 +296,11 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	d.logf("  ref       %s (%s, %s), event %s, by %s", claims.Ref, claims.RefType, protected, claims.EventName, claims.Actor)
 	d.logf("  env       %s", claims.Environment)
 	d.logf("  secrets   %s", strings.Join(req.Secrets, ", "))
+	for _, name := range req.Secrets {
+		if e := sources[name]; e != nil {
+			d.logf("  local     %s from local vault %s (its command runs after you confirm)", name, e.Vault.Name)
+		}
+	}
 	if err := d.confirm("Deliver these secrets to this job?"); err != nil {
 		return err
 	}
@@ -291,7 +310,7 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 		Secrets: map[string][]byte{},
 	}
 	for _, name := range req.Secrets {
-		value, err := d.secret(name)
+		value, err := d.secret(ctx, name, sources[name])
 		if err != nil {
 			return err
 		}
@@ -375,7 +394,48 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 	return claims, job, profile, nil
 }
 
-func (d *deliverer) secret(name string) ([]byte, error) {
+// plan decides where each requested secret comes from, before anything is
+// asked or run: the repository vault or exactly one local vault. A name
+// that exists in several vaults, or in none, is refused. The result holds
+// the local entry of every secret that comes from a local vault.
+func (d *deliverer) plan(names []string) (map[string]*localvault.Entry, error) {
+	sources := map[string]*localvault.Entry{}
+	for _, name := range names {
+		var where []string
+		inRepo, err := d.Vault.Has(name)
+		if err != nil {
+			return nil, err
+		}
+		if inRepo {
+			where = append(where, "the repository vault")
+		}
+		locals := d.Local.Find(name)
+		for _, e := range locals {
+			where = append(where, "local vault "+e.Vault.Name)
+		}
+		switch {
+		case len(where) == 0:
+			return nil, fmt.Errorf("secret %q is in no vault (neither the repository vault nor a local vault)", name)
+		case len(where) > 1:
+			return nil, fmt.Errorf("secret %q is in more than one vault: %s (remove it from all but one, nothing was delivered)", name, strings.Join(where, ", "))
+		}
+		if len(locals) == 1 {
+			e := locals[0]
+			sources[name] = &e
+		}
+	}
+	return sources, nil
+}
+
+// secret returns the value, from the local vault entry if there is one. The
+// identity is unlocked only when a secret comes from the repository vault.
+func (d *deliverer) secret(ctx context.Context, name string, local *localvault.Entry) ([]byte, error) {
+	if local != nil {
+		if d.Commands == nil {
+			return nil, errors.New("local vaults need a command runner")
+		}
+		return d.Commands.Get(ctx, local.Vault, local.Secret)
+	}
 	if d.identity == nil {
 		id, err := d.Identity()
 		if err != nil {
