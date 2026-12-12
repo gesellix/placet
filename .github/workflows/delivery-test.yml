@@ -4,17 +4,10 @@
 # the job waits. The secrets are dummies; the job prints only their names,
 # sizes and SHA-256 sums.
 #
-# The matching profile in .release-it/delivery:
-#
-#   [test]
-#   workflow:    .github/workflows/delivery-test.yml
-#   job:         receive
-#   environment: release-it-test
-#   ref:         refs/heads/main
-#   secrets:     test-text test-binary
-#   # main has no branch protection in this repository; a release profile
-#   # should leave this out and protect its tags instead.
-#   protected-ref: false
+# The matching profile is [test] in .release-it/delivery, and the test
+# values are in .release-it/vault (see CLAUDE.md, "This repository's own
+# .release-it/"). It allows runs on main only; to try a branch, add it to
+# "ref:" in a local, uncommitted copy of the profile.
 name: Delivery test
 
 on:
