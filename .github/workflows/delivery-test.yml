@@ -12,6 +12,9 @@
 #   environment: release-it-test
 #   ref:         refs/heads/main
 #   secrets:     test-text test-binary
+#   # main has no branch protection in this repository; a release profile
+#   # should leave this out and protect its tags instead.
+#   protected-ref: false
 name: Delivery test
 
 on:

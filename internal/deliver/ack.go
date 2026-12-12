@@ -15,9 +15,8 @@ func checkAck(data []byte, want delivery.Binding) error {
 	if ack.Format < 1 || ack.Format > delivery.FormatVersion {
 		return fmt.Errorf("acknowledgement format %d", ack.Format)
 	}
-	got := delivery.Binding{RunID: ack.RunID, RunAttempt: ack.RunAttempt, Job: ack.Job}
-	if got != want {
-		return fmt.Errorf("the acknowledgement is for %+v, not %+v", got, want)
+	if ack.Binding != want {
+		return fmt.Errorf("the acknowledgement is for %+v, not %+v", ack.Binding, want)
 	}
 	return nil
 }

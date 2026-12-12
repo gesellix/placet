@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,7 @@ type fakeGitHub struct {
 	refsEver  []string
 	pending   []github.PendingDeployment
 	approved  []int64
+	jobs      map[int64]github.Job
 }
 
 type fakeArtifact struct {
@@ -62,6 +64,31 @@ func newFakeGitHub() *fakeGitHub {
 		},
 		blobs: map[string][]byte{},
 		refs:  map[string]string{},
+		jobs: map[int64]github.Job{
+			555: {ID: 555, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "sign"},
+		},
+	}
+}
+
+func (f *fakeGitHub) Job(id int64) (*github.Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.jobs[id]
+	if !ok {
+		return nil, errors.New("HTTP 404: Not Found")
+	}
+	return &j, nil
+}
+
+// renameArtifacts plays a job that publishes its request under another
+// job's name.
+func (f *fakeGitHub) renameArtifacts(from, to string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.artifacts {
+		if f.artifacts[i].name == from {
+			f.artifacts[i].name = to
+		}
 	}
 }
 
@@ -154,6 +181,21 @@ func (f *fakeGitHub) RefBlob(ref string) ([]byte, bool, error) {
 type issuer struct {
 	key    *rsa.PrivateKey
 	claims func(aud string) map[string]any
+
+	mu       sync.Mutex
+	checkRun string // the check_run_id of the next token
+}
+
+func (i *issuer) setCheckRun(id string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.checkRun = id
+}
+
+func (i *issuer) currentCheckRun() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.checkRun
 }
 
 func newIssuer(t *testing.T) *issuer {
@@ -162,9 +204,11 @@ func newIssuer(t *testing.T) *issuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &issuer{key: k, claims: func(aud string) map[string]any {
+	i := &issuer{key: k, checkRun: "555"}
+	i.claims = func(aud string) map[string]any {
 		now := time.Now().Unix()
 		return map[string]any{
+			"check_run_id": i.currentCheckRun(), "ref_protected": "true",
 			"iss": oidc.Issuer, "aud": aud, "iat": now, "nbf": now, "exp": now + 300,
 			"repository_id": "2", "run_id": "100", "run_attempt": "1",
 			"environment": "release", "ref": "refs/tags/v1.2.3", "ref_type": "tag",
@@ -172,7 +216,8 @@ func newIssuer(t *testing.T) *issuer {
 			"job_workflow_ref": "o/r/.github/workflows/release.yml@refs/tags/v1.2.3",
 			"workflow_sha":     "abc", "actor": "alice", "event_name": "push",
 		}
-	}}
+	}
+	return i
 }
 
 func (i *issuer) keySet(t *testing.T) oidc.KeySet {
@@ -305,7 +350,7 @@ var opts = deliver.Options{Timeout: 5 * time.Second, Interval: 10 * time.Millise
 // actions/upload-artifact.
 func (s *setup) prepare(t *testing.T, secrets ...string) *runner.PrepareResult {
 	t.Helper()
-	res, err := runner.Prepare(context.Background(), s.renv, "", secrets)
+	res, err := runner.Prepare(context.Background(), s.renv, secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +413,7 @@ func TestEndToEnd(t *testing.T) {
 	if len(s.gh.refs) != 0 {
 		t.Fatalf("refs left behind: %v", s.gh.refs)
 	}
-	if len(s.gh.refsEver) != 1 || s.gh.refsEver[0] != "release-it/100-1-sign" {
+	if len(s.gh.refsEver) != 1 || s.gh.refsEver[0] != "release-it/100-1-555" {
 		t.Fatalf("refs created: %v", s.gh.refsEver)
 	}
 
@@ -384,6 +429,7 @@ func TestDeliverRefuses(t *testing.T) {
 	cases := map[string]struct {
 		secrets []string
 		mutate  func(s *setup)
+		after   func(s *setup) // after the request is published
 		want    string
 	}{
 		"secret outside the profile": {
@@ -417,7 +463,63 @@ func TestDeliverRefuses(t *testing.T) {
 		"newer attempt": {
 			secrets: []string{"keystore"},
 			mutate:  func(s *setup) { s.gh.run.Attempt = 2 },
-			want:    "run_attempt",
+			want:    "attempt",
+		},
+		"job without a profile": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				s.gh.jobs[555] = github.Job{ID: 555, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "build"}
+			},
+			want: `no profile in .release-it/delivery for job "build"`,
+		},
+		"request published under another job": {
+			secrets: []string{"keystore"},
+			after: func(s *setup) {
+				s.gh.renameArtifacts(delivery.RequestArtifact("555"), delivery.RequestArtifact("556"))
+			},
+			want: `the token is for check run "555", the artifact for "556"`,
+		},
+		"job of another run": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				s.gh.jobs[555] = github.Job{ID: 555, RunID: 99, RunAttempt: 1, Status: "in_progress", Name: "sign"}
+			},
+			want: "belongs to run 99",
+		},
+		"job finished": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				s.gh.jobs[555] = github.Job{ID: 555, RunID: 100, RunAttempt: 1, Status: "completed", Name: "sign"}
+			},
+			want: "not in progress",
+		},
+		"unknown job": {
+			secrets: []string{"keystore"},
+			mutate:  func(s *setup) { delete(s.gh.jobs, 555) },
+			want:    "look up the job",
+		},
+		"unprotected ref": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				base := s.iss.claims
+				s.iss.claims = func(aud string) map[string]any {
+					c := base(aud)
+					c["ref_protected"] = "false"
+					return c
+				}
+			},
+			want: "not protected",
+		},
+		"several profiles fit": {
+			secrets: []string{"keystore"},
+			mutate: func(s *setup) {
+				var err error
+				s.set, err = profiles.Parse(strings.NewReader(deliveryFile + "\n[any]\nworkflow: .github/workflows/release.yml\njob: s*\nenvironment: release\nref: refs/tags/v*\nsecrets: keystore\n"))
+				if err != nil {
+					panic(err)
+				}
+			},
+			want: "fits several profiles: [release], [any]",
 		},
 		"key swapped after the token was issued": {
 			secrets: []string{"keystore"},
@@ -435,6 +537,9 @@ func TestDeliverRefuses(t *testing.T) {
 				tc.mutate(s)
 			}
 			s.prepare(t, tc.secrets...)
+			if tc.after != nil {
+				tc.after(s)
+			}
 			err := deliver.Deliver(context.Background(), s.deps(t), opts)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error about %q", err, tc.want)
@@ -483,14 +588,14 @@ func TestRunnerRejectsPayloadForAnotherRun(t *testing.T) {
 	}
 	// A payload bound to attempt 2, published at attempt 1's ref.
 	sealed, err := delivery.Seal(delivery.Payload{
-		Binding: delivery.Binding{RunID: "100", RunAttempt: "2", Job: "sign"},
+		Binding: delivery.Binding{RunID: "100", RunAttempt: "2", CheckRunID: "555"},
 		Secrets: map[string][]byte{"keystore": []byte("x")},
 	}, r.Recipient)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sha, _ := s.gh.CreateBlob(sealed)
-	_ = s.gh.CreateRef("release-it/100-1-sign", sha)
+	_ = s.gh.CreateRef("release-it/100-1-555", sha)
 	if _, err := runner.Wait(context.Background(), s.renv, prep.Dir, time.Second, 10*time.Millisecond); err == nil {
 		t.Fatal("accepted a payload for another attempt")
 	}
@@ -507,5 +612,62 @@ func TestCleanupRefusesForeignDirectory(t *testing.T) {
 	}
 	if err := runner.Cleanup(s.renv, filepath.Join(t.TempDir(), "missing")); err != nil {
 		t.Fatalf("missing directory: %v", err)
+	}
+}
+
+// Two matrix legs of one job: same job ID, different check runs. One
+// deliver run serves both, each with its own key and ref.
+func TestDeliverMatrixLegs(t *testing.T) {
+	s := newSetup(t)
+	var err error
+	s.set, err = profiles.Parse(strings.NewReader(strings.Replace(deliveryFile, "job:         sign", "job:         sign (*)", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.gh.jobs = map[int64]github.Job{
+		601: {ID: 601, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "sign (arm64)"},
+		602: {ID: 602, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "sign (amd64)"},
+	}
+	var preps []*runner.PrepareResult
+	for _, id := range []string{"601", "602"} {
+		s.iss.setCheckRun(id)
+		preps = append(preps, s.prepare(t, "keystore"))
+	}
+	if preps[0].Artifact == preps[1].Artifact {
+		t.Fatal("matrix legs share an artifact name")
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, len(preps))
+	dirs := make([]string, len(preps))
+	for i, prep := range preps {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := runner.Wait(context.Background(), s.renv, prep.Dir, 5*time.Second, 10*time.Millisecond)
+			errs[i] = err
+			if err == nil {
+				dirs[i] = res.SecretsDir
+				ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
+				s.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
+			}
+		}()
+	}
+	if err := deliver.Deliver(context.Background(), s.deps(t), opts); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("leg %d: %v", i, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dirs[i], "keystore")); !bytes.Equal(b, []byte{0x00, 0x01, 0xfe}) {
+			t.Fatalf("leg %d: wrong keystore", i)
+		}
+	}
+	refs := append([]string(nil), s.gh.refsEver...)
+	sort.Strings(refs)
+	if strings.Join(refs, ",") != "release-it/100-1-601,release-it/100-1-602" || len(s.gh.refs) != 0 {
+		t.Fatalf("refs created %v, left %v", refs, s.gh.refs)
 	}
 }

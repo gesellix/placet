@@ -25,6 +25,7 @@ import (
 type GitHub interface {
 	RepoID() (string, error)
 	Run(id int64) (*github.Run, error)
+	Job(id int64) (*github.Job, error)
 	ActiveRuns() ([]github.Run, error)
 	Artifacts(runID int64, name string) ([]github.Artifact, error)
 	ArtifactFile(artifactID int64, file string) ([]byte, error)
@@ -121,7 +122,7 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	}
 	for _, req := range requests {
 		if err := d.deliverOne(ctx, run, req); err != nil {
-			return fmt.Errorf("job %s: %w", req.Job, err)
+			return fmt.Errorf("check run %s: %w", req.checkRunID, err)
 		}
 	}
 	return nil
@@ -192,9 +193,15 @@ func (d *deliverer) approve(run *github.Run) error {
 	return nil
 }
 
+// pending is a request artifact that has no acknowledgement yet.
+type pending struct {
+	checkRunID string
+	req        *delivery.Request
+}
+
 // waitForRequests waits until the run has published at least one request
 // that has not been acknowledged yet.
-func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]*delivery.Request, error) {
+func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pending, error) {
 	deadline := d.now().Add(d.opts.Timeout)
 	announced := false
 	for {
@@ -218,21 +225,21 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]*de
 	}
 }
 
-func (d *deliverer) openRequests(run *github.Run) ([]*delivery.Request, error) {
+func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 	artifacts, err := d.GitHub.Artifacts(run.ID, "")
 	if err != nil {
 		return nil, err
 	}
 	acked := map[string]bool{}
 	for _, a := range artifacts {
-		if job, ok := strings.CutPrefix(a.Name, "release-it-ack-"); ok {
-			acked[job] = true
+		if id, ok := delivery.AckCheckRunID(a.Name); ok {
+			acked[id] = true
 		}
 	}
-	var out []*delivery.Request
+	var out []pending
 	for _, a := range artifacts {
-		job, ok := strings.CutPrefix(a.Name, "release-it-request-")
-		if !ok || a.Expired || acked[job] {
+		id, ok := delivery.RequestCheckRunID(a.Name)
+		if !ok || a.Expired || acked[id] {
 			continue
 		}
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.RequestFile)
@@ -243,20 +250,14 @@ func (d *deliverer) openRequests(run *github.Run) ([]*delivery.Request, error) {
 		if err != nil {
 			return nil, fmt.Errorf("artifact %s: %w", a.Name, err)
 		}
-		if req.Job != job {
-			return nil, fmt.Errorf("artifact %s holds a request of job %s", a.Name, req.Job)
-		}
-		out = append(out, req)
+		out = append(out, pending{checkRunID: id, req: req})
 	}
 	return out, nil
 }
 
-func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, req *delivery.Request) error {
-	profile, ok := d.Profiles.Find(run.Workflow(), req.Job)
-	if !ok {
-		return fmt.Errorf("no profile in .release-it/delivery for job %s of %s", req.Job, run.Workflow())
-	}
-	claims, err := d.checkToken(ctx, run, req, profile)
+func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) error {
+	req := p.req
+	claims, job, profile, err := d.checkRequest(ctx, run, p)
 	if err != nil {
 		return err
 	}
@@ -270,17 +271,21 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, req *delive
 		return fmt.Errorf("profile [%s] does not allow %s", profile.Name, strings.Join(denied, ", "))
 	}
 
-	d.logf("\nVerified: the key belongs to run %s attempt %s, job %s (profile [%s]).", claims.RunID, claims.RunAttempt, req.Job, profile.Name)
+	protected := "not protected"
+	if claims.RefProtected == "true" {
+		protected = "protected"
+	}
+	d.logf("\nVerified: the key belongs to job %q of run %s attempt %s (profile [%s]).", job.Name, claims.RunID, claims.RunAttempt, profile.Name)
 	d.logf("  workflow  %s at %s", claims.WorkflowRef, claims.WorkflowSHA)
-	d.logf("  ref       %s (%s), event %s, by %s", claims.Ref, claims.RefType, claims.EventName, claims.Actor)
+	d.logf("  ref       %s (%s, %s), event %s, by %s", claims.Ref, claims.RefType, protected, claims.EventName, claims.Actor)
 	d.logf("  env       %s", claims.Environment)
 	d.logf("  secrets   %s", strings.Join(req.Secrets, ", "))
-	if err := d.confirm("Deliver these secrets to this run?"); err != nil {
+	if err := d.confirm("Deliver these secrets to this job?"); err != nil {
 		return err
 	}
 
 	payload := delivery.Payload{
-		Binding: delivery.Binding{RunID: claims.RunID, RunAttempt: claims.RunAttempt, Job: req.Job},
+		Binding: delivery.Binding{RunID: claims.RunID, RunAttempt: claims.RunAttempt, CheckRunID: claims.CheckRunID},
 		Secrets: map[string][]byte{},
 	}
 	for _, name := range req.Secrets {
@@ -297,38 +302,75 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, req *delive
 	return d.publish(ctx, run, payload.Binding, sealed)
 }
 
-func (d *deliverer) checkToken(ctx context.Context, run *github.Run, req *delivery.Request, profile *profiles.Profile) (*oidc.Claims, error) {
+// checkRequest verifies the token, finds the job it belongs to through the
+// API, picks the profile for that job's real name, and checks the token
+// against the profile.
+func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending) (*oidc.Claims, *github.Job, *profiles.Profile, error) {
 	keys, err := d.KeySet(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	claims, err := oidc.Verify(req.IDToken, keys)
+	claims, err := oidc.Verify(p.req.IDToken, keys)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	repoID, err := d.GitHub.RepoID()
+	if claims.CheckRunID != p.checkRunID {
+		return nil, nil, nil, fmt.Errorf("the token is for check run %q, the artifact for %q", claims.CheckRunID, p.checkRunID)
+	}
+	jobID, err := strconv.ParseInt(p.checkRunID, 10, 64)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
+	}
+	job, err := d.GitHub.Job(jobID)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("look up the job: %w", err)
 	}
 	// Fresh state: whether the run is still active decides about an expired
 	// token, and its current attempt must be the token's.
 	current, err := d.GitHub.Run(run.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
+	}
+	if job.RunID != current.ID || job.RunAttempt != current.Attempt {
+		return nil, nil, nil, fmt.Errorf("job %d belongs to run %d attempt %d, not run %d attempt %d", job.ID, job.RunID, job.RunAttempt, current.ID, current.Attempt)
+	}
+	if job.Status != "in_progress" {
+		return nil, nil, nil, fmt.Errorf("job %q is %s, not in progress", job.Name, job.Status)
+	}
+
+	matches := d.Profiles.Match(current.Workflow(), job.Name)
+	switch len(matches) {
+	case 0:
+		return nil, nil, nil, fmt.Errorf("no profile in .release-it/delivery for job %q of %s", job.Name, current.Workflow())
+	case 1:
+	default:
+		var names []string
+		for _, m := range matches {
+			names = append(names, "["+m.Name+"]")
+		}
+		return nil, nil, nil, fmt.Errorf("job %q of %s fits several profiles: %s", job.Name, current.Workflow(), strings.Join(names, ", "))
+	}
+	profile := matches[0]
+
+	repoID, err := d.GitHub.RepoID()
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	want := oidc.Expect{
-		Recipient:    req.Recipient,
-		RepositoryID: repoID,
-		RunID:        strconv.FormatInt(current.ID, 10),
-		RunAttempt:   strconv.Itoa(current.Attempt),
-		Environment:  profile.Environment,
-		Workflow:     profile.Workflow,
-		RefPatterns:  profile.Refs,
+		Recipient:           p.req.Recipient,
+		RepositoryID:        repoID,
+		RunID:               strconv.FormatInt(current.ID, 10),
+		RunAttempt:          strconv.Itoa(current.Attempt),
+		Environment:         profile.Environment,
+		Workflow:            profile.Workflow,
+		RefPatterns:         profile.Refs,
+		CheckRunID:          p.checkRunID,
+		RequireProtectedRef: profile.RequireProtectedRef,
 	}
 	if err := oidc.Check(claims, want, d.now(), current.Active()); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	return claims, nil
+	return claims, job, profile, nil
 }
 
 func (d *deliverer) secret(name string) ([]byte, error) {
@@ -349,7 +391,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Bin
 	if err != nil {
 		return err
 	}
-	ref := delivery.PayloadRef(b.RunID, b.RunAttempt, b.Job)
+	ref := delivery.PayloadRef(b)
 	if err := d.GitHub.CreateRef(ref, sha); err != nil {
 		return fmt.Errorf("publish refs/%s (left over from an earlier attempt? delete it and retry): %w", ref, err)
 	}
@@ -365,7 +407,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Bin
 
 	deadline := d.now().Add(d.opts.Timeout)
 	for {
-		artifacts, err := d.GitHub.Artifacts(run.ID, delivery.AckArtifact(b.Job))
+		artifacts, err := d.GitHub.Artifacts(run.ID, delivery.AckArtifact(b.CheckRunID))
 		if err != nil {
 			return err
 		}

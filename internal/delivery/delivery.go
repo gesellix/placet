@@ -11,6 +11,7 @@ import (
 	"io"
 	"regexp"
 	"sort"
+	"strings"
 
 	"filippo.io/age"
 
@@ -33,35 +34,53 @@ const (
 	maxPayloadSize = 64 << 20
 )
 
-// A job name ends up in artifact and ref names: letters, digits, '_' and
-// '-', as GitHub allows for job IDs.
-var jobPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+// A job is identified by its check run ID, which GitHub puts into the job's
+// OIDC token ("check_run_id") and which is unique per job, matrix leg and
+// attempt. It ends up in artifact and ref names.
+var checkRunPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
-// ValidateJob checks a job name.
-func ValidateJob(job string) error {
-	if !jobPattern.MatchString(job) {
-		return fmt.Errorf("invalid job name %q: letters, digits, '_' and '-' only", job)
+// ValidateCheckRunID checks a check run ID.
+func ValidateCheckRunID(id string) error {
+	if !checkRunPattern.MatchString(id) {
+		return fmt.Errorf("invalid check run ID %q", id)
 	}
 	return nil
 }
 
+const (
+	requestPrefix = "release-it-request-"
+	ackPrefix     = "release-it-ack-"
+)
+
 // RequestArtifact is the name of the artifact holding a job's request.
-func RequestArtifact(job string) string { return "release-it-request-" + job }
+func RequestArtifact(checkRunID string) string { return requestPrefix + checkRunID }
 
 // AckArtifact is the name of the artifact holding a job's acknowledgement.
-func AckArtifact(job string) string { return "release-it-ack-" + job }
+func AckArtifact(checkRunID string) string { return ackPrefix + checkRunID }
+
+// RequestCheckRunID returns the check run ID of a request artifact name.
+func RequestCheckRunID(artifact string) (string, bool) {
+	id, ok := strings.CutPrefix(artifact, requestPrefix)
+	return id, ok && ValidateCheckRunID(id) == nil
+}
+
+// AckCheckRunID returns the check run ID of an acknowledgement artifact name.
+func AckCheckRunID(artifact string) (string, bool) {
+	id, ok := strings.CutPrefix(artifact, ackPrefix)
+	return id, ok && ValidateCheckRunID(id) == nil
+}
 
 // PayloadRef is the ref (without "refs/") the payload for a job is
 // published at.
-func PayloadRef(runID, runAttempt, job string) string {
-	return fmt.Sprintf("release-it/%s-%s-%s", runID, runAttempt, job)
+func PayloadRef(b Binding) string {
+	return fmt.Sprintf("release-it/%s-%s-%s", b.RunID, b.RunAttempt, b.CheckRunID)
 }
 
 // Request is what a runner publishes: its ephemeral recipient, the OIDC
-// token binding that recipient to the run, and the secrets it asks for.
+// token binding that recipient to the run and job, and the secrets it asks
+// for. The job is not named here: the token's check_run_id identifies it.
 type Request struct {
 	Format    int      `json:"format"`
-	Job       string   `json:"job"`
 	Recipient string   `json:"recipient"`
 	IDToken   string   `json:"id_token"`
 	Secrets   []string `json:"secrets"`
@@ -72,9 +91,6 @@ type Request struct {
 func (r *Request) Validate() error {
 	if r.Format < 1 || r.Format > FormatVersion {
 		return fmt.Errorf("request format %d, this release-it reads up to %d", r.Format, FormatVersion)
-	}
-	if err := ValidateJob(r.Job); err != nil {
-		return err
 	}
 	if _, err := age.ParseHybridRecipient(r.Recipient); err != nil {
 		return fmt.Errorf("the runner's key is not a post-quantum age recipient: %w", err)
@@ -114,17 +130,23 @@ func ParseRequest(data []byte) (*Request, error) {
 
 // Ack is what a runner publishes after reading the payload.
 type Ack struct {
-	Format     int    `json:"format"`
-	RunID      string `json:"run_id"`
-	RunAttempt string `json:"run_attempt"`
-	Job        string `json:"job"`
+	Format int `json:"format"`
+	Binding
 }
 
-// Binding names the run a payload is for.
+// Binding names the job a payload is for.
 type Binding struct {
 	RunID      string `json:"run_id"`
 	RunAttempt string `json:"run_attempt"`
-	Job        string `json:"job"`
+	CheckRunID string `json:"check_run_id"`
+}
+
+// Validate checks the binding's fields.
+func (b Binding) Validate() error {
+	if b.RunID == "" || b.RunAttempt == "" {
+		return errors.New("the binding has no run or attempt")
+	}
+	return ValidateCheckRunID(b.CheckRunID)
 }
 
 // Payload is the plaintext of what a maintainer delivers.
@@ -145,7 +167,7 @@ func Seal(p Payload, recipient string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the runner's key is not a post-quantum age recipient: %w", err)
 	}
-	if err := ValidateJob(p.Job); err != nil {
+	if err := p.Validate(); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(payloadJSON{Format: FormatVersion, Payload: p})
@@ -201,8 +223,8 @@ func Open(ciphertext []byte, identity age.Identity, want Binding) (*Payload, err
 		return nil, errors.New("the payload's format fields disagree")
 	}
 	if p.Binding != want {
-		return nil, fmt.Errorf("the payload is for run %s attempt %s job %s, not run %s attempt %s job %s",
-			p.RunID, p.RunAttempt, p.Job, want.RunID, want.RunAttempt, want.Job)
+		return nil, fmt.Errorf("the payload is for run %s attempt %s check run %s, not run %s attempt %s check run %s",
+			p.RunID, p.RunAttempt, p.CheckRunID, want.RunID, want.RunAttempt, want.CheckRunID)
 	}
 	for name := range p.Secrets {
 		if err := vault.ValidateName(name); err != nil {

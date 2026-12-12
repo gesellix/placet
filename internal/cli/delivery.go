@@ -94,6 +94,7 @@ type boundGitHub struct {
 }
 
 func (b boundGitHub) RepoID() (string, error)                { return b.c.RepoID(b.repo) }
+func (b boundGitHub) Job(id int64) (*github.Job, error)      { return b.c.Job(b.repo, id) }
 func (b boundGitHub) Run(id int64) (*github.Run, error)      { return b.c.Run(b.repo, id) }
 func (b boundGitHub) ActiveRuns() ([]github.Run, error)      { return b.c.ActiveRuns(b.repo) }
 func (b boundGitHub) CreateBlob(data []byte) (string, error) { return b.c.CreateBlob(b.repo, data) }
@@ -178,7 +179,6 @@ The job needs "permissions: contents: read, id-token: write" and an
 environment, and GITHUB_TOKEN in the step's environment.`,
 	}
 
-	var job string
 	prepare := &cobra.Command{
 		Use:   "prepare <secret>...",
 		Short: "Create the ephemeral key, request the OIDC token, write the request",
@@ -188,14 +188,13 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 			if err := runner.SecretNamesValid(names); err != nil {
 				return err
 			}
-			res, err := runner.Prepare(cmd.Context(), runnerEnv(cmd), job, names)
+			res, err := runner.Prepare(cmd.Context(), runnerEnv(cmd), names)
 			if err != nil {
 				return err
 			}
 			return setOutputs(cmd, "dir", res.Dir, "request-dir", res.RequestDir, "artifact", res.Artifact)
 		},
 	}
-	prepare.Flags().StringVar(&job, "job", "", "the job name in artifact and ref names (default: $GITHUB_JOB)")
 
 	var (
 		dir      string

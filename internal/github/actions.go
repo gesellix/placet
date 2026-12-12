@@ -108,6 +108,27 @@ func (c *Client) ActiveRuns(repo Repo) ([]Run, error) {
 	return out, nil
 }
 
+// Job is one job of a workflow run: one matrix leg, one attempt.
+type Job struct {
+	ID         int64  `json:"id"`
+	RunID      int64  `json:"run_id"`
+	RunAttempt int    `json:"run_attempt"`
+	Status     string `json:"status"`
+	// Name is the name GitHub shows: the job ID or its "name:", with
+	// matrix values in parentheses.
+	Name    string `json:"name"`
+	HeadSHA string `json:"head_sha"`
+}
+
+// Job returns a job by its ID, which is the check run ID in its OIDC token.
+func (c *Client) Job(repo Repo, id int64) (*Job, error) {
+	var j Job
+	if err := c.rest.Get(repoPath(repo, "actions/jobs/%d", id), &j); err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
 // Artifact is a workflow artifact.
 type Artifact struct {
 	ID      int64  `json:"id"`

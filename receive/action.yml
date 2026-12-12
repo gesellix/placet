@@ -8,10 +8,6 @@ inputs:
   secrets:
     description: Names of the secrets to request, separated by spaces or commas.
     required: true
-  job:
-    description: Name used in the artifact and ref names. Defaults to the job ID.
-    required: false
-    default: ""
   timeout:
     description: How long to wait for a maintainer, as a Go duration (for example 15m).
     required: false
@@ -43,10 +39,9 @@ runs:
       shell: bash
       env:
         SECRETS: ${{ inputs.secrets }}
-        JOB: ${{ inputs.job }}
       run: |
         # shellcheck disable=SC2086 # word splitting of the names is wanted
-        "$RUNNER_TEMP/release-it-bin/release-it" receive prepare --job "${JOB:-$GITHUB_JOB}" $SECRETS
+        "$RUNNER_TEMP/release-it-bin/release-it" receive prepare $SECRETS
     - name: Upload the request
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

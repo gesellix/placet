@@ -19,7 +19,7 @@ func newIdentity(t *testing.T) *age.HybridIdentity {
 
 const plainPassword = "recognisable-test-password\n"
 
-var binding = Binding{RunID: "100", RunAttempt: "1", Job: "sign"}
+var binding = Binding{RunID: "100", RunAttempt: "1", CheckRunID: "555"}
 
 func TestSealOpen(t *testing.T) {
 	id := newIdentity(t)
@@ -54,9 +54,9 @@ func TestOpenRejectsOtherBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, other := range []Binding{
-		{RunID: "101", RunAttempt: "1", Job: "sign"},
-		{RunID: "100", RunAttempt: "2", Job: "sign"},
-		{RunID: "100", RunAttempt: "1", Job: "publish"},
+		{RunID: "101", RunAttempt: "1", CheckRunID: "555"},
+		{RunID: "100", RunAttempt: "2", CheckRunID: "555"},
+		{RunID: "100", RunAttempt: "1", CheckRunID: "556"},
 	} {
 		if _, err := Open(ct, id, other); err == nil {
 			t.Errorf("accepted for %+v", other)
@@ -79,18 +79,18 @@ func TestSealRejectsClassicalRecipient(t *testing.T) {
 
 func TestParseRequest(t *testing.T) {
 	r := newIdentity(t).Recipient().String()
-	good := `{"format":1,"job":"sign","recipient":"` + r + `","id_token":"a.b.c","secrets":["k","p"]}`
+	good := `{"format":1,"recipient":"` + r + `","id_token":"a.b.c","secrets":["k","p"]}`
 	req, err := ParseRequest([]byte(good))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.Job != "sign" || len(req.Secrets) != 2 {
+	if len(req.Secrets) != 2 {
 		t.Fatalf("%+v", req)
 	}
 
 	bad := map[string]string{
 		"newer format":     strings.Replace(good, `"format":1`, `"format":2`, 1),
-		"bad job":          strings.Replace(good, `"job":"sign"`, `"job":"a/b"`, 1),
+		"old job field":    strings.Replace(good, `"format":1`, `"format":1,"job":"sign"`, 1),
 		"classical key":    strings.Replace(good, r, "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p", 1),
 		"no token":         strings.Replace(good, `"id_token":"a.b.c"`, `"id_token":""`, 1),
 		"no secrets":       strings.Replace(good, `["k","p"]`, `[]`, 1),
@@ -108,11 +108,35 @@ func TestParseRequest(t *testing.T) {
 	}
 }
 
-func TestNames(t *testing.T) {
-	if PayloadRef("100", "2", "sign") != "release-it/100-2-sign" {
-		t.Fatal(PayloadRef("100", "2", "sign"))
+func TestSealRejectsBadBinding(t *testing.T) {
+	r := newIdentity(t).Recipient().String()
+	for _, b := range []Binding{
+		{RunID: "100", RunAttempt: "1", CheckRunID: ""},
+		{RunID: "100", RunAttempt: "1", CheckRunID: "x1"},
+		{RunID: "", RunAttempt: "1", CheckRunID: "555"},
+	} {
+		if _, err := Seal(Payload{Binding: b}, r); err == nil {
+			t.Errorf("sealed for %+v", b)
+		}
 	}
-	if RequestArtifact("sign") != "release-it-request-sign" || AckArtifact("sign") != "release-it-ack-sign" {
-		t.Fatal("artifact names")
+}
+
+func TestArtifactNames(t *testing.T) {
+	if id, ok := RequestCheckRunID(RequestArtifact("555")); !ok || id != "555" {
+		t.Fatal("request name does not round-trip")
+	}
+	if id, ok := AckCheckRunID(AckArtifact("555")); !ok || id != "555" {
+		t.Fatal("ack name does not round-trip")
+	}
+	for _, n := range []string{"release-it-request-", "release-it-request-sign", "release-it-ack-1a", "other-555"} {
+		if _, ok := RequestCheckRunID(n); ok {
+			t.Errorf("%s accepted as request", n)
+		}
+		if _, ok := AckCheckRunID(n); ok {
+			t.Errorf("%s accepted as ack", n)
+		}
+	}
+	if got := PayloadRef(binding); got != "release-it/100-1-555" {
+		t.Fatal(got)
 	}
 }
