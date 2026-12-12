@@ -19,6 +19,11 @@ name: Delivery test
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'release-it to run: "source" (this commit), empty (the release this commit names) or a recorded release such as v0.1.0'
+        type: string
+        default: source
 
 permissions: {}
 
@@ -40,6 +45,7 @@ jobs:
         with:
           secrets: test-text test-binary
           timeout: 15m
+          version: ${{ inputs.version }}
 
       - name: Inspect the secrets
         env:

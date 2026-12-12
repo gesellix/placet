@@ -248,8 +248,9 @@ jobs:
           dir: ${{ steps.secrets.outputs.dir }}
 ```
 
-Until release-it publishes binaries, the `receive` action builds release-it
-from its own source at the pinned commit.
+The `receive` action installs the release-it release that its commit names
+(section 7.1); `version:` chooses another recorded release, or `source` to
+build from the action's source at the pinned commit.
 [`.github/workflows/delivery-test.yml`](.github/workflows/delivery-test.yml)
 is a complete example that runs a delivery of two dummy secrets.
 
@@ -375,6 +376,31 @@ Rejected alternatives:
 Everything exchanged is either public by nature (recipient, ID token) or
 encrypted to the runner's ephemeral post-quantum key. The payload ref is
 visible to everyone who can read the repository until it is deleted.
+
+### 7.1 Releases and the actions
+
+A pinned action should run a fixed, verifiable binary, without a Go
+toolchain on the runner and without trusting whatever the release page
+holds at the time.
+
+- Release binaries (Linux, macOS, Windows; amd64 and arm64) are built
+  reproducibly: `-trimpath`, no VCS stamp, no build ID, `CGO_ENABLED=0`,
+  the Go version of `go.mod`. `tools/release` does the build, so a
+  maintainer's machine and the release workflow run the same code.
+- Before tagging, a maintainer records the SHA-256 checksums of the version
+  in `setup/releases.json` (`make release-record VERSION=vX.Y.Z`, in the
+  pinned Go image), commits them and tags that commit. The release workflow
+  builds the tag again and publishes only if every binary matches; it adds
+  a build provenance attestation.
+- `setup` (a dependency-free Node action) installs a binary of a recorded
+  release and checks it against the checksums committed next to it.
+  `receive` uses it through `$/setup`, which resolves to this repository at
+  the commit the calling workflow pinned. Pinning `receive` to a SHA
+  therefore pins the binary as well: a changed asset on the release page is
+  refused.
+- `version:` overrides the default with any release recorded at that commit
+  (older ones included; newer ones need a newer action pin), or `source`.
+  Entries in `releases.json` are only ever added.
 
 ## 8. Runner hygiene
 
