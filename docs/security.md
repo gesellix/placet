@@ -72,7 +72,13 @@ The two kinds are protected differently:
   a shell. Their standard output is neither logged nor printed; their
   standard error is shown.
 - A vault's passphrase is asked for once per run, passed on the commands'
-  standard input and wiped from placet's memory at the end of the run. Other
+  standard input and wiped from placet's memory at the end of the run, or
+  as soon as one of the vault's commands fails. Passphrases and command
+  output are held as bytes and wiped after use; the buffer that collects
+  a command's output wipes its old arrays when it grows. Some copies cannot
+  be wiped: the Go runtime and the libraries that encrypt the delivery may keep
+  their own, and the identity passphrase passes through one string on its
+  way to the age library. Other
   processes of the same user may still read a command's arguments, so a
   command must not take the secret as an argument.
 - A secret name present in several vaults is refused, so a local entry cannot

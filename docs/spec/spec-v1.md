@@ -165,8 +165,8 @@ kinds of vaults:
   read-only for placet. The one type so far is `command`: the secret is the
   standard output of a command line (for example the PwdMgr CLI reading a
   KeePass `.kdbx` database),
-  split like a shell would but run without a shell, with only a leading `~`
-  expanded. Nothing is committed, so there is no ciphertext to harvest.
+  split like a POSIX shell would (on Windows the backslash is an ordinary
+  character) but run without a shell, with only a leading `~` expanded. Nothing is committed, so there is no ciphertext to harvest.
   Enough for a project with a single releasing maintainer.
 
 The local vaults file has a format version (`format: 1`) and blocks
@@ -174,10 +174,13 @@ The local vaults file has a format version (`format: 1`) and blocks
 and `secret <name>: <command line>` lines. If a vault has a passphrase,
 placet asks for it at most once per run, only when a requested secret comes
 from that vault, writes it and a newline to the standard input of each of the
-vault's commands, and wipes it at the end; otherwise the command inherits
+vault's commands, and wipes it at the end, or when one of the vault's
+commands fails, so that a wrong answer is asked for again; otherwise the command inherits
 the terminal. Standard output is the value, unchanged and size limited, and
 never logged; standard error goes to the maintainer; a non-zero exit aborts
-the delivery.
+the delivery. There is no time limit; the maintainer stops a command with
+Ctrl-C. If the repository (owner and name) cannot be determined, local vaults
+are skipped, with a hint on standard error if the user has any.
 
 Rules for `deliver`:
 
@@ -185,8 +188,7 @@ Rules for `deliver`:
   requested secret comes from a local vault, the placet identity is not
   unlocked.
 - A secret name that exists in more than one vault is refused before
-  anything runs, so `deliver` never sends a different value silently. (An
-  explicit override may come later.)
+  anything runs, so `deliver` never sends a different value silently.
 - The signatures and the maintainer list apply to the repository vault
   only. A local vault is protected by the tool behind it.
 
@@ -597,6 +599,13 @@ Go module `github.com/gesellix/placet`, `cobra` for the CLI,
 
 - Storage of maintainer identities: passphrase file, OS keychain, or both.
 - macOS runner storage for secrets (section 8).
+- Local vaults: passing the passphrase on a file descriptor instead of
+  standard input, for tools that read it only from there.
+- Local vaults: a user-wide include file, so that a database shared by
+  several repositories is described once instead of in each repository's
+  file.
+- Local vaults: an explicit override for a name that exists in two vaults,
+  instead of refusing it.
 - The project name: "placet" is already taken by an established release
   tool on npm ([placet/placet](https://github.com/placet/placet),
   version 21.2.0 on 2026-12-11). A different name avoids confusion before the

@@ -99,7 +99,10 @@ committed by mistake and serves every clone and worktree of the repository:
 | Windows | `%AppData%\placet\repos\<owner>\<repo>\vaults` |
 
 `<owner>/<repo>` is the repository's `origin` remote, in lowercase (or
-`--repo owner/name`). `PLACET_VAULTS` names a file instead.
+`--repo owner/name`). `PLACET_VAULTS` names a file instead. In a checkout
+without an `origin` remote (and without `--repo` or `PLACET_VAULTS`) local
+vaults cannot be found and are skipped; if you have local vaults at all,
+placet says so on standard error.
 
 ```
 format: 1
@@ -121,15 +124,22 @@ secret apple-api-key: pwdmgr get --database ~/Secrets/shared.kdbx --entry "App S
 - Any number of vaults. `type: command` is the only type so far.
 - A `secret <name>:` line holds the command line. It is split like a shell
   would (quotes, backslash escapes) but runs without a shell, so there is no
-  expansion apart from a leading `~`. Its standard output is the value,
+  expansion apart from a leading `~`. On Windows the backslash is an ordinary
+  character instead, so `C:\Secrets\release.kdbx` works as written; quotes
+  still group words, and a double quote character can only be written inside
+  single quotes there. Its standard output is the value,
   unchanged (binary is fine, at most 16 MiB). A non-zero exit stops the
   delivery; the command's standard error is shown to you, its standard
   output never is.
 - `passphrase:` is the prompt placet shows, at most once per run, and only
   when a requested secret comes from that vault. The answer plus a newline
   goes to the standard input of each of that vault's commands, and placet
-  forgets it when it finishes. Without `passphrase`, the command inherits
-  your terminal and may ask for itself.
+  forgets it when it finishes, or as soon as a command of that vault fails
+  (so a mistyped passphrase is asked for again with the next secret). Without
+  `passphrase`, the command inherits your terminal and may ask for itself.
+- placet sets no time limit on a command. Stop a stuck one with Ctrl-C,
+  which ends the command and the delivery. A command that inherits the
+  terminal may prompt for itself, and then waits for your answer.
 - Secret names follow the same rules as in the repository vault. A name
   that exists in more than one vault (the repository vault included) is
   refused, so `deliver` never sends a different value than you expect.
