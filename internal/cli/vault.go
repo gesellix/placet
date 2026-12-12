@@ -132,6 +132,7 @@ exists in both.`,
 			if err != nil {
 				return err
 			}
+			defer clear(value)
 			if len(value) == 0 {
 				return errors.New("the secret is empty")
 			}
@@ -186,8 +187,7 @@ func readSecretValue(env *Env, file string) ([]byte, error) {
 		return readLimited(file)
 	}
 	if f, ok := env.Stdin.(*os.File); ok && isTerminal(f) {
-		s, err := env.Prompter.ReadSecret("Secret value: ")
-		return []byte(s), err
+		return env.Prompter.ReadSecret("Secret value: ")
 	}
 	b, err := io.ReadAll(io.LimitReader(env.Stdin, maxSecretSize+1))
 	if err != nil {
@@ -331,6 +331,7 @@ that has a passphrase asks for it once.`,
 						continue
 					}
 					fmt.Fprintf(out, "%s: ok (%d bytes, signed by %s)\n", n, len(e.Value), e.Signer)
+					clear(e.Value)
 				}
 			}
 			runner := env.localRunner(cmd)
@@ -350,6 +351,7 @@ that has a passphrase asks for it once.`,
 					continue
 				}
 				fmt.Fprintf(out, "%s: ok (%d bytes, local vault %s)\n", n, len(value), e.Vault.Name)
+				clear(value)
 			}
 			if failed > 0 {
 				return fmt.Errorf("%d secret(s) could not be read, decrypted or verified", failed)

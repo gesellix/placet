@@ -20,13 +20,13 @@ type fixedPrompter struct {
 	asked    []string
 }
 
-func (p *fixedPrompter) ReadSecret(string) (string, error) {
+func (p *fixedPrompter) ReadSecret(string) ([]byte, error) {
 	if len(p.answers) == 0 {
-		return "", errors.New("unexpected prompt")
+		return nil, errors.New("unexpected prompt")
 	}
 	a := p.answers[0]
 	p.answers = p.answers[1:]
-	return a, nil
+	return []byte(a), nil
 }
 
 func (p *fixedPrompter) Confirm(q string) (bool, error) {

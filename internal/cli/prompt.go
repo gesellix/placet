@@ -16,7 +16,7 @@ import (
 type TerminalPrompter struct{}
 
 // ReadSecret prints prompt to the terminal and reads a line without echo.
-func (TerminalPrompter) ReadSecret(prompt string) (string, error) {
+func (TerminalPrompter) ReadSecret(prompt string) ([]byte, error) {
 	var (
 		fd  int
 		out io.Writer
@@ -28,17 +28,17 @@ func (TerminalPrompter) ReadSecret(prompt string) (string, error) {
 		// No /dev/tty (Windows): use stdin when it is the console.
 		fd, out = int(os.Stdin.Fd()), os.Stderr
 	} else {
-		return "", errors.New("a passphrase is needed, but there is no terminal to ask on")
+		return nil, errors.New("a passphrase is needed, but there is no terminal to ask on")
 	}
 	if _, err := fmt.Fprint(out, prompt); err != nil {
-		return "", err
+		return nil, err
 	}
 	b, err := term.ReadPassword(fd)
 	fmt.Fprintln(out)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return string(b), nil
+	return b, nil
 }
 
 // Confirm asks a yes/no question on the terminal; anything but "y" or "yes"

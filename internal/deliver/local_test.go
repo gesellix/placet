@@ -63,9 +63,9 @@ func newLocalSetup(t *testing.T, vaultsFile string, repoSecrets ...string) *loca
 	l.deps.Local = set
 	l.deps.Commands = &localvault.Runner{
 		Stderr: &bytes.Buffer{},
-		Prompt: func(p string) (string, error) {
+		Prompt: func(p string) ([]byte, error) {
 			l.asked[p]++
-			return strings.TrimSuffix(strings.TrimPrefix(p, "Password of "), ": "), nil
+			return []byte(strings.TrimSuffix(strings.TrimPrefix(p, "Password of "), ": ")), nil
 		},
 	}
 	l.deps.Identity = func() (age.Identity, error) { l.unlocked++; return l.identity, nil }

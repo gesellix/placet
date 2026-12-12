@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +38,8 @@ keeping its age key, and keeps the old files with the suffix ".v1".`,
 				if err != nil {
 					return err
 				}
-				id, err := identity.Upgrade(paths, pass)
+				defer clear(pass)
+				id, err := identity.Upgrade(paths, string(pass))
 				if err != nil {
 					return err
 				}
@@ -50,6 +52,7 @@ keeping its age key, and keeps the old files with the suffix ".v1".`,
 			if err != nil {
 				return err
 			}
+			defer clear(pass)
 			if len(pass) < identity.MinPassphraseLen {
 				return fmt.Errorf("the passphrase must have at least %d characters", identity.MinPassphraseLen)
 			}
@@ -57,10 +60,11 @@ keeping its age key, and keeps the old files with the suffix ".v1".`,
 			if err != nil {
 				return err
 			}
-			if pass != again {
+			defer clear(again)
+			if !bytes.Equal(pass, again) {
 				return errors.New("the passphrases differ")
 			}
-			id, err := identity.Generate(paths, pass)
+			id, err := identity.Generate(paths, string(pass))
 			if err != nil {
 				return err
 			}
@@ -111,5 +115,8 @@ func (e *Env) loadIdentity() (*identity.Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	return identity.Load(paths, pass)
+	defer clear(pass)
+	// The identity API takes a string, so one copy of the passphrase
+	// remains that cannot be wiped.
+	return identity.Load(paths, string(pass))
 }
