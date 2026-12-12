@@ -386,7 +386,9 @@ holds at the time.
 - Release binaries (Linux, macOS, Windows; amd64 and arm64) are built
   reproducibly: `-trimpath`, no VCS stamp, no build ID, `CGO_ENABLED=0`,
   the Go version of `go.mod`. `tools/release` does the build, so a
-  maintainer's machine and the release workflow run the same code.
+  maintainer's machine and the release workflow run the same code. It builds
+  a `git archive` export of HEAD, so a dirty working tree does not change
+  the result.
 - Before tagging, a maintainer records the SHA-256 checksums of the version
   in `setup/releases.json` (`make release-record VERSION=vX.Y.Z`, in the
   pinned Go image), commits them and tags that commit. The release workflow

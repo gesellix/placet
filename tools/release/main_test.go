@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,4 +137,45 @@ func TestCommittedReleasesFile(t *testing.T) {
 
 func readRepoFile(p string) ([]byte, error) {
 	return os.ReadFile(filepath.Join("..", "..", p))
+}
+
+func TestExtract(t *testing.T) {
+	tarOf := func(entries ...tar.Header) *bytes.Buffer {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		for _, h := range entries {
+			h.Size = int64(len(h.Name))
+			if h.Typeflag != tar.TypeReg {
+				h.Size = 0
+			}
+			if err := w.WriteHeader(&h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Size > 0 {
+				_, _ = w.Write([]byte(h.Name))
+			}
+		}
+		_ = w.Close()
+		return &b
+	}
+	dir := t.TempDir()
+	err := extract(tarOf(
+		tar.Header{Name: "cmd/", Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: "cmd/main.go", Typeflag: tar.TypeReg, Mode: 0o644},
+		tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+	), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "cmd", "main.go")); err != nil || string(b) != "cmd/main.go" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "link")); !os.IsNotExist(err) {
+		t.Fatal("extracted a symlink")
+	}
+	for _, name := range []string{"../evil", "/abs"} {
+		if err := extract(tarOf(tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644}), t.TempDir()); err == nil {
+			t.Errorf("extracted %q", name)
+		}
+	}
 }
