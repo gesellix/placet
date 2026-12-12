@@ -130,3 +130,29 @@ func TestLocalVaultsFileErrorsAreReported(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestVaultAddFromLocalVault(t *testing.T) {
+	u, _ := localUser(t, cliVaults)
+	// The vault passphrase, then the identity passphrase for signing.
+	u.answer("pw", pass)
+	out := u.mustRun("", "vault", "add", "local-text", "--from", "kdbx")
+	if !strings.Contains(out, "Stored local-text (11 bytes)") || !strings.Contains(out, "Remove local-text from [vault kdbx]") {
+		t.Fatalf("add:\n%s", out)
+	}
+	// The name is now in both vaults: verify reports the conflict.
+	u.answer("pw")
+	out, err := u.run("", "vault", "verify")
+	if err == nil || !strings.Contains(out, "local-text: conflict") {
+		t.Fatalf("verify: %v\n%s", err, out)
+	}
+	for _, args := range [][]string{
+		{"vault", "add", "nope", "--from", "kdbx"},
+		{"vault", "add", "local-text", "--from", "missing"},
+		{"vault", "add", "plain-bin", "--from", "kdbx"},
+		{"vault", "add", "plain-bin", "--from", "plain", "--file", "x"},
+	} {
+		if _, err := u.run("", args...); err == nil {
+			t.Fatalf("%v succeeded", args)
+		}
+	}
+}
