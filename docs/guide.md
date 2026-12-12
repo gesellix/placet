@@ -137,7 +137,9 @@ secret apple-api-key: pwdmgr get --database ~/Secrets/shared.kdbx --entry "App S
 
 `placet vault list` shows where each entry comes from; `placet vault verify`
 runs every command and prints sizes, never values. `vault add` always
-writes to the repository vault.
+writes to the repository vault. To move a secret from a local vault into it,
+run `placet vault add <name> --from <local vault>`, then remove the local
+entry (a name in both vaults is refused).
 
 ## 4. Add the other maintainers
 

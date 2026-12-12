@@ -525,7 +525,8 @@ identity, maintainer list and vault entries):
 
 `placet vault add` takes a secret from a file or standard input, so moving
 to the repository vault is one command per secret, followed by adding the
-other maintainers. Remove the entry from the local vaults file afterwards:
+other maintainers; `vault add <name> --from <local vault>` takes the value
+from a local vault's command. Remove the entry from the local vaults file afterwards:
 a name in both vaults is refused (section 5.2).
 
 ## 11. Risks and limits

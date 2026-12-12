@@ -198,6 +198,7 @@ vouch for them before signing them.`,
 func newVaultAddCommand(env *Env) *cobra.Command {
 	var (
 		file    string
+		from    string
 		replace bool
 	)
 	cmd := &cobra.Command{
@@ -207,7 +208,12 @@ func newVaultAddCommand(env *Env) *cobra.Command {
 
 The value comes from --file, or from stdin. On a terminal, stdin is read
 without echo, up to the end of the line; a pipe is read completely, unchanged.
-Signing needs your passphrase, which is asked for after the value.`,
+Signing needs your passphrase, which is asked for after the value.
+
+With --from <local vault>, the value is the output of the command that the
+local vault defines for <name>: this moves a secret into the repository
+vault. Remove the local entry afterwards, since deliver refuses a name that
+exists in both.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -226,7 +232,15 @@ Signing needs your passphrase, which is asked for after the value.`,
 			if exists && !replace {
 				return fmt.Errorf("secret %q exists already (pass --replace to overwrite it)", name)
 			}
-			value, err := readSecretValue(env, file)
+			var value []byte
+			if from != "" {
+				if file != "" {
+					return errors.New("--from and --file exclude each other")
+				}
+				value, err = readFromLocalVault(cmd, env, p, from, name)
+			} else {
+				value, err = readSecretValue(env, file)
+			}
 			if err != nil {
 				return err
 			}
@@ -245,12 +259,38 @@ Signing needs your passphrase, which is asked for after the value.`,
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s).\n", name, len(value), len(l.Entries()))
+			if from != "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Remove %s from [vault %s] in your local vaults file: deliver refuses a name that is in more than one vault.\n", name, from)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the secret from this file")
+	cmd.Flags().StringVar(&from, "from", "", "take the value from this local vault (see the guide)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "overwrite an existing secret")
 	return cmd
+}
+
+// readFromLocalVault runs the command that the local vault defines for the
+// secret.
+func readFromLocalVault(cmd *cobra.Command, env *Env, p project, vaultName, name string) ([]byte, error) {
+	local, err := p.localVaults(cmd)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range local.Vaults() {
+		if v.Name != vaultName {
+			continue
+		}
+		sec := v.Secret(name)
+		if sec == nil {
+			return nil, fmt.Errorf("local vault %s has no secret %q", vaultName, name)
+		}
+		runner := env.localRunner(cmd)
+		defer runner.Close()
+		return runner.Get(cmd.Context(), v, sec)
+	}
+	return nil, fmt.Errorf("no local vault %q (see placet vault list, or the local vaults file)", vaultName)
 }
 
 func readSecretValue(env *Env, file string) ([]byte, error) {
