@@ -137,7 +137,9 @@ too, as a working example for `.github/workflows/delivery-test.yml`. It is
 not a violation of the rules above, under these conditions:
 
 - The vault holds **test values only** (`test-text`, `test-binary`), used
-  nowhere else. Placet itself needs no release secrets.
+  nowhere else. Placet itself needs no release secrets. The profile also
+  allows `test-local-text` and `test-local-binary`, dummies a maintainer
+  provides from a local vault to try local vaults in a real delivery.
 - The maintainer keys there are test keys; they may be dropped and replaced
   at any time (then: new identity, `maintainers add --replace`, re-add the
   test values).

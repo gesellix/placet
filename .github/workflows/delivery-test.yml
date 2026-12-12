@@ -19,6 +19,13 @@ on:
         description: 'placet to run: "source" (this commit), "release" (the release this commit names) or a recorded release such as v0.1.0'
         type: string
         default: source
+      secrets:
+        # The profile [test] decides what may be delivered; this only picks
+        # from it. test-local-* come from a maintainer's local vault (not
+        # committed), so a run with them needs one (see docs/guide.md).
+        description: 'Secrets to request, from the profile [test]'
+        type: string
+        default: test-text test-binary
 
 permissions: {}
 
@@ -38,7 +45,7 @@ jobs:
       - id: secrets
         uses: $/receive
         with:
-          secrets: test-text test-binary
+          secrets: ${{ inputs.secrets }}
           timeout: 15m
           version: ${{ inputs.version != 'release' && inputs.version || '' }}
 
