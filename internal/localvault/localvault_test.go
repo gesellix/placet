@@ -41,7 +41,7 @@ secret android-keystore-password: pwdmgr get --field password
 
 [vault plain]
 type: command
-secret token: echo 'a b' c\ d
+secret token: echo 'a b' "c d"
 `)
 	vs := s.Vaults()
 	if len(vs) != 2 || vs[0].Name != "release-kdbx" || vs[0].Passphrase != "Master password of release.kdbx" || vs[1].Passphrase != "" {

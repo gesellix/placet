@@ -9,4 +9,4 @@ secret keystore-password: pwdmgr get --database ~/Secrets/release.kdbx --entry "
 
 [vault plain]
 type: command
-secret token: printenv 'RELEASE TOKEN' a\ b
+secret token: printenv 'RELEASE TOKEN' "a b"
