@@ -12,6 +12,7 @@ import (
 
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/vault"
 )
@@ -123,6 +124,37 @@ func (p project) repo(override string) (github.Repo, error) {
 		return github.Repo{}, fmt.Errorf("find the GitHub repository (or pass --repo owner/name): %w", err)
 	}
 	return r, nil
+}
+
+// localVaults loads the maintainer's local vaults for the project's
+// repository (--repo, or the origin remote). Without a file, or when the
+// repository cannot be determined without --repo, there are none (nil); a
+// file that cannot be read or parsed is an error.
+func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
+	override, _ := cmd.Flags().GetString("repo")
+	repo, err := p.repo(override)
+	if err != nil && os.Getenv(localvault.EnvPath) == "" {
+		return nil, nil
+	}
+	path, err := localvault.PathFor(repo)
+	if err != nil {
+		return nil, err
+	}
+	set, err := localvault.Load(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return set, err
+}
+
+// localRunner runs local vault commands with the terminal for passphrases
+// and standard error.
+func (e *Env) localRunner(cmd *cobra.Command) *localvault.Runner {
+	return &localvault.Runner{
+		Prompt: e.Prompter.ReadSecret,
+		Stdin:  e.Stdin,
+		Stderr: cmd.ErrOrStderr(),
+	}
 }
 
 func findProject(cmd *cobra.Command, env *Env) (project, error) {
