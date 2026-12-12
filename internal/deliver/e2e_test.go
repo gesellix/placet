@@ -29,9 +29,11 @@ import (
 	"github.com/gesellix/release-it/internal/deliver"
 	"github.com/gesellix/release-it/internal/delivery"
 	"github.com/gesellix/release-it/internal/github"
+	"github.com/gesellix/release-it/internal/maintainers"
 	"github.com/gesellix/release-it/internal/oidc"
 	"github.com/gesellix/release-it/internal/profiles"
 	"github.com/gesellix/release-it/internal/runner"
+	"github.com/gesellix/release-it/internal/signing"
 	"github.com/gesellix/release-it/internal/vault"
 )
 
@@ -274,6 +276,7 @@ type setup struct {
 	iss      *issuer
 	vault    *vault.Vault
 	identity *age.HybridIdentity
+	maint    *maintainers.List
 	set      *profiles.Set
 	renv     *runner.Env
 	out      *bytes.Buffer
@@ -289,13 +292,22 @@ func newSetup(t *testing.T) *setup {
 	}
 	s.vault = vault.New(filepath.Join(t.TempDir(), "vault"))
 	rcpts := []age.Recipient{s.identity.Recipient()}
-	if err := s.vault.Put("keystore", []byte{0x00, 0x01, 0xfe}, rcpts); err != nil {
+	sk, err := signing.Generate()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.vault.Put("keystore-password", []byte("s3cret pass\n"), rcpts); err != nil {
+	s.maint = &maintainers.List{}
+	if err := s.maint.Add(maintainers.Maintainer{Login: "alice", Recipient: s.identity.Recipient(), Signing: sk.Public()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.vault.Put("other", []byte("x"), rcpts); err != nil {
+	signer := vault.Signer{Login: "alice", Key: sk}
+	if err := s.vault.Put("keystore", []byte{0x00, 0x01, 0xfe}, rcpts, signer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.vault.Put("keystore-password", []byte("s3cret pass\n"), rcpts, signer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.vault.Put("other", []byte("x"), rcpts, signer); err != nil {
 		t.Fatal(err)
 	}
 	s.set, err = profiles.Parse(strings.NewReader(deliveryFile))
@@ -334,13 +346,14 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 func (s *setup) deps(t *testing.T) deliver.Deps {
 	t.Helper()
 	return deliver.Deps{
-		GitHub:   s.gh,
-		Profiles: s.set,
-		Vault:    s.vault,
-		Identity: func() (age.Identity, error) { return s.identity, nil },
-		KeySet:   func(context.Context) (oidc.KeySet, error) { return s.iss.keySet(t), nil },
-		Confirm:  func(string) (bool, error) { return true, nil },
-		Out:      &syncWriter{w: &bytes.Buffer{}},
+		GitHub:      s.gh,
+		Profiles:    s.set,
+		Vault:       s.vault,
+		Maintainers: s.maint,
+		Identity:    func() (age.Identity, error) { return s.identity, nil },
+		KeySet:      func(context.Context) (oidc.KeySet, error) { return s.iss.keySet(t), nil },
+		Confirm:     func(string) (bool, error) { return true, nil },
+		Out:         &syncWriter{w: &bytes.Buffer{}},
 	}
 }
 
@@ -669,5 +682,24 @@ func TestDeliverMatrixLegs(t *testing.T) {
 	sort.Strings(refs)
 	if strings.Join(refs, ",") != "release-it/100-1-601,release-it/100-1-602" || len(s.gh.refs) != 0 {
 		t.Fatalf("refs created %v, left %v", refs, s.gh.refs)
+	}
+}
+
+// A vault entry that no maintainer signed is not delivered.
+func TestDeliverRefusesUnsignedSecret(t *testing.T) {
+	s := newSetup(t)
+	mallory, _ := signing.Generate()
+	if err := s.vault.Put("keystore", []byte("planted"), []age.Recipient{s.identity.Recipient()},
+		vault.Signer{Login: "mallory", Key: mallory}); err != nil {
+		t.Fatal(err)
+	}
+	prep := s.prepare(t, "keystore")
+	go func() { _, _ = runner.Wait(context.Background(), s.renv, prep.Dir, 2*time.Second, 10*time.Millisecond) }()
+	err := deliver.Deliver(context.Background(), s.deps(t), opts)
+	if err == nil || !strings.Contains(err.Error(), "not a maintainer") {
+		t.Fatalf("got %v", err)
+	}
+	if len(s.gh.refsEver) != 0 {
+		t.Fatal("published a payload with an unsigned secret")
 	}
 }

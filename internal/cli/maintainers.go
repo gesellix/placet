@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"filippo.io/age"
@@ -14,6 +15,8 @@ import (
 	"github.com/gesellix/release-it/internal/github"
 	"github.com/gesellix/release-it/internal/identity"
 	"github.com/gesellix/release-it/internal/maintainers"
+	"github.com/gesellix/release-it/internal/signing"
+	"github.com/gesellix/release-it/internal/vault"
 )
 
 func newInitCommand(env *Env) *cobra.Command {
@@ -44,9 +47,12 @@ Your GitHub login comes from the gh login unless --login is given.`,
 			if err != nil {
 				return err
 			}
-			rcpt, err := identity.LoadRecipient(paths)
+			pub, err := identity.LoadPublic(paths)
 			if err != nil {
 				return err
+			}
+			if pub.Signing == nil {
+				return errors.New("your identity has no signing key: run release-it keygen --upgrade first")
 			}
 			if login == "" {
 				gh, err := env.github()
@@ -59,7 +65,7 @@ Your GitHub login comes from the gh login unless --login is given.`,
 			}
 
 			l := &maintainers.List{}
-			if err := l.Add(login, rcpt); err != nil {
+			if err := l.Add(maintainers.Maintainer{Login: login, Recipient: pub.Recipient, Signing: pub.Signing}); err != nil {
 				return err
 			}
 			if err := os.MkdirAll(p.configDir(), 0o755); err != nil {
@@ -100,34 +106,16 @@ func newMaintainersCommand(env *Env) *cobra.Command {
 					return err
 				}
 				for _, m := range l.Entries() {
-					fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", m.Login, m.Recipient)
+					sig := "no signing key"
+					if m.Signing != nil {
+						sig = "signing key " + shortKey(m.Signing.String())
+					}
+					fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s\n", m.Login, shortKey(m.Recipient.String()), sig)
 				}
 				return nil
 			},
 		},
-		&cobra.Command{
-			Use:   "add <login> <public-key>",
-			Short: "Add a maintainer and re-encrypt the vault to include them",
-			Args:  cobra.ExactArgs(2),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				p, err := findProject(cmd, env)
-				if err != nil {
-					return err
-				}
-				l, err := p.maintainers()
-				if err != nil {
-					return err
-				}
-				rcpt, err := age.ParseHybridRecipient(strings.TrimSpace(args[1]))
-				if err != nil {
-					return fmt.Errorf("not a post-quantum age public key (age1pq1...): %w", err)
-				}
-				if err := l.Add(args[0], rcpt); err != nil {
-					return err
-				}
-				return saveAndRekey(cmd, env, p, l, fmt.Sprintf("Added %s.", args[0]))
-			},
-		},
+		newMaintainersAddCommand(env),
 		&cobra.Command{
 			Use:   "remove <login>",
 			Short: "Remove a maintainer and re-encrypt the vault without them",
@@ -158,20 +146,88 @@ rotate those secrets (new keys, new tokens) and update the vault.`,
 	return cmd
 }
 
+func newMaintainersAddCommand(env *Env) *cobra.Command {
+	var replace bool
+	cmd := &cobra.Command{
+		Use:   "add <login> <age-key> [<signing-key>]",
+		Short: "Add a maintainer and re-encrypt the vault to include them",
+		Long: `Add a maintainer with the public keys "release-it recipient" prints, and
+re-encrypt the vault to include them:
+
+  release-it maintainers add <login> <age1pq1...> <release-it-sig1:...>
+
+--replace changes the keys of an existing maintainer, for example after
+"release-it keygen --upgrade" added a signing key. The vault is re-encrypted
+only if the age key changes.`,
+		Args: cobra.RangeArgs(2, 3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := findProject(cmd, env)
+			if err != nil {
+				return err
+			}
+			l, err := p.maintainers()
+			if err != nil {
+				return err
+			}
+			m := maintainers.Maintainer{Login: args[0]}
+			if m.Recipient, err = age.ParseHybridRecipient(strings.TrimSpace(args[1])); err != nil {
+				return fmt.Errorf("not a post-quantum age public key (age1pq1...): %w", err)
+			}
+			if len(args) == 3 {
+				if m.Signing, err = signing.ParsePublicKey(strings.TrimSpace(args[2])); err != nil {
+					return err
+				}
+			}
+			if replace {
+				err = l.Replace(m)
+			} else {
+				err = l.Add(m)
+			}
+			if err != nil {
+				return err
+			}
+			verb := "Added"
+			if replace {
+				verb = "Updated"
+			}
+			msg := fmt.Sprintf("%s %s.", verb, args[0])
+			if m.Signing == nil {
+				msg += " They have no signing key yet, so they cannot write secrets."
+			}
+			return saveAndRekey(cmd, env, p, l, msg)
+		},
+	}
+	cmd.Flags().BoolVar(&replace, "replace", false, "change the keys of an existing maintainer")
+	return cmd
+}
+
 // saveAndRekey re-encrypts the vault to the changed list before saving the
-// list, so that a failed rekey leaves both unchanged (or, if it fails half
-// way, the list unchanged and rekey can be run again).
+// list, so that a failed re-encryption leaves both unchanged. Existing
+// signatures are checked against the list as it was; the entries are signed
+// again by the maintainer running the command. If the age keys did not
+// change, nothing is re-encrypted.
 func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, done string) error {
+	old, err := p.maintainers()
+	if err != nil {
+		return err
+	}
 	names, err := p.vault().List()
 	if err != nil {
 		return err
 	}
-	if len(names) > 0 {
+	rekey := len(names) > 0 && !sameRecipients(old, l)
+	if rekey {
 		id, err := env.loadIdentity()
 		if err != nil {
 			return err
 		}
-		if _, err := p.vault().Rekey(id, l.Recipients()); err != nil {
+		signer, err := signerFor(l, id)
+		if err != nil {
+			return err
+		}
+		if _, err := p.vault().Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+			Verifier: old, Signer: signer, Vouch: env.vouch(cmd, signer.Login),
+		}); err != nil {
 			return err
 		}
 	}
@@ -180,11 +236,61 @@ func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, 
 	}
 	out := cmd.OutOrStdout()
 	fmt.Fprintln(out, done)
-	if len(names) > 0 {
+	if rekey {
 		fmt.Fprintf(out, "Re-encrypted %d secret(s).\n", len(names))
 	}
 	fmt.Fprintln(out, "Commit the change through a reviewed pull request.")
 	return nil
+}
+
+func sameRecipients(a, b *maintainers.List) bool {
+	keys := func(l *maintainers.List) string {
+		var s []string
+		for _, m := range l.Entries() {
+			s = append(s, m.Recipient.String())
+		}
+		sort.Strings(s)
+		return strings.Join(s, ",")
+	}
+	return keys(a) == keys(b)
+}
+
+// signerFor finds the maintainer running the command, by their age key,
+// and checks that their identity and their entry carry the same signing
+// key.
+func signerFor(l *maintainers.List, id *identity.Identity) (vault.Signer, error) {
+	m, ok := l.FindByRecipient(id.Age.Recipient())
+	if !ok {
+		return vault.Signer{}, errors.New("your key is not in the maintainers list")
+	}
+	fix := fmt.Sprintf("release-it maintainers add --replace %s $(release-it recipient)", m.Login)
+	if id.Signing == nil {
+		return vault.Signer{}, fmt.Errorf("your identity has no signing key: run release-it keygen --upgrade, then %s", fix)
+	}
+	if m.Signing == nil || !m.Signing.Equal(id.Signing.Public()) {
+		return vault.Signer{}, fmt.Errorf("your entry in the maintainers list does not have your signing key: run %s", fix)
+	}
+	return vault.Signer{Login: m.Login, Key: id.Signing}, nil
+}
+
+// vouch asks the maintainer to vouch for unsigned secrets before they are
+// signed in their name.
+func (e *Env) vouch(cmd *cobra.Command, login string) func([]string) (bool, error) {
+	return func(unsigned []string) (bool, error) {
+		out := cmd.OutOrStdout()
+		fmt.Fprintf(out, "These secrets are unsigned: %s\n", strings.Join(unsigned, ", "))
+		fmt.Fprintln(out, "An earlier release-it wrote them, or someone who can change the repository")
+		fmt.Fprintln(out, "but is no maintainer. Check in the git history who added them before going on.")
+		return e.Prompter.Confirm(fmt.Sprintf("Sign them as %s?", login))
+	}
+}
+
+// shortKey shortens a long public key for display.
+func shortKey(k string) string {
+	if len(k) <= 32 {
+		return k
+	}
+	return k[:24] + "..." + k[len(k)-8:]
 }
 
 func newMaintainersCheckCommand(env *Env) *cobra.Command {

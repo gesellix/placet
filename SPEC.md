@@ -262,18 +262,24 @@ is a complete example that runs a delivery of two dummy secrets.
   `HybridIdentity`). No X25519-only, SSH or plugin recipients. age itself
   allows a post-quantum recipient only together with other post-quantum
   recipients.
+- Maintainer signatures (vault entries) are hybrid: Ed25519 together with
+  ML-DSA-65 (FIPS 204), both from the Go standard library (`crypto/ed25519`,
+  `crypto/mldsa`). A signature is valid only if both parts verify, the same
+  reasoning as age's hybrid recipients. Each use has its own context string.
 - Artifact signatures stay what registries require. PGP signatures are made
   with `github.com/ProtonMail/gopenpgp/v3` where release-it signs itself.
 
 ### 6.2 Maintainer identities
 
-- `release-it keygen` creates an age post-quantum identity. Storage, to
-  decide: a passphrase-encrypted file (age scrypt, symmetric and therefore not
-  weakened by quantum computers in a practical sense), or the OS keychain.
+- `release-it keygen` creates an identity with two keys: a post-quantum age
+  key to decrypt, and a hybrid signing key (section 6.1) to sign vault
+  entries. Both are stored in one passphrase-encrypted file (age scrypt,
+  symmetric and therefore not weakened by quantum computers in a practical
+  sense); the OS keychain is an open question (section 14).
 - No hardware-backed post-quantum age identity is known so far (for example,
   age-plugin-yubikey uses classical P-256) **(unverified)**.
 - The repository lists the maintainers in `.release-it/maintainers`: GitHub
-  login and age recipient per line. Changes go through a reviewed pull
+  login, age recipient and signing key per line. Changes go through a reviewed pull
   request; a CODEOWNERS entry for `.release-it/` is recommended.
 - `release-it maintainers add/remove` updates the list and re-encrypts the
   vault. It can cross-check that each listed login has `maintain` or `admin`
@@ -435,12 +441,30 @@ files:
 
 ### 10.3 release-it's own formats
 
-- The vault, the maintainer list, the payload and the configuration each
-  carry a format version.
+- The identity, the maintainer list, the vault entries, the delivery
+  profiles, the request, the payload and the acknowledgement each carry a
+  format version.
 - Newer versions of release-it read older formats, and `release-it vault
   rekey` rewrites the vault in the current format (also needed after changing
   algorithms or after removing a maintainer).
-- Tests keep fixtures of every released format version.
+- Tests keep fixtures of every format version
+  (`internal/compat/testdata/<format>/<version>/`), never rewritten.
+
+The first migration is the move to signed vault entries (format 2 of
+identity, maintainer list and vault entries):
+
+1. Each maintainer runs `release-it keygen --upgrade`. It adds a signing key
+   and keeps the age key, so nothing needs re-encryption; the old files stay
+   as `*.v1`.
+2. Each maintainer updates their entry:
+   `release-it maintainers add --replace <login> $(release-it recipient)`.
+   A maintainer without a signing key keeps decrypting, but cannot write
+   secrets.
+3. One maintainer runs `release-it vault rekey`. Format 1 entries are
+   unsigned; rekey lists them and asks whether the maintainer vouches for
+   them before signing them. Until then `vault verify` and `deliver` refuse
+   them, since anyone with write access could have planted an unsigned
+   entry.
 
 ### 10.4 From local sources to a team vault
 
@@ -451,13 +475,16 @@ vault is one command per secret, followed by adding the other maintainers.
 
 - **Removed maintainers keep what they decrypted.** Revoking access means
   rotating the secrets, not only re-encrypting the vault.
-- **Vault entries are not authenticated.** age encrypts to public keys and
-  does not prove who encrypted. Anyone who can change the repository can
-  replace a vault entry with a value of their own (for example their own
-  signing key), and every maintainer can still decrypt it. Reviewed pull
-  requests and a CODEOWNERS entry for `.release-it/` are the protection.
-  Signed vault entries are a possible later addition. Each entry does carry
-  its name, so a file renamed to another secret's name is rejected.
+- **Vault entries are signed, the maintainer list is not.** age encrypts to
+  public keys and does not prove who encrypted, so each vault entry carries
+  the signer's login and signature inside the encryption, and reading checks
+  them against the maintainer list (section 6.1). Someone who can change the
+  repository cannot plant an entry, but could change the maintainer list
+  itself: add their own keys, so that a later `vault add` or `rekey`
+  encrypts to them and accepts their signatures. Reviewed pull requests, a
+  CODEOWNERS entry for `.release-it/` and `maintainers check` (GitHub role
+  per login) are the protection for now. Each entry also carries its name,
+  so a file renamed to another secret's name is rejected.
 - **A compromised step in the receiving job** can read the secrets during
   that run (non-goal, section 2). Keep that job small.
 - **GitHub is the root of trust** for approval and run identity (OIDC). A
@@ -479,10 +506,11 @@ vault is one command per secret, followed by adding the other maintainers.
 
 | Command | Side | Purpose |
 |---|---|---|
-| `keygen` | maintainer | Create a post-quantum age identity |
+| `keygen [--upgrade]` | maintainer | Create an identity (age key and signing key), or add a signing key to an old one |
+| `recipient` | maintainer | Print the public keys |
 | `init` | maintainer | Create `.release-it/` |
-| `maintainers add/remove/list` | maintainer | Edit the maintainer list, re-encrypt the vault |
-| `vault add/remove/list/rekey` | maintainer | Edit the team vault |
+| `maintainers add [--replace]/remove/list/check` | maintainer | Edit the maintainer list, re-encrypt the vault |
+| `vault add/remove/list/verify/rekey` | maintainer | Edit the team vault; entries are signed, rekey vouches for unsigned ones |
 | `deliver [--run <id>] [--yes]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
 | `receive wait` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |

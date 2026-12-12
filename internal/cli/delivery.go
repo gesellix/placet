@@ -57,6 +57,10 @@ refs/release-it/<run>-<attempt>-<job>, which holds only the encrypted payload.`,
 			if err != nil {
 				return err
 			}
+			l, err := p.maintainers()
+			if err != nil {
+				return err
+			}
 			r, err := p.repo(repo)
 			if err != nil {
 				return err
@@ -70,13 +74,20 @@ refs/release-it/<run>-<attempt>-<job>, which holds only the encrypted payload.`,
 			defer stop()
 			httpClient := &http.Client{Timeout: 30 * time.Second}
 			return deliver.Deliver(ctx, deliver.Deps{
-				GitHub:   boundGitHub{c: client, repo: r},
-				Profiles: set,
-				Vault:    p.vault(),
-				Identity: func() (age.Identity, error) { return env.loadIdentity() },
-				KeySet:   func(ctx context.Context) (oidc.KeySet, error) { return oidc.FetchKeySet(ctx, httpClient) },
-				Confirm:  env.Prompter.Confirm,
-				Out:      cmd.OutOrStdout(),
+				GitHub:      boundGitHub{c: client, repo: r},
+				Profiles:    set,
+				Vault:       p.vault(),
+				Maintainers: l,
+				Identity: func() (age.Identity, error) {
+					id, err := env.loadIdentity()
+					if err != nil {
+						return nil, err
+					}
+					return id.Age, nil
+				},
+				KeySet:  func(ctx context.Context) (oidc.KeySet, error) { return oidc.FetchKeySet(ctx, httpClient) },
+				Confirm: env.Prompter.Confirm,
+				Out:     cmd.OutOrStdout(),
 			}, deliver.Options{RunID: runID, Yes: yes, Timeout: timeout, Interval: 3 * time.Second})
 		},
 	}

@@ -100,49 +100,39 @@ func writeMissing(t *testing.T, path string, data []byte) {
 	t.Logf("wrote %s", path)
 }
 
-func fixtureIdentity(t *testing.T) *age.HybridIdentity {
+// fixtureIdentity loads the fixture identity of a format version. Both
+// versions hold the same age key only if they were made so; here they are
+// independent keys.
+func fixtureIdentity(t *testing.T, version string) *identity.Identity {
 	t.Helper()
-	id, err := identity.Load(identity.PathsFor(td("identity", "1", "identity.age")), fixturePassphrase)
+	id, err := identity.Load(identity.PathsFor(td("identity", version, "identity.age")), fixturePassphrase)
 	if err != nil {
-		t.Fatalf("load the fixture identity: %v", err)
+		t.Fatalf("load the fixture identity %s: %v", version, err)
 	}
 	return id
 }
 
-// generateV1 writes the format 1 fixtures that are missing.
+// requireFrozen fails when a fixture of a format that moved on is missing:
+// the current code cannot write the old version any more.
+func requireFrozen(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		if !exists(t, p) {
+			t.Fatalf("%s is missing; it cannot be regenerated, restore it from git", p)
+		}
+	}
+}
+
+// generateV1 writes the missing fixtures of the formats that are still at
+// version 1. Identity, maintainers file and vault entries moved to version 2;
+// their version 1 fixtures are frozen.
 func generateV1(t *testing.T) {
 	t.Helper()
-	paths := identity.PathsFor(td("identity", "1", "identity.age"))
-	if !exists(t, paths.Identity) {
-		if err := os.MkdirAll(filepath.Dir(paths.Identity), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := identity.Generate(paths, fixturePassphrase); err != nil {
-			t.Fatal(err)
-		}
-		// Generate writes owner-only; fixtures are ordinary files.
-		if err := os.Chmod(paths.Identity, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	id := fixtureIdentity(t)
-	rcpt := id.Recipient()
-
-	l := &maintainers.List{}
-	if err := l.Add(fixtureLogin, rcpt); err != nil {
-		t.Fatal(err)
-	}
-	writeMissing(t, td("maintainers", "1", "maintainers"), l.Marshal())
-
-	vdir := td("vault", "1", "vault")
-	v := vault.New(vdir)
-	for name, value := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
-		if !exists(t, filepath.Join(vdir, name+".age")) {
-			if err := v.Put(name, value, []age.Recipient{rcpt}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	requireFrozen(t,
+		td("identity", "1", "identity.age"), td("identity", "1", "identity.pub"),
+		td("maintainers", "1", "maintainers"),
+		td("vault", "1", "vault", "test-text.age"), td("vault", "1", "vault", "test-binary.age"))
+	rcpt := fixtureIdentity(t, "1").Age.Recipient()
 
 	writeMissing(t, td("delivery", "1", "delivery"), []byte(deliveryV1))
 
@@ -176,13 +166,52 @@ func generateV1(t *testing.T) {
 	}
 }
 
+// generateV2 writes the missing format 2 fixtures (identity, maintainers
+// file, vault entries).
+func generateV2(t *testing.T) {
+	t.Helper()
+	paths := identity.PathsFor(td("identity", "2", "identity.age"))
+	if !exists(t, paths.Identity) {
+		if err := os.MkdirAll(filepath.Dir(paths.Identity), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := identity.Generate(paths, fixturePassphrase); err != nil {
+			t.Fatal(err)
+		}
+		// Generate writes owner-only; fixtures are ordinary files.
+		if err := os.Chmod(paths.Identity, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := fixtureIdentity(t, "2")
+	l := &maintainers.List{}
+	if err := l.Add(maintainers.Maintainer{Login: fixtureLogin, Recipient: id.Age.Recipient(), Signing: id.Signing.Public()}); err != nil {
+		t.Fatal(err)
+	}
+	writeMissing(t, td("maintainers", "2", "maintainers"), l.Marshal())
+
+	vdir := td("vault", "2", "vault")
+	v := vault.New(vdir)
+	for name, value := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
+		if !exists(t, filepath.Join(vdir, name+".age")) {
+			if err := v.Put(name, value, []age.Recipient{id.Age.Recipient()}, vault.Signer{Login: fixtureLogin, Key: id.Signing}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestFixtures(t *testing.T) {
 	if *update {
 		generateV1(t)
+		generateV2(t)
 	}
 	t.Run("identity/1", checkIdentityV1)
+	t.Run("identity/2", checkIdentityV2)
 	t.Run("maintainers/1", checkMaintainersV1)
+	t.Run("maintainers/2", checkMaintainersV2)
 	t.Run("vault/1", checkVaultV1)
+	t.Run("vault/2", checkVaultV2)
 	t.Run("delivery/1", checkDeliveryV1)
 	t.Run("request/1", checkRequestV1)
 	t.Run("ack/1", checkAckV1)
@@ -191,16 +220,47 @@ func TestFixtures(t *testing.T) {
 
 func checkIdentityV1(t *testing.T) {
 	paths := identity.PathsFor(td("identity", "1", "identity.age"))
-	id := fixtureIdentity(t)
-	rcpt, err := identity.LoadRecipient(paths)
+	id := fixtureIdentity(t, "1")
+	if id.Signing != nil {
+		t.Fatal("a version 1 identity has no signing key")
+	}
+	pub, err := identity.LoadPublic(paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rcpt.String() != id.Recipient().String() {
+	if pub.Recipient.String() != id.Age.Recipient().String() || pub.Signing != nil {
 		t.Fatal("identity.pub does not belong to identity.age")
 	}
 	if _, err := identity.Load(paths, "wrong passphrase"); err == nil {
 		t.Fatal("loaded with a wrong passphrase")
+	}
+
+	// The upgrade keeps the age key and adds a signing key.
+	dir := t.TempDir()
+	cp := identity.PathsFor(filepath.Join(dir, "identity.age"))
+	copyFile(t, paths.Identity, cp.Identity)
+	copyFile(t, paths.Recipient, cp.Recipient)
+	up, err := identity.Upgrade(cp, fixturePassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.Age.String() != id.Age.String() || up.Signing == nil {
+		t.Fatal("upgrade changed the age key or added no signing key")
+	}
+}
+
+func checkIdentityV2(t *testing.T) {
+	paths := identity.PathsFor(td("identity", "2", "identity.age"))
+	id := fixtureIdentity(t, "2")
+	if id.Signing == nil {
+		t.Fatal("no signing key")
+	}
+	pub, err := identity.LoadPublic(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.Recipient.String() != id.Age.Recipient().String() || !pub.Signing.Equal(id.Signing.Public()) {
+		t.Fatal("identity.pub does not belong to identity.age")
 	}
 }
 
@@ -210,14 +270,28 @@ func checkMaintainersV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, ok := l.Find(fixtureLogin)
-	if !ok || len(l.Entries()) != 1 {
+	if !ok || len(l.Entries()) != 1 || m.Signing != nil {
 		t.Fatalf("entries %+v", l.Entries())
 	}
-	if m.Recipient.String() != fixtureIdentity(t).Recipient().String() {
+	if m.Recipient.String() != fixtureIdentity(t, "1").Age.Recipient().String() {
 		t.Fatal("maintainer key differs from the fixture identity")
 	}
 }
 
+func checkMaintainersV2(t *testing.T) {
+	l, err := maintainers.Load(td("maintainers", "2", "maintainers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fixtureIdentity(t, "2")
+	m, ok := l.Find(fixtureLogin)
+	if !ok || m.Recipient.String() != id.Age.Recipient().String() || !m.Signing.Equal(id.Signing.Public()) {
+		t.Fatalf("entries %+v", l.Entries())
+	}
+}
+
+// Version 1 entries are unsigned: Get refuses them, and Rekey migrates them
+// once a maintainer vouches for them.
 func checkVaultV1(t *testing.T) {
 	v := vault.New(td("vault", "1", "vault"))
 	names, err := v.List()
@@ -227,15 +301,76 @@ func checkVaultV1(t *testing.T) {
 	if strings.Join(names, ",") != "test-binary,test-text" {
 		t.Fatalf("names %v", names)
 	}
-	id := fixtureIdentity(t)
+	old := fixtureIdentity(t, "1")
+	noKeys := &maintainers.List{}
+	if _, err := v.Get("test-text", old.Age, noKeys); !errors.Is(err, vault.ErrUnsigned) {
+		t.Fatalf("version 1 entry: got %v", err)
+	}
+
+	// Migrate a copy: upgrade the identity, then rekey with a vouch.
+	dir := t.TempDir()
+	for _, n := range names {
+		copyFile(t, td("vault", "1", "vault", n+".age"), filepath.Join(dir, n+".age"))
+	}
+	cp := identity.PathsFor(filepath.Join(t.TempDir(), "identity.age"))
+	copyFile(t, td("identity", "1", "identity.age"), cp.Identity)
+	copyFile(t, td("identity", "1", "identity.pub"), cp.Recipient)
+	id, err := identity.Upgrade(cp, fixturePassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &maintainers.List{}
+	if err := l.Add(maintainers.Maintainer{Login: fixtureLogin, Recipient: id.Age.Recipient(), Signing: id.Signing.Public()}); err != nil {
+		t.Fatal(err)
+	}
+	mv := vault.New(dir)
+	var vouched []string
+	if _, err := mv.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+		Verifier: l, Signer: vault.Signer{Login: fixtureLogin, Key: id.Signing},
+		Vouch: func(n []string) (bool, error) { vouched = n; return true, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(vouched, ",") != "test-binary,test-text" {
+		t.Fatalf("vouched for %v", vouched)
+	}
 	for name, want := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
-		got, err := v.Get(name, id)
+		e, err := mv.Get(name, id.Age, l)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("%s: value changed", name)
+		if !bytes.Equal(e.Value, want) || e.Signer != fixtureLogin || e.Version != vault.FormatVersion {
+			t.Fatalf("%s: %+v", name, e)
 		}
+	}
+}
+
+func checkVaultV2(t *testing.T) {
+	v := vault.New(td("vault", "2", "vault"))
+	id := fixtureIdentity(t, "2")
+	l, err := maintainers.Load(td("maintainers", "2", "maintainers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
+		e, err := v.Get(name, id.Age, l)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.Equal(e.Value, want) || e.Signer != fixtureLogin {
+			t.Fatalf("%s: value or signer changed", name)
+		}
+	}
+}
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	b, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -264,7 +399,7 @@ func checkRequestV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.Recipient != fixtureIdentity(t).Recipient().String() || strings.Join(req.Secrets, ",") != "test-text,test-binary" {
+	if req.Recipient != fixtureIdentity(t, "1").Age.Recipient().String() || strings.Join(req.Secrets, ",") != "test-text,test-binary" {
 		t.Fatalf("%+v", req)
 	}
 }
@@ -288,7 +423,7 @@ func checkPayloadV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := delivery.Open(data, fixtureIdentity(t), fixtureBind)
+	p, err := delivery.Open(data, fixtureIdentity(t, "1").Age, fixtureBind)
 	if err != nil {
 		t.Fatal(err)
 	}
