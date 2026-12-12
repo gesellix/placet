@@ -606,7 +606,7 @@ Go module `github.com/gesellix/placet`, `cobra` for the CLI,
   file.
 - Local vaults: an explicit override for a name that exists in two vaults,
   instead of refusing it.
-- The project name: "placet" is already taken by an established release
-  tool on npm ([placet/placet](https://github.com/placet/placet),
+- The project name: "release-it" is already taken by an established release
+  tool on npm ([release-it/release-it](https://github.com/release-it/release-it),
   version 21.2.0 on 2026-12-11). A different name avoids confusion before the
   first public release.
