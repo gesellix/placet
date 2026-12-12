@@ -31,6 +31,7 @@ import (
 
 	"github.com/gesellix/placet/internal/delivery"
 	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/vault"
@@ -68,6 +69,22 @@ environment: placet-test
 ref:         refs/heads/main refs/heads/delivery-test
 secrets:     test-text
 secrets:     test-binary
+`
+
+// The local vaults file as written in format 1. The commands are examples
+// only; no test runs them.
+const localVaultsV1 = `format: 1
+
+# A vault with a passphrase, and one without.
+[vault release-kdbx]
+type:       command
+passphrase: Master password of release.kdbx
+secret keystore:          pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --attachment release.jks
+secret keystore-password: pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --field password
+
+[vault plain]
+type: command
+secret token: printenv 'RELEASE TOKEN' a\ b
 `
 
 func td(parts ...string) string {
@@ -169,6 +186,7 @@ func generateV1(t *testing.T) {
 	}
 
 	writeMissing(t, td("delivery", "1", "delivery"), []byte(deliveryV1))
+	writeMissing(t, td("vaults", "1", "vaults"), []byte(localVaultsV1))
 
 	req, err := json.MarshalIndent(delivery.Request{
 		Format:    1,
@@ -258,6 +276,7 @@ func TestFixtures(t *testing.T) {
 	t.Run("vault/1", checkVaultV1)
 	t.Run("vault/2", checkVaultV2)
 	t.Run("delivery/1", checkDeliveryV1)
+	t.Run("vaults/1", checkLocalVaultsV1)
 	t.Run("request/1", checkRequestV1)
 	t.Run("ack/1", checkAckV1)
 	t.Run("payload/1", checkPayloadV1)
@@ -416,6 +435,26 @@ func copyFile(t *testing.T, from, to string) {
 	}
 	if err := os.WriteFile(to, b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func checkLocalVaultsV1(t *testing.T) {
+	s, err := localvault.Load(td("vaults", "1", "vaults"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := s.Vaults()
+	if len(vs) != 2 || vs[0].Name != "release-kdbx" || vs[0].Type != localvault.TypeCommand ||
+		vs[0].Passphrase != "Master password of release.kdbx" || len(vs[0].Secrets) != 2 || vs[1].Passphrase != "" {
+		t.Fatalf("vaults %+v", vs)
+	}
+	e := s.Find("keystore")
+	if len(e) != 1 || e[0].Vault.Name != "release-kdbx" || len(e[0].Secret.Args) != 8 || e[0].Secret.Args[5] != "Android keystore" {
+		t.Fatalf("keystore %+v", e)
+	}
+	e = s.Find("token")
+	if len(e) != 1 || strings.Join(e[0].Secret.Args, "|") != "printenv|RELEASE TOKEN|a b" {
+		t.Fatalf("token %+v", e)
 	}
 }
 

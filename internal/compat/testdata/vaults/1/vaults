@@ -1,0 +1,12 @@
+format: 1
+
+# A vault with a passphrase, and one without.
+[vault release-kdbx]
+type:       command
+passphrase: Master password of release.kdbx
+secret keystore:          pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --attachment release.jks
+secret keystore-password: pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --field password
+
+[vault plain]
+type: command
+secret token: printenv 'RELEASE TOKEN' a\ b
