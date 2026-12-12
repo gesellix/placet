@@ -163,7 +163,8 @@ kinds of vaults:
   the user's configuration directory (`placet/repos/<owner>/<repo>/vaults`,
   or the file named by `PLACET_VAULTS`), never in the working tree. They are
   read-only for placet. The one type so far is `command`: the secret is the
-  standard output of a command line (for example a password manager CLI),
+  standard output of a command line (for example the PwdMgr CLI reading a
+  KeePass `.kdbx` database),
   split like a shell would but run without a shell, with only a leading `~`
   expanded. Nothing is committed, so there is no ciphertext to harvest.
   Enough for a project with a single releasing maintainer.

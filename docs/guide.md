@@ -85,7 +85,8 @@ and public keys.
 
 Instead of (or besides) the repository vault, `deliver` can take a secret
 from the output of a command on your machine, for example a password
-manager's CLI. Nothing is committed, so this suits a project with one
+manager's CLI (for example a KeePass `.kdbx` database read with the PwdMgr
+CLI, as in the example below). Nothing is committed, so this suits a project with one
 releasing maintainer, or credentials you keep in your password manager
 anyway. You describe these local vaults in a file of your own, in your
 configuration directory and never in the working tree, so it cannot be
@@ -103,8 +104,8 @@ committed by mistake and serves every clone and worktree of the repository:
 ```
 format: 1
 
-# Anything that prints the value on standard output works. pwdmgr is only
-# an example.
+# Two vaults backed by KeePass .kdbx databases, read with the PwdMgr CLI.
+# Any tool that prints the value on standard output works the same way.
 [vault release-kdbx]
 type:       command
 passphrase: Master password of release.kdbx
