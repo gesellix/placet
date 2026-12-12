@@ -62,9 +62,12 @@ CI uses the same ones. Keep both places in step when changing a version.
   the public API.
 - **Never print or log secret values**, in commands, errors or tests. Print
   names and sizes.
-- **File formats carry a version** (maintainers file, vault entries). Newer
-  release-it versions read older formats; add a fixture test for every format
-  version that was released.
+- **File formats carry a version** (identity, maintainers file, vault
+  entries, delivery profiles, request, payload, acknowledgement). Newer
+  release-it versions read older formats. Fixtures of every format version
+  live in `internal/compat/testdata/<format>/<version>/` and are never
+  rewritten; a new version gets a new directory (see
+  `internal/compat/compat_test.go`).
 - **Pin every action to a commit SHA** with a version comment, set
   `persist-credentials: false` on checkouts, and give jobs only the
   permissions they need. `make lint-actions` checks this.
@@ -79,7 +82,9 @@ This repository will be public. Never commit:
 
 - **Real secrets**: signing keys, keystores, certificates, tokens, passwords,
   age identities, or vault files from a real project, also not expired or
-  revoked ones. Tests generate their keys at runtime.
+  revoked ones. Tests generate their keys at runtime. The one exception is
+  the fixture identity in `internal/compat/testdata`, a test key committed
+  only passphrase-encrypted, with the passphrase in the test.
 - **Personal data**: email addresses, names of private projects or
   repositories, machine names, local paths of a maintainer's machine.
 - **Logs or CI output** that might contain any of the above.

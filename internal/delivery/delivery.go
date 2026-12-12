@@ -134,6 +134,23 @@ type Ack struct {
 	Binding
 }
 
+// ParseAck reads and checks an acknowledgement.
+func ParseAck(data []byte) (*Ack, error) {
+	var a Ack
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&a); err != nil {
+		return nil, fmt.Errorf("parse the acknowledgement: %w", err)
+	}
+	if a.Format < 1 || a.Format > FormatVersion {
+		return nil, fmt.Errorf("acknowledgement format %d, this release-it reads up to %d", a.Format, FormatVersion)
+	}
+	if err := a.Validate(); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
 // Binding names the job a payload is for.
 type Binding struct {
 	RunID      string `json:"run_id"`
