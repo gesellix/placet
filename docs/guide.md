@@ -81,6 +81,64 @@ in the git history; rotate it if it must be revoked).
 Commit `.placet/` through a pull request. The files hold only ciphertext
 and public keys.
 
+### Local vaults: secrets from a command
+
+Instead of (or besides) the repository vault, `deliver` can take a secret
+from the output of a command on your machine, for example a password
+manager's CLI. Nothing is committed, so this suits a project with one
+releasing maintainer, or credentials you keep in your password manager
+anyway. You describe these local vaults in a file of your own, in your
+configuration directory and never in the working tree, so it cannot be
+committed by mistake and serves every clone and worktree of the repository:
+
+| System | File |
+|---|---|
+| Linux | `~/.config/placet/repos/<owner>/<repo>/vaults` |
+| macOS | `~/Library/Application Support/placet/repos/<owner>/<repo>/vaults` |
+| Windows | `%AppData%\placet\repos\<owner>\<repo>\vaults` |
+
+`<owner>/<repo>` is the repository's `origin` remote, in lowercase (or
+`--repo owner/name`). `PLACET_VAULTS` names a file instead.
+
+```
+format: 1
+
+# Anything that prints the value on standard output works. pwdmgr is only
+# an example.
+[vault release-kdbx]
+type:       command
+passphrase: Master password of release.kdbx
+secret android-keystore:          pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --attachment release.jks
+secret android-keystore-password: pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --field password
+
+[vault shared-kdbx]
+type:       command
+passphrase: Master password of shared.kdbx
+secret apple-api-key: pwdmgr get --database ~/Secrets/shared.kdbx --entry "App Store Connect API" --attachment key.json
+```
+
+- Any number of vaults. `type: command` is the only type so far.
+- A `secret <name>:` line holds the command line. It is split like a shell
+  would (quotes, backslash escapes) but runs without a shell, so there is no
+  expansion apart from a leading `~`. Its standard output is the value,
+  unchanged (binary is fine, at most 16 MiB). A non-zero exit stops the
+  delivery; the command's standard error is shown to you, its standard
+  output never is.
+- `passphrase:` is the prompt placet shows, at most once per run, and only
+  when a requested secret comes from that vault. The answer plus a newline
+  goes to the standard input of each of that vault's commands, and placet
+  forgets it when it finishes. Without `passphrase`, the command inherits
+  your terminal and may ask for itself.
+- Secret names follow the same rules as in the repository vault. A name
+  that exists in more than one vault (the repository vault included) is
+  refused, so `deliver` never sends a different value than you expect.
+- The file holds commands and paths, no secrets. Commands run with your
+  rights, like a shell profile.
+
+`placet vault list` shows where each entry comes from; `placet vault verify`
+runs every command and prints sizes, never values. `vault add` always
+writes to the repository vault.
+
 ## 4. Add the other maintainers
 
 1. The new maintainer runs `placet keygen` and sends the output of
@@ -204,7 +262,9 @@ Deliver these secrets to this job? [y/N]
 ```
 
 Check that this is the run you expect, then answer `y` and enter your
-passphrase. deliver publishes the encrypted payload, waits for the job to
+passphrase. Commands of local vaults run only after that answer, with their
+own passphrase prompts if configured; when every secret comes from a local
+vault, your placet identity is not unlocked at all. deliver publishes the encrypted payload, waits for the job to
 confirm receipt, and removes the payload again. Matrix legs that have
 asked for secrets by then are delivered one after another; run deliver again
 for legs that ask later.

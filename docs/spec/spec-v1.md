@@ -153,19 +153,44 @@ approaches; placet is not affiliated with or endorsed by any of them.
 ### 5.2 Where secrets come from (maintainer side)
 
 Delivery does not care where the maintainer's CLI gets a secret from. Two
-kinds of sources:
+kinds of vaults:
 
-- **Team vault** (`.placet/vault/`, committed): secrets encrypted with age
-  to the post-quantum recipients of all maintainers. Any maintainer can
-  release without passing secrets around. Needed as soon as more than one
-  person releases.
-- **Local sources** on the maintainer's machine: a file, an environment
-  variable, or the output of a command (for example a password manager CLI).
-  Nothing is committed to the repository, so there is no ciphertext to
-  harvest. Enough for a project with a single releasing maintainer.
+- **Repository vault** (`.placet/vault/`, committed): secrets encrypted with
+  age to the post-quantum recipients of all maintainers and signed (section
+  6.1). Any maintainer can release without passing secrets around. Needed as
+  soon as more than one person releases. It is the default.
+- **Local vaults**, defined by each maintainer in a file of their own, in
+  the user's configuration directory (`placet/repos/<owner>/<repo>/vaults`,
+  or the file named by `PLACET_VAULTS`), never in the working tree. They are
+  read-only for placet. The one type so far is `command`: the secret is the
+  standard output of a command line (for example a password manager CLI),
+  split like a shell would but run without a shell, with only a leading `~`
+  expanded. Nothing is committed, so there is no ciphertext to harvest.
+  Enough for a project with a single releasing maintainer.
 
-The vault is therefore optional: a project can start with local sources and
-add a vault when a second maintainer joins (section 10).
+The local vaults file has a format version (`format: 1`) and blocks
+`[vault <name>]` with `type: command`, an optional `passphrase: <prompt>`
+and `secret <name>: <command line>` lines. If a vault has a passphrase,
+placet asks for it at most once per run, only when a requested secret comes
+from that vault, writes it and a newline to the standard input of each of the
+vault's commands, and wipes it at the end; otherwise the command inherits
+the terminal. Standard output is the value, unchanged and size limited, and
+never logged; standard error goes to the maintainer; a non-zero exit aborts
+the delivery.
+
+Rules for `deliver`:
+
+- The commands run only after the maintainer confirmed the delivery. If every
+  requested secret comes from a local vault, the placet identity is not
+  unlocked.
+- A secret name that exists in more than one vault is refused before
+  anything runs, so `deliver` never sends a different value silently. (An
+  explicit override may come later.)
+- The signatures and the maintainer list apply to the repository vault
+  only. A local vault is protected by the tool behind it.
+
+The repository vault is optional: a project can start with local vaults and
+add repository vault entries when a second maintainer joins (section 10).
 
 ### 5.3 Release flow
 
@@ -472,7 +497,7 @@ files:
 ### 10.3 placet's own formats
 
 - The identity, the maintainer list, the vault entries, the delivery
-  profiles, the request, the payload and the acknowledgement each carry a
+  profiles, the local vaults file, the request, the payload and the acknowledgement each carry a
   format version.
 - Newer versions of placet read older formats, and `placet vault
   rekey` rewrites the vault in the current format (also needed after changing
@@ -498,8 +523,10 @@ identity, maintainer list and vault entries):
 
 ### 10.4 From local sources to a team vault
 
-`placet vault add` takes a secret from a local source, so moving to a
-vault is one command per secret, followed by adding the other maintainers.
+`placet vault add` takes a secret from a file or standard input, so moving
+to the repository vault is one command per secret, followed by adding the
+other maintainers. Remove the entry from the local vaults file afterwards:
+a name in both vaults is refused (section 5.2).
 
 ## 11. Risks and limits
 
@@ -540,7 +567,7 @@ vault is one command per secret, followed by adding the other maintainers.
 | `recipient` | maintainer | Print the public keys |
 | `init` | maintainer | Create `.placet/` |
 | `maintainers add [--replace]/remove/list/check` | maintainer | Edit the maintainer list, re-encrypt the vault |
-| `vault add/remove/list/verify/rekey` | maintainer | Edit the team vault; entries are signed, rekey vouches for unsigned ones |
+| `vault add/remove/list/verify/rekey` | maintainer | Edit the repository vault; entries are signed, rekey vouches for unsigned ones. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
 | `deliver [--run <id>] [--yes]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
 | `receive wait` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |
