@@ -333,47 +333,23 @@ func splitCommand(line string) (words []string, tilde []bool, err error) {
 	rs := []rune(line)
 	for i := 0; i < len(rs); i++ {
 		c := rs[i]
-		switch {
-		case c == ' ' || c == '\t':
+		switch c {
+		case ' ', '\t':
 			flush()
-		case c == '\\':
+		case '\\':
 			if i+1 >= len(rs) {
 				return nil, nil, errors.New("command ends with a backslash")
 			}
 			i++
 			cur.WriteRune(rs[i])
 			inWord = true
-		case c == '\'':
-			j := i + 1
-			for j < len(rs) && rs[j] != '\'' {
-				j++
-			}
-			if j >= len(rs) {
-				return nil, nil, errors.New("unterminated single quote")
-			}
-			cur.WriteString(string(rs[i+1 : j]))
-			inWord = true
-			i = j
-		case c == '"':
-			j := i + 1
-			closed := false
-			for ; j < len(rs); j++ {
-				if rs[j] == '\\' && j+1 < len(rs) && (rs[j+1] == '"' || rs[j+1] == '\\') {
-					j++
-					cur.WriteRune(rs[j])
-					continue
-				}
-				if rs[j] == '"' {
-					closed = true
-					break
-				}
-				cur.WriteRune(rs[j])
-			}
-			if !closed {
-				return nil, nil, errors.New("unterminated double quote")
+		case '\'', '"':
+			end, err := quoted(&cur, rs, i)
+			if err != nil {
+				return nil, nil, err
 			}
 			inWord = true
-			i = j
+			i = end
 		default:
 			if !inWord && c == '~' {
 				tildeOK = true
@@ -384,4 +360,26 @@ func splitCommand(line string) (words []string, tilde []bool, err error) {
 	}
 	flush()
 	return words, tilde, nil
+}
+
+// quoted copies the quoted text that starts at rs[i] (a quote character) to
+// cur and returns the index of the closing quote. Single quotes are
+// literal; in double quotes a backslash escapes only '"' and '\'.
+func quoted(cur *strings.Builder, rs []rune, i int) (int, error) {
+	q := rs[i]
+	for j := i + 1; j < len(rs); j++ {
+		switch {
+		case rs[j] == q:
+			return j, nil
+		case q == '"' && rs[j] == '\\' && j+1 < len(rs) && (rs[j+1] == '"' || rs[j+1] == '\\'):
+			j++
+			cur.WriteRune(rs[j])
+		default:
+			cur.WriteRune(rs[j])
+		}
+	}
+	if q == '"' {
+		return 0, errors.New("unterminated double quote")
+	}
+	return 0, errors.New("unterminated single quote")
 }

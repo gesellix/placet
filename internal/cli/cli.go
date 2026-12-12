@@ -134,7 +134,7 @@ func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 	override, _ := cmd.Flags().GetString("repo")
 	repo, err := p.repo(override)
 	if err != nil && os.Getenv(localvault.EnvPath) == "" {
-		return nil, nil
+		return &localvault.Set{}, nil
 	}
 	path, err := localvault.PathFor(repo)
 	if err != nil {
@@ -142,7 +142,7 @@ func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 	}
 	set, err := localvault.Load(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return &localvault.Set{}, nil
 	}
 	return set, err
 }

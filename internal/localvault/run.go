@@ -93,28 +93,29 @@ func (r *Runner) Get(ctx context.Context, v *Vault, s *Secret) ([]byte, error) {
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	max := r.MaxSize
-	if max <= 0 {
-		max = MaxValueSize
+	limit := r.MaxSize
+	if limit <= 0 {
+		limit = MaxValueSize
 	}
-	out := &limited{max: max, cancel: cancel}
+	out := &limited{max: limit, cancel: cancel}
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Stdout = out
 	cmd.Stderr = r.Stderr
 	if cmd.Stderr == nil {
 		cmd.Stderr = os.Stderr
 	}
-	if pass != nil {
+	switch {
+	case pass != nil:
 		cmd.Stdin = bytes.NewReader(pass)
-	} else if r.Stdin != nil {
+	case r.Stdin != nil:
 		cmd.Stdin = r.Stdin
-	} else {
+	default:
 		cmd.Stdin = os.Stdin
 	}
 	if err := cmd.Run(); err != nil {
 		switch {
 		case out.over:
-			return nil, fmt.Errorf("secret %s of vault %s: the command printed more than %d bytes", s.Name, v.Name, max)
+			return nil, fmt.Errorf("secret %s of vault %s: the command printed more than %d bytes", s.Name, v.Name, limit)
 		case parent.Err() != nil:
 			return nil, fmt.Errorf("secret %s of vault %s: %w", s.Name, v.Name, parent.Err())
 		}
@@ -131,7 +132,7 @@ func (r *Runner) expand(s *Secret) ([]string, error) {
 		if !s.tilde[i] {
 			continue
 		}
-		if a != "~" && !strings.HasPrefix(a, "~/") && !(os.PathSeparator == '\\' && strings.HasPrefix(a, `~\`)) {
+		if !isHomeWord(a) {
 			continue
 		}
 		home := r.Home
@@ -145,4 +146,8 @@ func (r *Runner) expand(s *Secret) ([]string, error) {
 		args[i] = filepath.Join(h, a[1:])
 	}
 	return args, nil
+}
+
+func isHomeWord(a string) bool {
+	return a == "~" || strings.HasPrefix(a, "~/") || (os.PathSeparator == '\\' && strings.HasPrefix(a, `~\`))
 }
