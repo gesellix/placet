@@ -3,7 +3,7 @@
 This guide sets up release-it for a repository: maintainer identities, the
 team vault, delivery profiles, the workflow that receives secrets, and the
 repository settings that make it safe. The reasoning behind each part is in
-[SPEC.md](../SPEC.md); what release-it protects and what not is in
+[the specification](spec/spec-v1.md); what release-it protects and what not is in
 [security.md](security.md).
 
 ## How it works

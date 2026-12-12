@@ -1,5 +1,5 @@
 // Package profiles reads .release-it/delivery: named profiles that say which
-// workflow job may receive which secrets (SPEC.md section 5.3).
+// workflow job may receive which secrets (spec-v1.md section 5.3).
 //
 // Format (version 1), comments start with '#':
 //

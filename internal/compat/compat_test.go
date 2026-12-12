@@ -1,5 +1,5 @@
 // Package compat checks that this release-it reads every file format
-// version that was written before (SPEC.md section 10.3, CLAUDE.md).
+// version that was written before (spec-v1.md section 10.3, CLAUDE.md).
 //
 // testdata/<format>/<version>/ holds files as an earlier release-it wrote
 // them. They are never rewritten: when a format changes, add a directory for

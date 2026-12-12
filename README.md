@@ -12,7 +12,7 @@ job only.
 
 Status: early development (0.x). Formats are versioned and newer versions
 read older ones, but details may still change. The design is in
-[SPEC.md](SPEC.md).
+[docs/spec/spec-v1.md](docs/spec/spec-v1.md).
 
 ## Documentation
 

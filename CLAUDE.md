@@ -7,14 +7,15 @@ repository. Read it before touching code.
 
 release-it delivers release secrets (signing keys, registry and store
 credentials) into approved GitHub Actions runs, without storing them in
-GitHub. The design, its history and the prior art are in [SPEC.md](SPEC.md);
-the first draft is kept in [docs/spec-v0.md](docs/spec-v0.md).
+GitHub. The design, its history and the prior art are in
+[docs/spec/spec-v1.md](docs/spec/spec-v1.md); the first draft is kept
+unchanged in [docs/spec/spec-v0.md](docs/spec/spec-v0.md).
 
 **Module:** `github.com/gesellix/release-it`, binary `release-it`.
 
 ## How a session should start
 
-1. Read this file and the parts of SPEC.md the task touches.
+1. Read this file and the parts of the specification the task touches.
 2. Run `make check` once to confirm the environment builds, lints and tests
    cleanly (it needs Docker for the linter).
 
@@ -61,11 +62,13 @@ CI uses the same ones. Keep both places in step when changing a version.
   checksums.
 - `docs/`: the user guide, the security model and troubleshooting (quotes
   the real messages); keep them in step with the behaviour.
+- `docs/spec/`: the specification (`spec-v1.md`, current) and the first
+  draft (`spec-v0.md`, kept unchanged).
 
 ## Load-bearing rules
 
 - **Post-quantum recipients only.** Encrypt to `age.HybridRecipient`; never
-  add SSH, X25519-only or plugin recipients (see SPEC.md section 3). Code
+  add SSH, X25519-only or plugin recipients (see the specification, section 3). Code
   that must use a deprecated classical key (a test that checks rejection)
   says why in its `nolint` comment. Maintainer signatures are hybrid as well
   (Ed25519 and ML-DSA-65, `internal/signing`); never a classical scheme

@@ -1,5 +1,5 @@
 // Package oidc verifies GitHub Actions OIDC ID tokens and the claims that
-// bind a runner's ephemeral key to one workflow run (SPEC.md section 6.3).
+// bind a runner's ephemeral key to one workflow run (spec-v1.md section 6.3).
 //
 // Only RS256 is accepted, the algorithm GitHub signs these tokens with.
 // The implementation uses the standard library only, so that the whole
@@ -231,7 +231,7 @@ const Leeway = time.Minute
 
 // Check compares the verified claims with what is expected. An expired
 // token is accepted only when runActive is true: the caller has confirmed
-// through the API that the run and attempt are still in progress (SPEC.md
+// through the API that the run and attempt are still in progress (spec-v1.md
 // section 6.3).
 func Check(c *Claims, want Expect, now time.Time, runActive bool) error {
 	problems := append(checkRun(c, want), checkTimes(c, now, runActive)...)
