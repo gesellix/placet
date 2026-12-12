@@ -53,6 +53,34 @@ For each request, `placet deliver`:
 The payload is encrypted to the job's ephemeral key and bound to the run,
 attempt and job, so it cannot be replayed into another job.
 
+## Local vaults
+
+A maintainer can configure local vaults (see the
+[guide](guide.md#local-vaults-secrets-from-a-command)): secrets that come from
+the output of a command, such as a password manager CLI, at delivery time.
+The two kinds are protected differently:
+
+- The guarantees about vault entries above (encryption to the maintainers,
+  signatures, the maintainer list) apply to the **repository vault only**. A
+  local vault is protected by the tool behind it and by the maintainer's
+  machine; placet adds no encryption, signature or review step.
+- The local vaults file lives in the maintainer's configuration directory,
+  outside the repository. It holds commands and paths, no secrets, and is
+  trusted like a shell profile: whoever can change it can run commands as the
+  maintainer.
+- The commands run only after the maintainer confirmed the delivery, without
+  a shell. Their standard output is neither logged nor printed; their
+  standard error is shown.
+- A vault's passphrase is asked for once per run, passed on the commands'
+  standard input and wiped from placet's memory at the end of the run. Other
+  processes of the same user may still read a command's arguments, so a
+  command must not take the secret as an argument.
+- A secret name present in several vaults is refused, so a local entry cannot
+  silently shadow (or be shadowed by) a signed one.
+- Delivery still checks the OIDC binding and the profile the same way, and
+  the value reaches the job the same way. If every requested secret is local,
+  the placet identity is not unlocked.
+
 ## What placet relies on
 
 - **GitHub** for the identity of runs and jobs (OIDC tokens, the jobs API),
@@ -60,7 +88,7 @@ attempt and job, so it cannot be replayed into another job.
   signing keys would let an attacker obtain secrets during a release.
 - **The maintainers' machines.** A compromised machine exposes that
   maintainer's identity once the passphrase is entered, and with it the
-  vault.
+  vault, and whatever the local vault commands can read.
 - **Repository settings** that placet does not control: rulesets for the
   release refs, an Environment, CODEOWNERS for `.placet/` (see the
   [guide](guide.md#8-repository-settings)).
