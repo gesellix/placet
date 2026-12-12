@@ -21,7 +21,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'release-it to run: "source" (this commit), empty (the release this commit names) or a recorded release such as v0.1.0'
+        # An empty input arrives as the default, so "release" stands for
+        # the empty version of the receive action.
+        description: 'release-it to run: "source" (this commit), "release" (the release this commit names) or a recorded release such as v0.1.0'
         type: string
         default: source
 
@@ -45,7 +47,7 @@ jobs:
         with:
           secrets: test-text test-binary
           timeout: 15m
-          version: ${{ inputs.version }}
+          version: ${{ inputs.version != 'release' && inputs.version || '' }}
 
       - name: Inspect the secrets
         env:
