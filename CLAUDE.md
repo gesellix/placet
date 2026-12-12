@@ -95,8 +95,9 @@ CI uses the same ones. Keep both places in step when changing a version.
 
 ## Releases
 
-1. `make release-record VERSION=vX.Y.Z` builds in the pinned Go image and
-   adds the checksums to `setup/releases.json` as the new default. Entries
+1. `make release-record VERSION=vX.Y.Z` builds the committed HEAD (a `git
+   archive` export, so uncommitted changes do not count) in the pinned Go
+   image and adds the checksums to `setup/releases.json` as the new default. Entries
    are never changed or removed, also not by hand.
 2. Commit that ("Release vX.Y.Z"); after it is on main, the maintainer tags
    that commit and pushes the tag. `.github/workflows/release.yml` rebuilds,

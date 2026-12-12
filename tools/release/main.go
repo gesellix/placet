@@ -1,6 +1,10 @@
 // Command release builds the release binaries of release-it reproducibly and
 // records or checks their SHA-256 checksums in setup/releases.json.
 //
+// The build uses the committed state only: it exports HEAD with git archive
+// into a temporary directory, so uncommitted or untracked files in the
+// working tree do not change the checksums.
+//
 // Before tagging, a maintainer records the checksums (make release-record),
 // commits them and tags that commit. The release workflow builds the tagged
 // commit again with this command and publishes only if every binary matches
@@ -12,6 +16,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +24,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,10 +181,91 @@ func SumsFile(sums map[string]string) []byte {
 	return []byte(b.String())
 }
 
+// git runs git in the current directory. safe.directory: in the Go image the
+// checkout may belong to another user.
+func git(stdout io.Writer, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-c", "safe.directory=*"}, args...)...)
+	cmd.Stdout, cmd.Stderr = stdout, os.Stderr
+	return cmd.Run()
+}
+
+// exportHead writes the files of HEAD into dir.
+func exportHead(dir string) (string, error) {
+	var rev bytes.Buffer
+	if err := git(&rev, "rev-parse", "HEAD"); err != nil {
+		return "", fmt.Errorf("git rev-parse: %w", err)
+	}
+	var archive bytes.Buffer
+	if err := git(&archive, "archive", "--format=tar", "HEAD"); err != nil {
+		return "", fmt.Errorf("git archive: %w", err)
+	}
+	if err := extract(&archive, dir); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(rev.String()), nil
+}
+
+// extract writes the directories and regular files of a tar stream into
+// dir. Other entries (links, the pax header git adds) are skipped; paths
+// leaving dir are refused.
+func extract(r io.Reader, dir string) error {
+	tr := tar.NewReader(r)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read archive: %w", err)
+		}
+		name := filepath.FromSlash(h.Name)
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("archive entry %q leaves the directory", h.Name)
+		}
+		path := filepath.Join(dir, name)
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return err
+			}
+			_, err = io.CopyN(f, tr, h.Size)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
 func build(version, out string) (map[string]string, error) {
+	out, err := filepath.Abs(out)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return nil, err
 	}
+	src, err := os.MkdirTemp("", "release-it-src-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(src) //nolint:errcheck // a temporary copy of HEAD
+	rev, err := exportHead(src)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(os.Stderr, "Building %s from commit %s (uncommitted changes are not included).\n", version, rev)
+
 	sums := map[string]string{}
 	for _, t := range Targets {
 		path := filepath.Join(out, t.Asset())
@@ -191,6 +278,7 @@ func build(version, out string) (map[string]string, error) {
 			"CGO_ENABLED=0", "GOOS="+t.OS, "GOARCH="+t.Arch,
 			"GOAMD64=v1", "GOARM64=v8.0", "GOEXPERIMENT=", "GOFLAGS=-mod=readonly",
 			"GOTOOLCHAIN=local")
+		cmd.Dir = src
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return nil, fmt.Errorf("build %s: %w", t.Asset(), err)
