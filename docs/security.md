@@ -1,0 +1,96 @@
+# Security model
+
+What release-it protects, what it relies on, and what it does not protect.
+The design and its reasoning are in [SPEC.md](../SPEC.md) (sections 5 to 8
+and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+
+## What release-it protects
+
+- **Release secrets are not stored in GitHub.** They live in the repository
+  as ciphertext (`.release-it/vault/`), encrypted to every maintainer, or on
+  a maintainer's machine. A leaked repository, a leaked `GITHUB_TOKEN` or a
+  compromised workflow outside the release job does not expose them.
+- **Only the approved job receives them, only during its run.** deliver
+  sends a secret only to a job whose ephemeral key is bound to it by a
+  GitHub OIDC token, and only if a delivery profile allows that job, ref,
+  environment and workflow to receive it. A maintainer confirms each
+  delivery.
+- **Stored ciphertext stays confidential against future quantum
+  computers.** The vault and the payload use hybrid post-quantum age
+  recipients (ML-KEM-768 + X25519) only; SSH and X25519-only keys are
+  refused.
+- **Vault entries are authenticated.** Each entry carries the login and a
+  hybrid signature (Ed25519 + ML-DSA-65) of the maintainer who wrote it,
+  inside the encryption. Reading checks it against the maintainer list, so
+  someone with write access cannot plant or alter an entry. Each entry also
+  carries its name, so a file renamed to another secret's name is refused.
+- **Maintainer identities are encrypted with a passphrase** (age scrypt) on
+  the maintainer's machine.
+- **The binaries the actions run are pinned.** `receive` installs the
+  release-it release that its commit names and checks it against a SHA-256
+  checksum committed with that commit. Release binaries are built
+  reproducibly, and a release is published only if the release workflow's
+  build matches the checksums a maintainer recorded.
+
+## What deliver checks before delivering
+
+For each request, `release-it deliver`:
+
+1. verifies the job's OIDC token against GitHub's published keys (issuer,
+   signature, expiry while the run is active), with an audience derived
+   from the job's ephemeral public key;
+2. checks that the token's `check_run_id` matches the job that published the
+   request, and looks that job up through the API: it must belong to the
+   current run and attempt and be in progress;
+3. picks the profile by that job's real name; a job that fits no profile, or
+   several, is refused;
+4. checks the token's repository, run, attempt, workflow, ref (and its
+   protection, unless the profile allows unprotected refs) and environment
+   against the profile, and that the requested secrets are allowed;
+5. checks the signature of every vault entry it sends;
+6. shows the result and asks the maintainer.
+
+The payload is encrypted to the job's ephemeral key and bound to the run,
+attempt and job, so it cannot be replayed into another job.
+
+## What release-it relies on
+
+- **GitHub** for the identity of runs and jobs (OIDC tokens, the jobs API),
+  for Environment approvals, and for rulesets. A compromise of GitHub's OIDC
+  signing keys would let an attacker obtain secrets during a release.
+- **The maintainers' machines.** A compromised machine exposes that
+  maintainer's identity once the passphrase is entered, and with it the
+  vault.
+- **Repository settings** that release-it does not control: rulesets for the
+  release refs, an Environment, CODEOWNERS for `.release-it/` (see the
+  [guide](guide.md#8-repository-settings)).
+
+## Known limitations
+
+- **The maintainer list is not signed.** Someone who can change
+  `.release-it/maintainers` could add their own keys, so that a later `vault
+  add` or `rekey` encrypts to them and their signatures are accepted. Until
+  list changes are authenticated, protect `.release-it/` with CODEOWNERS and
+  required reviews, compare keys with new maintainers over a second channel,
+  and run `release-it maintainers check`.
+- **Every step of the receiving job can read the secrets**, including build
+  scripts and third-party actions. That is the same exposure as GitHub
+  secrets today; the gain is that the secrets are absent at all other times
+  and from all other jobs. Keep the job small.
+- **Removed maintainers keep what they decrypted before**, including through
+  the git history. Revoking access means rotating the secrets.
+- **Binary secrets cannot be masked** in the job log. Never print a secret.
+- **deliver writes to the repository with the maintainer's GitHub login**
+  (a short-lived ref holding only ciphertext, deployment approvals).
+- **Availability.** A maintainer must be online while the job waits; without
+  a delivery the job times out without secrets.
+- **macOS and Windows runners** have no memory-backed storage by default;
+  the secrets are written to `RUNNER_TEMP` there (with a warning).
+
+## Out of scope
+
+- Hiding secrets from maintainers: maintainers can decrypt the vault.
+- Attacks that require control over GitHub itself.
+- Weak passphrases chosen by maintainers.
+- The signature formats registries and stores require (PGP, APK, Apple
+  codesign) stay classical as long as the receiving side requires them.

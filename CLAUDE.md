@@ -59,6 +59,8 @@ CI uses the same ones. Keep both places in step when changing a version.
   checksums per version); no dependencies, tests in `lib.test.js`.
 - `tools/release`: the reproducible release build, recording or checking
   checksums.
+- `docs/`: the user guide, the security model and troubleshooting (quotes
+  the real messages); keep them in step with the behaviour.
 
 ## Load-bearing rules
 

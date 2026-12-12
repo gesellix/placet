@@ -34,8 +34,8 @@ func newDeliverCommand(env *Env) *cobra.Command {
 		Use:   "deliver",
 		Short: "Deliver secrets to a waiting workflow run",
 		Long: `Deliver the secrets a workflow run asks for, after checking that the run's key
-really belongs to it (OIDC token: repository, run, attempt, environment,
-workflow, ref) and that .release-it/delivery allows them.
+really belongs to it (OIDC token: repository, run, attempt, job, environment,
+workflow, ref) and that .release-it/delivery allows them for that job.
 
 Without --run, deliver takes the one waiting or running run of a workflow
 listed in .release-it/delivery. It approves a pending deployment if the
@@ -43,7 +43,8 @@ Environment requires reviewers, asks before delivering, and removes the
 payload ref when done.
 
 deliver writes to the repository with your gh login: it creates and deletes
-refs/release-it/<run>-<attempt>-<job>, which holds only the encrypted payload.`,
+refs/release-it/<run>-<attempt>-<check run>, which holds only the encrypted
+payload.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := findProject(cmd, env)

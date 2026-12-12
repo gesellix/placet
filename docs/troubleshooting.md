@@ -1,0 +1,158 @@
+# Troubleshooting
+
+Messages are quoted as release-it prints them; parts in angle brackets vary.
+
+## Delivery
+
+### deliver: `no waiting or running run of a workflow in .release-it/delivery (pass --run)`
+
+No run of a workflow named in a profile is queued, waiting or in progress.
+Check that the workflow path in the profile matches the file
+(`.github/workflows/<name>.yml`), that the run has started, and pass `--run
+<id>` (the number in the run's URL) to choose it directly.
+
+### deliver: `several runs are active, pass --run with one of: ...`
+
+More than one run could be meant. Pick one with `--run <id>`.
+
+### deliver: `the run asked for no secrets within <timeout>`
+
+The job did not reach the `receive` step in time, or it failed before.
+Look at the run: a failed earlier step, a pending Environment approval that
+deliver could not approve (you are not a required reviewer), or a queued job
+waiting for a runner.
+
+### deliver: `no profile in .release-it/delivery for job "<name>" of <workflow>`
+
+The job's name, as GitHub shows it, fits no `job:` pattern. Matrix jobs are
+named with their values in parentheses (`sign (arm64)`); use `sign (*)` to
+cover all legs. A job's `name:` replaces its ID in the name.
+
+### deliver: `job "<name>" of <workflow> fits several profiles: ...`
+
+Make the `job:` patterns (or the workflows) of the profiles distinct; a job
+must fit exactly one profile.
+
+### deliver: `profile [<name>] does not allow <secret>`
+
+The job asked for a secret that its profile does not list under `secrets:`.
+Add it to the profile, or remove it from the `secrets:` input of `receive`.
+
+### deliver: `the runner's token does not fit: ...`
+
+The job's OIDC token differs from the profile. The message lists each
+difference:
+
+- `ref "<ref>" does not match [<patterns>]`: the run is on a branch or tag
+  the profile does not allow. Add the ref to `ref:`, or run the workflow on
+  an allowed ref.
+- `ref "<ref>" is not protected (ref_protected "false")`: the profile
+  requires a protected ref (the default). Protect the branch or tag with a
+  ruleset, or set `protected-ref: false` in the profile if that ref is meant
+  to be unprotected.
+- `environment "<a>", want "<b>"`: the job's `environment:` differs from the
+  profile's.
+- `workflow "<a>", want "<b>"`: the job runs in another workflow file than the
+  profile names.
+- `check_run_id`, `run_id`, `run_attempt`, `repository_id` or `audience`
+  differences: the request does not belong to this job or run. This should
+  not happen in normal use; treat it as a possible attack and do not
+  deliver.
+
+### deliver: `the token is for check run "<a>", the artifact for "<b>"`
+
+A job published a request under another job's name. deliver refuses it;
+find out which step in that workflow did this.
+
+### deliver: `job "<name>" is completed, not in progress`
+
+The job finished (or was cancelled, or timed out) before deliver got to it.
+Rerun the job and deliver while it waits.
+
+### deliver: `secret "<name>" is signed by <login>, who is not a maintainer with a signing key`
+
+The vault entry was written by someone who is not (or no longer) in
+`.release-it/maintainers` with a signing key. If that is expected (a former
+maintainer), re-sign the vault with `release-it vault rekey`. If you do not
+know who wrote it, do not deliver: check the git history of the entry.
+
+### deliver: `the secret is unsigned (format 1): ...`
+
+The entry was written by a release-it version before signed vault entries.
+See [Upgrading](guide.md#upgrading-from-an-earlier-release-it).
+
+### deliver: `publish refs/release-it/... (left over from an earlier attempt? delete it and retry)`
+
+A payload ref from an interrupted delivery still exists. Delete that ref
+(`git push origin :refs/release-it/<name>`, or in the GitHub UI) and
+deliver again.
+
+### deliver: `the run did not confirm within <timeout>`
+
+The job received nothing or failed while writing the secrets. Look at the
+`receive` step's log. deliver removed the payload ref; rerun the job.
+
+### deliver: `GitHub authentication (run gh auth login): ...`
+
+release-it uses your `gh` login (or `GITHUB_TOKEN`) for the API. Log in with
+`gh auth login`.
+
+### deliver or maintainers check: `remote url "<url>" is not on github.com (pass --repo owner/name)`
+
+The repository is taken from the `origin` remote of the checkout. Pass
+`--repo owner/name` when there is no such remote or it points elsewhere.
+
+## In the workflow
+
+### receive: `no OIDC token available: the job needs "permissions: id-token: write"`
+
+Add `id-token: write` (and `contents: read`) to the job's `permissions:`.
+
+### receive: `no delivery within <timeout>`
+
+Nobody delivered while the job waited. Run `release-it deliver` while the
+`receive` step runs, or raise `timeout:`.
+
+### receive: `no release of release-it is recorded at this commit of the action ...`
+
+The `receive` action is pinned to a commit before the first release. Pin it
+to a release, or set `version: source`.
+
+### receive: `release-it <version> is not recorded at this commit of the action ...`
+
+`version:` names a release newer than the pinned action knows. Pin the
+action to that release, or leave `version:` empty.
+
+### receive: `<asset>: checksum ... differs from the recorded ...; refusing it`
+
+The binary on the release page differs from the checksum committed with the
+action. Do not work around this; report it (see [SECURITY.md](../SECURITY.md)).
+
+### `::warning::no memory-backed storage at /dev/shm, using RUNNER_TEMP for the secrets`
+
+The runner (macOS, Windows, some containers) has no `/dev/shm`. The secrets
+are written to `RUNNER_TEMP`, which may be on disk. Keep `cleanup` with `if:
+always()`.
+
+## Maintainers and vault
+
+### `your identity has no signing key: run release-it keygen --upgrade ...`
+
+Your identity has no signing key yet (made by an earlier release-it). Run
+`release-it keygen --upgrade`, then update your entry with `release-it
+maintainers add --replace <login> $(release-it recipient)`.
+
+### `maintainers add`: `not a post-quantum age public key (age1pq1...)`
+
+Only post-quantum age keys are accepted. The new maintainer creates one with
+`release-it keygen` and sends the output of `release-it recipient`.
+
+### `vault verify` or `vault add` cannot decrypt
+
+You are not (yet) a recipient: another maintainer has to add you
+(`maintainers add`), or re-encrypt the vault (`vault rekey`) after your key
+changed.
+
+### `invalid secret name "<name>": use lowercase letters, digits, '.', '_' and '-' (at most 64)`
+
+Rename the secret accordingly.
