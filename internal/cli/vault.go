@@ -107,12 +107,17 @@ func newVaultAddCommand(env *Env) *cobra.Command {
 		replace bool
 	)
 	cmd := &cobra.Command{
-		Use:   "add <name>",
+		Use: "add <name>",
+		Example: `  placet vault add android-keystore --file release.jks
+  printf %s "$TOKEN" | placet vault add store-token
+  placet vault add store-token                 # typed on the terminal, asked twice
+  placet vault add store-token --from pass     # copy from the local vault "pass"`,
 		Short: "Sign and encrypt a secret into the vault, from a file or stdin",
 		Long: `Sign a secret as you, encrypt it to all maintainers, and store it in the vault.
 
 The value comes from --file, or from stdin. On a terminal, stdin is read
-without echo, up to the end of the line; a pipe is read completely, unchanged.
+without echo, up to the end of the line, and asked for a second time to
+catch typos; a pipe is read completely, unchanged.
 Signing needs your passphrase, which is asked for after the value.
 
 With --from <local vault>, the value is the output of the command that the
