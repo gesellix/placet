@@ -4,8 +4,9 @@
 # Default for everything.
 * @gesellix
 
-# The maintainer list and the vault: anyone who can write here could replace
-# a vault entry (see SECURITY.md, "Known limitations").
+# The maintainer list and the vault: vault entries are signed, but the
+# maintainer list is not, so anyone who can write here could add their own
+# keys (see docs/security.md, "Known limitations").
 /.placet/ @gesellix
 
 # Workflows and their pinned tools decide what runs with which permissions.

@@ -21,7 +21,7 @@ const maxSecretSize = 16 << 20
 func newVaultCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault",
-		Short: "Manage the team vault of encrypted secrets (and show local vaults)",
+		Short: "Manage the repository vault of encrypted secrets (and show local vaults)",
 	}
 	cmd.PersistentFlags().String("repo", "", "GitHub repository as owner/name, to find the local vaults file (default: the origin remote of the checkout)")
 	cmd.AddCommand(
@@ -284,7 +284,8 @@ func newVaultVerifyCommand(env *Env) *cobra.Command {
 		Use:   "verify",
 		Short: "Check that every secret can be read (prints sizes and sources, never values)",
 		Long: `Check that you can decrypt every secret of the repository vault and who signed
-it, and run the command of every local vault entry (see "placet deliver").
+it, and run the command of every local vault entry (see the guide, "Local
+vaults").
 Prints sizes and where each secret comes from, never values. A local vault
 that has a passphrase asks for it once.`,
 		Args: cobra.NoArgs,

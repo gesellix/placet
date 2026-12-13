@@ -1,7 +1,7 @@
 # Guide
 
 This guide sets up placet for a repository: maintainer identities, the
-team vault, delivery profiles, the workflow that receives secrets, and the
+repository vault, delivery profiles, the workflow that receives secrets, and the
 repository settings that make it safe. The reasoning behind each part is in
 [the specification](spec/spec-v1.md); what placet protects and what not is in
 [security.md](security.md).
@@ -18,19 +18,26 @@ OIDC token, publishes the request and waits. A maintainer runs `placet
 deliver` on their machine. deliver checks that the key really belongs to
 that job (repository, run, attempt, job, workflow, ref, environment) and
 that `.placet/delivery` allows the requested secrets for it, asks the
-maintainer, and sends the secrets encrypted to the job's key. The job writes
-them to memory-backed files, uses them, and the `cleanup` action removes
-them.
+maintainer, and sends the secrets encrypted to the job's key and signed by
+the maintainer, as a short-lived git ref (`refs/placet/...`, the payload
+ref). The job checks the signature, writes the secrets to memory-backed
+files, uses them, and the `cleanup` action removes them.
 
 A maintainer must be online while the job waits; that interactive delivery
 is the approval.
+
+Besides the repository vault, a maintainer can keep secrets in local vaults
+on their own machine ([section 3](#local-vaults-secrets-from-a-command)).
+
+Placet works with repositories on github.com. GitHub Enterprise Server is
+not supported yet: the API host and the OIDC issuer are github.com's.
 
 ## 1. Install
 
 Download the binary for your platform from the
 [releases](https://github.com/gesellix/placet/releases) and check it
-against `SHA256SUMS` (and, once available, with `gh attestation verify
-<file> --repo gesellix/placet`). Or build from source with Go:
+against `SHA256SUMS` and its build provenance attestation (`gh attestation
+verify <file> --repo gesellix/placet`). Or build from source with Go:
 
 ```sh
 go install github.com/gesellix/placet/cmd/placet@latest
@@ -140,6 +147,8 @@ secret apple-api-key: pwdmgr get --database ~/Secrets/shared.kdbx --entry "App S
 - placet sets no time limit on a command. Stop a stuck one with Ctrl-C,
   which ends the command and the delivery. A command that inherits the
   terminal may prompt for itself, and then waits for your answer.
+- Vault names (`[vault <name>]`) use lowercase letters, digits, `_` and `-`
+  (no `.`, unlike secret names).
 - Secret names follow the same rules as in the repository vault. A name
   that exists in more than one vault (the repository vault included) is
   refused, so `deliver` never sends a different value than you expect.
@@ -200,6 +209,10 @@ secrets:     android-keystore android-keystore-password
 `ref` and `secrets` take several values separated by spaces and may be
 repeated. Lines starting with `#` are comments.
 
+Set up the Environment and the ref rulesets ([section 8](#8-repository-settings))
+before the first delivery: `environment` is required, and an unprotected ref
+is refused unless the profile says `protected-ref: false`.
+
 ## 6. Receive the secrets in the workflow
 
 ```yaml
@@ -217,7 +230,7 @@ jobs:
           persist-credentials: false
 
       - id: secrets
-        uses: gesellix/placet/receive@<sha> # v0.1.0
+        uses: gesellix/placet/receive@<sha> # <version>
         with:
           secrets: android-keystore android-keystore-password
           timeout: 15m
@@ -228,7 +241,7 @@ jobs:
         run: ./gradlew bundleRelease -Pkeystore="$SECRETS_DIR/android-keystore"
 
       - if: always()
-        uses: gesellix/placet/cleanup@<sha> # v0.1.0
+        uses: gesellix/placet/cleanup@<sha> # <version>
         with:
           dir: ${{ steps.secrets.outputs.dir }}
 ```
@@ -327,5 +340,44 @@ entries (format 1) still work after an upgrade:
 3. One maintainer runs `placet vault rekey`. It lists the unsigned
    entries and asks whether you vouch for them before signing them. Until
    then, `vault verify` and `deliver` refuse unsigned entries.
+
+### Signed payloads
+
+Since deliveries are signed (request, payload and acknowledgement format
+2), the receiving job checks who delivered:
+
+- Update the pinned `receive` and `cleanup` actions. A job that still runs
+  an older `receive` gets its secrets unsigned, and deliver warns about it.
+- Every maintainer who delivers needs a signing key in `.placet/maintainers`
+  at the commit the release starts from (step 1 and 2 above).
+- deliver now always asks for your identity's passphrase, also when every
+  secret comes from a local vault: the signing key is in your identity.
+
+## Command reference
+
+`placet <command> --help` shows the details. Every maintainer command
+accepts `--dir <path>`, the repository directory (default: the nearest
+directory with `.placet`).
+
+| Command | What it does |
+|---|---|
+| `keygen [--upgrade]` | Create your identity; `--upgrade` adds a signing key to an old one. `PLACET_IDENTITY` overrides its path. |
+| `recipient` | Print your public keys, for `maintainers add`. |
+| `init [--login <login>]` | Create `.placet/` with you as the first maintainer (login from your gh login by default). |
+| `maintainers add <login> <age-key> [<signing-key>] [--replace]` | Add a maintainer, or change their keys, and re-encrypt the vault. |
+| `maintainers remove <login>` | Remove a maintainer and re-encrypt the vault without them. |
+| `maintainers list` | Show the maintainers and their keys. |
+| `maintainers check [--repo owner/name]` | Compare the list with the GitHub roles of each login. |
+| `vault add <name> [--file <path> \| --from <local vault>] [--replace]` | Sign and encrypt a secret into the repository vault (from stdin without `--file`). |
+| `vault list` | Names and where each secret comes from; nothing is decrypted. |
+| `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
+| `vault remove <name>` | Remove a secret (it stays in the git history). |
+| `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
+| `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
+| `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
+
+The `vault` commands take `--repo owner/name` to find your local vaults file
+when the checkout has no origin remote; `PLACET_VAULTS` names that file
+directly.
 
 Problems? See [troubleshooting.md](troubleshooting.md).

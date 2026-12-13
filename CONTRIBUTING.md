@@ -9,9 +9,11 @@ review than large ones.
 - Go, in the version from `go.mod`.
 - Docker, for the linters and scanners (`make lint`, `make lint-actions`,
   `make semgrep`). They run in pinned images, nothing to install.
+- Node.js 24, for the tests of the setup action (`make test-js`, part of
+  `make check`).
 
 ```sh
-make check          # gofmt, go vet, golangci-lint, tests
+make check          # gofmt, go vet, golangci-lint, Go and Node tests
 make test-race      # tests with the race detector, as in CI
 make vuln           # govulncheck
 make lint-actions   # actionlint and zizmor on the workflows

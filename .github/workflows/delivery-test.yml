@@ -16,7 +16,7 @@ on:
       version:
         # An empty input arrives as the default, so "release" stands for
         # the empty version of the receive action.
-        description: 'placet to run: "source" (this commit), "release" (the release this commit names) or a recorded release such as v0.1.0'
+        description: 'placet to run: "source" (this commit), "release" (the release this commit names) or a recorded release such as v0.3.0'
         type: string
         default: source
       secrets:
