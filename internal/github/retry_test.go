@@ -175,3 +175,85 @@ func TestRefBlobNotFoundIsNotAnError(t *testing.T) {
 		t.Fatal("retried a 404")
 	}
 }
+
+// pagedTransport serves a listing of n entries in pages, like the API.
+type pagedTransport struct {
+	n     int
+	key   string // "artifacts" or "workflow_runs"
+	pages []string
+}
+
+func (p *pagedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	size, _ := strconv.Atoi(q.Get("per_page"))
+	p.pages = append(p.pages, r.URL.Path+"?"+r.URL.RawQuery)
+	var items []string
+	for i := (page-1)*size + 1; i <= min(page*size, p.n); i++ {
+		items = append(items, fmt.Sprintf(`{"id": %d, "name": "a-%d"}`, i, i))
+	}
+	body := fmt.Sprintf(`{"total_count": %d, %q: [%s]}`, p.n, p.key, strings.Join(items, ","))
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+func pagedClient(t *testing.T, pt *pagedTransport) *Client {
+	t.Helper()
+	rest, err := api.NewRESTClient(api.ClientOptions{Host: "github.com", AuthToken: "test", Transport: pt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Client{rest: rest}
+}
+
+func TestArtifactsReadsEveryPage(t *testing.T) {
+	for _, n := range []int{0, 1, 100, 101, 250} {
+		pt := &pagedTransport{n: n, key: "artifacts"}
+		got, err := pagedClient(t, pt).Artifacts(testRepo, 7, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != n || (n > 0 && got[n-1].ID != int64(n)) {
+			t.Fatalf("%d artifacts: got %d", n, len(got))
+		}
+		if want := max(1, (n+99)/100); len(pt.pages) != want {
+			t.Fatalf("%d artifacts: %d requests, want %d: %v", n, len(pt.pages), want, pt.pages)
+		}
+	}
+
+	pt := &pagedTransport{n: 1, key: "artifacts"}
+	if _, err := pagedClient(t, pt).Artifacts(testRepo, 7, "placet-ack-5"); err != nil {
+		t.Fatal(err)
+	}
+	if pt.pages[0] != "/repos/o/r/actions/runs/7/artifacts?name=placet-ack-5&page=1&per_page=100" {
+		t.Fatal(pt.pages[0])
+	}
+
+	if _, err := pagedClient(t, &pagedTransport{n: maxPages*pageSize + 1, key: "artifacts"}).Artifacts(testRepo, 7, ""); err == nil {
+		t.Fatal("no limit")
+	}
+}
+
+func TestActiveRunsAsksForEveryActiveState(t *testing.T) {
+	pt := &pagedTransport{n: 150, key: "workflow_runs"}
+	runs, err := pagedClient(t, pt).ActiveRuns(testRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 150*len(activeStatuses) {
+		t.Fatalf("%d runs", len(runs))
+	}
+	for _, status := range activeStatuses {
+		r := Run{Status: status}
+		if !r.Active() {
+			t.Errorf("ActiveRuns asks for %s, which Run.Active does not count", status)
+		}
+		found := false
+		for _, p := range pt.pages {
+			found = found || strings.Contains(p, "status="+status)
+		}
+		if !found {
+			t.Errorf("no request for %s", status)
+		}
+	}
+}

@@ -93,19 +93,57 @@ func (c *Client) Run(repo Repo, id int64) (*Run, error) {
 	return &r, nil
 }
 
-// ActiveRuns returns runs that are waiting or in progress, newest first.
+// activeStatuses are the run states Run.Active counts as active.
+var activeStatuses = []string{"waiting", "in_progress", "queued", "pending", "requested"}
+
+// ActiveRuns returns runs that are waiting or in progress, newest first per
+// status.
 func (c *Client) ActiveRuns(repo Repo) ([]Run, error) {
 	var out []Run
-	for _, status := range []string{"waiting", "in_progress", "queued"} {
-		var page struct {
-			Runs []Run `json:"workflow_runs"`
-		}
-		if err := c.get(repoPath(repo, "actions/runs?status=%s&per_page=50", status), &page); err != nil {
+	for _, status := range activeStatuses {
+		runs, err := listPages(c, repoPath(repo, "actions/runs"), url.Values{"status": {status}}, func(p *struct {
+			Total int   `json:"total_count"`
+			Runs  []Run `json:"workflow_runs"`
+		}) (int, []Run) {
+			return p.Total, p.Runs
+		})
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, page.Runs...)
+		out = append(out, runs...)
 	}
 	return out, nil
+}
+
+// pageSize and maxPages bound a listing: 100 entries per page, at most 2000
+// entries.
+const (
+	pageSize = 100
+	maxPages = 20
+)
+
+// listPages reads every page of a listing. items returns the total count
+// and the entries of one page.
+func listPages[P any, T any](c *Client, path string, query url.Values, items func(*P) (int, []T)) ([]T, error) {
+	var out []T
+	for page := 1; page <= maxPages; page++ {
+		q := url.Values{}
+		for k, v := range query {
+			q[k] = v
+		}
+		q.Set("per_page", strconv.Itoa(pageSize))
+		q.Set("page", strconv.Itoa(page))
+		var p P
+		if err := c.get(path+"?"+q.Encode(), &p); err != nil {
+			return nil, err
+		}
+		total, entries := items(&p)
+		out = append(out, entries...)
+		if len(entries) < pageSize || len(out) >= total {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("more than %d entries in %s", maxPages*pageSize, path)
 }
 
 // Job is one job of a workflow run: one matrix leg, one attempt.
@@ -138,17 +176,16 @@ type Artifact struct {
 
 // Artifacts lists a run's artifacts, optionally by exact name.
 func (c *Client) Artifacts(repo Repo, runID int64, name string) ([]Artifact, error) {
-	path := repoPath(repo, "actions/runs/%d/artifacts?per_page=100", runID)
+	q := url.Values{}
 	if name != "" {
-		path += "&name=" + url.QueryEscape(name)
+		q.Set("name", name)
 	}
-	var page struct {
+	return listPages(c, repoPath(repo, "actions/runs/%d/artifacts", runID), q, func(p *struct {
+		Total     int        `json:"total_count"`
 		Artifacts []Artifact `json:"artifacts"`
-	}
-	if err := c.get(path, &page); err != nil {
-		return nil, err
-	}
-	return page.Artifacts, nil
+	}) (int, []Artifact) {
+		return p.Total, p.Artifacts
+	})
 }
 
 // ArtifactFile downloads an artifact and returns one file from its ZIP.
