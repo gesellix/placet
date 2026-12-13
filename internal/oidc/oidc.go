@@ -215,7 +215,7 @@ type Expect struct {
 	Environment  string
 	// Workflow is the workflow file, relative to the repository root, for
 	// example ".github/workflows/release.yml". Matched against workflow_ref
-	// or job_workflow_ref.
+	// or job_workflow_ref, either of which must be in the token's repository.
 	Workflow string
 	// RefPatterns are path.Match patterns for the ref, for example
 	// "refs/tags/v*". At least one must match.
@@ -261,8 +261,11 @@ func checkRun(c *Claims, want Expect) []string {
 	if want.Environment == "" || c.Environment != want.Environment {
 		add("environment %q, want %q", c.Environment, want.Environment)
 	}
-	if want.Workflow == "" || (workflowPath(c.WorkflowRef) != want.Workflow && workflowPath(c.JobWorkflowRef) != want.Workflow) {
-		add("workflow %q, want %q", workflowPath(c.WorkflowRef), want.Workflow)
+	// Both refs must name a workflow of this repository: a reusable
+	// workflow from another repository at the same path is not the one the
+	// profile means.
+	if want.Workflow == "" || (workflowIn(c.WorkflowRef, c.Repository) != want.Workflow && workflowIn(c.JobWorkflowRef, c.Repository) != want.Workflow) {
+		add("workflow %q, want %q in %s", c.JobWorkflowRef, want.Workflow, c.Repository)
 	}
 	if !refMatches(c.Ref, want.RefPatterns) {
 		add("ref %q does not match %v", c.Ref, want.RefPatterns)
@@ -313,6 +316,19 @@ func workflowPath(ref string) string {
 		return ""
 	}
 	return parts[2]
+}
+
+// workflowIn returns the workflow path of ref if ref belongs to repo
+// ("owner/name", compared case-insensitively like GitHub does), else "".
+func workflowIn(ref, repo string) string {
+	p := workflowPath(ref)
+	if p == "" || repo == "" {
+		return ""
+	}
+	if !strings.EqualFold(strings.TrimSuffix(ref[:strings.Index(ref, "@refs/")], "/"+p), repo) {
+		return ""
+	}
+	return p
 }
 
 func refMatches(ref string, patterns []string) bool {
