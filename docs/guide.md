@@ -213,6 +213,21 @@ Set up the Environment and the ref rulesets ([section 8](#8-repository-settings)
 before the first delivery: `environment` is required, and an unprotected ref
 is refused unless the profile says `protected-ref: false`.
 
+`placet init` prints an example to start from. Check the file before the
+first release with
+
+```sh
+placet profiles check
+```
+
+It reads the workflow files on the default branch and the repository's
+Environments through the API, and lists your vaults (nothing is decrypted):
+each workflow must exist, a job must fit the job pattern and use the
+profile's environment, the environment must exist, and each secret must be
+in the repository vault or your local vaults. Jobs named by a matrix or an
+expression, and secrets found in neither vault (another maintainer's local
+vault may have them), are warnings.
+
 ## 6. Receive the secrets in the workflow
 
 ```yaml
@@ -381,6 +396,7 @@ directory (default: the nearest directory with `.placet`).
 | `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
+| `profiles check [--repo owner/name]` | Check `.placet/delivery` against the workflow files, the Environments and the vaults ([section 5](#5-describe-which-job-gets-which-secrets)). |
 | `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 | `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |

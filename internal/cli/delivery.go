@@ -62,7 +62,7 @@ payload.`,
 			}
 			set, err := profiles.Load(p.deliveryPath())
 			if errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("no %s: add a profile for the job that receives secrets", p.deliveryPath())
+				return fmt.Errorf("no %s: add a profile for the job that receives secrets (placet init prints an example; see the guide)", p.deliveryPath())
 			}
 			if err != nil {
 				return err

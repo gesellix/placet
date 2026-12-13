@@ -87,10 +87,19 @@ know who wrote it, do not deliver: check the git history of the entry.
 The entry was written by a placet version before signed vault entries.
 See [Upgrading](guide.md#upgrading-from-an-earlier-placet).
 
-### deliver: `no <dir>/.placet/delivery: add a profile for the job that receives secrets`
+### deliver: `no <dir>/.placet/delivery: add a profile for the job that receives secrets ...`
 
 deliver needs `.placet/delivery` to know which job may receive which
-secrets. Add a profile (guide, section 5) and commit it.
+secrets. Add a profile (guide, section 5; `placet profiles check` prints an
+example) and commit it.
+
+### profiles check: `error ...` lines
+
+Each error names the profile setting that does not fit the repository: a
+workflow file missing on the default branch, no job whose name fits the
+pattern, a job in another environment, an Environment missing in the
+repository settings, or a secret in both the repository vault and a local
+vault. Fix the profile or the workflow; deliver would refuse the same.
 
 ### deliver: `job <id> belongs to run <run> attempt <a>, not run <run> attempt <b>`
 

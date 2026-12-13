@@ -383,7 +383,11 @@ func (c *Client) FileAt(repo Repo, path, ref string) ([]byte, error) {
 		Content  string `json:"content"`
 		Size     int64  `json:"size"`
 	}
-	if err := c.get(repoPath(repo, "contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), &r); err != nil {
+	p := repoPath(repo, "contents/%s", strings.Join(segs, "/"))
+	if ref != "" { // empty: the default branch
+		p += "?ref=" + url.QueryEscape(ref)
+	}
+	if err := c.get(p, &r); err != nil {
 		var httpErr *api.HTTPError
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
 			return nil, ErrNotFound
@@ -401,4 +405,18 @@ func (c *Client) FileAt(repo Repo, path, ref string) ([]byte, error) {
 		return nil, fmt.Errorf("%s at %s: %w", path, ref, err)
 	}
 	return data, nil
+}
+
+// EnvironmentExists reports whether the repository has an Environment of
+// that name.
+func (c *Client) EnvironmentExists(repo Repo, name string) (bool, error) {
+	var env struct {
+		Name string `json:"name"`
+	}
+	err := c.get(repoPath(repo, "environments/%s", url.PathEscape(name)), &env)
+	var httpErr *api.HTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
 }

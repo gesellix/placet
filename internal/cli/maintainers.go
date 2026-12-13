@@ -79,6 +79,7 @@ Your GitHub login comes from the gh login unless --login is given.`,
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Created %s with maintainer %s.\n", p.maintainersPath(), login)
 			fmt.Fprintf(cmd.OutOrStdout(), "Commit it, and consider a CODEOWNERS entry for %s/.\n", ConfigDir)
+			fmt.Fprintf(cmd.OutOrStdout(), "\nNext, say which job receives which secrets in %s, for example:\n\n%s\nThen add the secrets (placet vault add) and run placet profiles check.\n", p.deliveryPath(), deliveryTemplate)
 			return nil
 		},
 	}

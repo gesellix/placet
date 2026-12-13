@@ -12,6 +12,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
 )
@@ -48,7 +49,18 @@ func (p *fixedPrompter) Confirm(q string) (bool, error) {
 type fakeGitHub struct {
 	login string
 	roles map[string]string
+	files map[string]string // path on the default branch
+	envs  map[string]bool
 }
+
+func (f fakeGitHub) FileAt(_, path string) ([]byte, error) {
+	if s, ok := f.files[path]; ok {
+		return []byte(s), nil
+	}
+	return nil, github.ErrNotFound
+}
+
+func (f fakeGitHub) EnvironmentExists(_, name string) (bool, error) { return f.envs[name], nil }
 
 func (f fakeGitHub) CurrentLogin() (string, error) { return f.login, nil }
 func (f fakeGitHub) Role(_, login string) (string, error) {

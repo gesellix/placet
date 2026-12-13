@@ -35,6 +35,10 @@ type Prompter interface {
 type GitHub interface {
 	CurrentLogin() (string, error)
 	Role(repo, login string) (string, error)
+	// FileAt reads a file on the default branch; github.ErrNotFound if
+	// it does not exist.
+	FileAt(repo, path string) ([]byte, error)
+	EnvironmentExists(repo, name string) (bool, error)
 }
 
 // Env carries everything the commands touch outside of their arguments, so
@@ -136,14 +140,14 @@ The guide: https://github.com/gesellix/placet/blob/main/docs/guide.md`,
 			root.AddCommand(c)
 		}
 	}
-	initCmd, maintainersCmd, vaultCmd, deliverCmd := newInitCommand(env), newMaintainersCommand(env), newVaultCommand(env), newDeliverCommand(env)
+	initCmd, maintainersCmd, vaultCmd, profilesCmd, deliverCmd := newInitCommand(env), newMaintainersCommand(env), newVaultCommand(env), newProfilesCommand(env), newDeliverCommand(env)
 	// --dir only where a repository is used: not for the identity or the
 	// runner commands.
-	for _, c := range []*cobra.Command{initCmd, maintainersCmd, vaultCmd, deliverCmd} {
+	for _, c := range []*cobra.Command{initCmd, maintainersCmd, vaultCmd, profilesCmd, deliverCmd} {
 		c.PersistentFlags().String("dir", "", "repository directory (default: the nearest directory with "+ConfigDir+")")
 	}
 	add("setup", newKeygenCommand(env), newRecipientCommand(env), initCmd)
-	add("repo", maintainersCmd, vaultCmd)
+	add("repo", maintainersCmd, vaultCmd, profilesCmd)
 	add("release", deliverCmd)
 	add("runner", newReceiveCommand(env), newCleanupCommand(env))
 	root.AddGroup(&cobra.Group{ID: "other", Title: "Other:"})
