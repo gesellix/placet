@@ -32,6 +32,16 @@ func NewClientWithToken(token string) (*Client, error) {
 	return &Client{rest: rest}, nil
 }
 
+// NewClientWithTransport is NewClientWithToken over the given transport,
+// for tests of code that uses a Client.
+func NewClientWithTransport(token string, rt http.RoundTripper) (*Client, error) {
+	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: "github.com", Timeout: apiTimeout, Transport: rt})
+	if err != nil {
+		return nil, err
+	}
+	return &Client{rest: rest}, nil
+}
+
 // repoPath builds "repos/<owner>/<name>" and, if format is not empty,
 // "/<path>" (GitHub answers 404 to a trailing slash).
 func repoPath(repo Repo, format string, args ...any) string {

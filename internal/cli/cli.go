@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/gesellix/placet/internal/deliver"
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/localvault"
@@ -49,6 +51,38 @@ type Env struct {
 	Identity func() (identity.Paths, error)
 	// Getwd returns the working directory; nil means os.Getwd.
 	Getwd func() (string, error)
+	// Getenv reads environment variables; nil means os.Getenv.
+	Getenv func(string) string
+	// APIClient creates the client for deliver and the runner side: with
+	// the gh login when token is empty, else with the token. nil means
+	// github.NewClient and github.NewClientWithToken.
+	APIClient func(token string) (*github.Client, error)
+	// Deliver runs a delivery; nil means deliver.Deliver.
+	Deliver func(context.Context, deliver.Deps, deliver.Options) error
+}
+
+func (e *Env) getenv(key string) string {
+	if e.Getenv != nil {
+		return e.Getenv(key)
+	}
+	return os.Getenv(key)
+}
+
+func (e *Env) apiClient(token string) (*github.Client, error) {
+	if e.APIClient != nil {
+		return e.APIClient(token)
+	}
+	if token == "" {
+		return github.NewClient()
+	}
+	return github.NewClientWithToken(token)
+}
+
+func (e *Env) deliver(ctx context.Context, deps deliver.Deps, opts deliver.Options) error {
+	if e.Deliver != nil {
+		return e.Deliver(ctx, deps, opts)
+	}
+	return deliver.Deliver(ctx, deps, opts)
 }
 
 func (e *Env) identityPaths() (identity.Paths, error) {

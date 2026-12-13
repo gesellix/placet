@@ -18,6 +18,7 @@ func main() {
 		Stdout:   os.Stdout,
 		Stderr:   os.Stderr,
 		Prompter: cli.TerminalPrompter{},
+		Getenv:   os.Getenv,
 	}
 	os.Exit(cli.Execute(env, os.Args[1:], os.Getenv))
 }

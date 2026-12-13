@@ -75,7 +75,7 @@ payload.`,
 			if err != nil {
 				return err
 			}
-			client, err := github.NewClient()
+			client, err := env.apiClient("")
 			if err != nil {
 				return err
 			}
@@ -97,7 +97,7 @@ payload.`,
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
 			httpClient := &http.Client{Timeout: 30 * time.Second}
-			return deliver.Deliver(ctx, deliver.Deps{
+			return env.deliver(ctx, deliver.Deps{
 				GitHub:      boundGitHub{c: client, repo: r},
 				Profiles:    set,
 				Vault:       p.vault(),
@@ -170,16 +170,20 @@ func (b boundGitHub) ApproveDeployment(runID, envID int64, comment string) error
 }
 
 // runnerEnv is the environment of a step in a GitHub Actions job.
-func runnerEnv(cmd *cobra.Command) *runner.Env {
+func (e *Env) runnerEnv(cmd *cobra.Command) *runner.Env {
 	return &runner.Env{
-		Getenv: os.Getenv,
+		Getenv: e.getenv,
 		HTTP:   &http.Client{Timeout: 30 * time.Second},
 		GitHub: func() (runner.GitHub, error) {
-			r, err := github.ParseRepo(os.Getenv("GITHUB_REPOSITORY"))
+			r, err := github.ParseRepo(e.getenv("GITHUB_REPOSITORY"))
 			if err != nil {
 				return nil, fmt.Errorf("GITHUB_REPOSITORY: %w", err)
 			}
-			c, err := github.NewClientWithToken(os.Getenv("GITHUB_TOKEN"))
+			token := e.getenv("GITHUB_TOKEN")
+			if token == "" {
+				return nil, errors.New("no GitHub token (is GITHUB_TOKEN passed to the step?)")
+			}
+			c, err := e.apiClient(token)
 			if err != nil {
 				return nil, err
 			}
@@ -191,7 +195,7 @@ func runnerEnv(cmd *cobra.Command) *runner.Env {
 
 // setOutputs appends step outputs to $GITHUB_OUTPUT, or prints them when
 // not running in Actions.
-func setOutputs(cmd *cobra.Command, kv ...string) error {
+func (e *Env) setOutputs(cmd *cobra.Command, kv ...string) error {
 	var b strings.Builder
 	for i := 0; i+1 < len(kv); i += 2 {
 		if strings.ContainsAny(kv[i+1], "\r\n") {
@@ -199,7 +203,7 @@ func setOutputs(cmd *cobra.Command, kv ...string) error {
 		}
 		fmt.Fprintf(&b, "%s=%s\n", kv[i], kv[i+1])
 	}
-	path := os.Getenv("GITHUB_OUTPUT")
+	path := e.getenv("GITHUB_OUTPUT")
 	if path == "" {
 		fmt.Fprint(cmd.OutOrStdout(), b.String())
 		return nil
@@ -215,7 +219,7 @@ func setOutputs(cmd *cobra.Command, kv ...string) error {
 	return f.Close()
 }
 
-func newReceiveCommand(_ *Env) *cobra.Command {
+func newReceiveCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "receive",
 		Short: "Runner side: receive secrets in a GitHub Actions job (used by the receive action)",
@@ -241,11 +245,11 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 			if err := runner.SecretNamesValid(names); err != nil {
 				return err
 			}
-			res, err := runner.Prepare(cmd.Context(), runnerEnv(cmd), names)
+			res, err := runner.Prepare(cmd.Context(), env.runnerEnv(cmd), names)
 			if err != nil {
 				return err
 			}
-			return setOutputs(cmd, "dir", res.Dir, "request-dir", res.RequestDir, "artifact", res.Artifact)
+			return env.setOutputs(cmd, "dir", res.Dir, "request-dir", res.RequestDir, "artifact", res.Artifact)
 		},
 	}
 
@@ -260,13 +264,13 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 		Short: "Wait for the payload, write the secrets and the acknowledgement",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			res, err := runner.Wait(cmd.Context(), runnerEnv(cmd), runner.WaitOptions{
+			res, err := runner.Wait(cmd.Context(), env.runnerEnv(cmd), runner.WaitOptions{
 				Dir: dir, Timeout: timeout, Interval: interval, ConfigDir: configDir,
 			})
 			if err != nil {
 				return err
 			}
-			return setOutputs(cmd, "secrets-dir", res.SecretsDir, "ack-dir", res.AckDir, "artifact", res.Artifact)
+			return env.setOutputs(cmd, "secrets-dir", res.SecretsDir, "ack-dir", res.AckDir, "artifact", res.Artifact)
 		},
 	}
 	wait.Flags().StringVar(&dir, "work-dir", "", "the work directory from prepare")
@@ -288,14 +292,14 @@ func splitNames(args []string) []string {
 	return out
 }
 
-func newCleanupCommand(_ *Env) *cobra.Command {
+func newCleanupCommand(env *Env) *cobra.Command {
 	var dir string
 	cmd := &cobra.Command{
 		Use:   "cleanup",
 		Short: "Runner side: remove the ephemeral key and the received secrets",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runner.Cleanup(runnerEnv(cmd), dir)
+			return runner.Cleanup(env.runnerEnv(cmd), dir)
 		},
 	}
 	cmd.Flags().StringVar(&dir, "work-dir", "", "the work directory from receive prepare")
