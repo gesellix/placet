@@ -68,7 +68,7 @@ vuln:
 # The setup action (plain Node, no dependencies).
 .PHONY: test-js
 test-js:
-	node --test setup/lib.test.js
+	node --test setup/lib.test.js setup/install.test.js
 
 # Releases (see tools/release): record the checksums of VERSION in
 # setup/releases.json, built in the pinned Go image; commit, then tag that

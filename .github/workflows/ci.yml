@@ -38,9 +38,26 @@ jobs:
       - name: Build
         run: go build ./...
       - name: Tests
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+      # Coverage across packages (the deliver tests also run the runner
+      # side), per function in the step summary. Informational, no gate.
+      - name: Coverage
+        run: |
+          {
+            echo '### Go coverage'
+            echo
+            echo '```'
+            go tool cover -func=coverage.out | tail -n 1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=coverage.out | sort -k3 -n | head -n 25
+      # The same Node version the setup action runs on (action.yml: node24).
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
       - name: Tests of the setup action
-        run: node --test setup/lib.test.js
+        run: node --test setup/lib.test.js setup/install.test.js
 
   lint:
     name: Lint
