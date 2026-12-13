@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
 )
@@ -98,18 +97,18 @@ func TestPathFor(t *testing.T) {
 	t.Setenv(localvault.EnvPath, "")
 	t.Setenv("XDG_CONFIG_HOME", "/cfg")
 	t.Setenv("HOME", "/home/x")
-	p, err := localvault.PathFor(github.Repo{Owner: "Acme", Name: "App"})
+	p, err := localvault.PathFor("Acme", "App")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(filepath.ToSlash(p), "placet/repos/acme/app/vaults") {
 		t.Fatalf("path %s", p)
 	}
-	if _, err := localvault.PathFor(github.Repo{Owner: "..", Name: "x"}); err == nil {
+	if _, err := localvault.PathFor("..", "x"); err == nil {
 		t.Fatal("accepted ..")
 	}
 	t.Setenv(localvault.EnvPath, "/elsewhere/vaults")
-	if p, _ := localvault.PathFor(github.Repo{}); p != "/elsewhere/vaults" {
+	if p, _ := localvault.PathFor("", ""); p != "/elsewhere/vaults" {
 		t.Fatalf("override %s", p)
 	}
 }

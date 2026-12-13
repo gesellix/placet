@@ -211,7 +211,7 @@ func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 		}
 		return &localvault.Set{}, nil
 	}
-	path, err := localvault.PathFor(repo)
+	path, err := localvault.PathFor(repo.Owner, repo.Name)
 	if err != nil {
 		return nil, err
 	}

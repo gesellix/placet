@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/gesellix/placet/internal/secret"
 )
 
 // MaxValueSize bounds what a command may print; larger output aborts.
-const MaxValueSize = 16 << 20
+const MaxValueSize = secret.MaxValueSize
 
 // Runner runs the commands of local vaults. It asks for each vault's
 // passphrase at most once, and only when a command of that vault runs.

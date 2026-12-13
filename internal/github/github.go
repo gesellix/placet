@@ -73,8 +73,3 @@ func (c *Client) Role(repo Repo, login string) (string, error) {
 	}
 	return perm.Permission, nil
 }
-
-// MayRelease reports whether a role counts as a maintainer role.
-func MayRelease(role string) bool {
-	return role == "admin" || role == "maintain"
-}

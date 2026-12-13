@@ -163,3 +163,11 @@ func TestReplace(t *testing.T) {
 		t.Fatal("replaced someone not in the list")
 	}
 }
+
+func TestMayRelease(t *testing.T) {
+	for role, want := range map[string]bool{"admin": true, "maintain": true, "write": false, "triage": false, "read": false, "releaser": false, "": false} {
+		if MayRelease(role) != want {
+			t.Errorf("%q: %v", role, !want)
+		}
+	}
+}

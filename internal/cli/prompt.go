@@ -20,21 +20,35 @@ var ErrNoTerminal = errors.New("no terminal to ask on")
 // stdin stays free for piped input (for example placet vault add).
 type TerminalPrompter struct{}
 
+// terminal is where prompts are read from and written to.
+type terminal struct {
+	fd    int
+	in    io.Reader
+	out   io.Writer
+	close func()
+}
+
+// openTerminal opens the controlling terminal, or uses stdin when it is
+// the console and there is no /dev/tty (Windows). need says what the
+// prompt is for, for the error without a terminal.
+func openTerminal(need string) (*terminal, error) {
+	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
+		return &terminal{fd: int(tty.Fd()), in: tty, out: tty, close: func() { _ = tty.Close() }}, nil
+	}
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		return &terminal{fd: int(os.Stdin.Fd()), in: os.Stdin, out: os.Stderr, close: func() {}}, nil
+	}
+	return nil, fmt.Errorf("%s is needed, but there is %w", need, ErrNoTerminal)
+}
+
 // ReadSecret prints prompt to the terminal and reads a line without echo.
 func (TerminalPrompter) ReadSecret(prompt string) ([]byte, error) {
-	var (
-		fd  int
-		out io.Writer
-	)
-	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
-		defer func() { _ = tty.Close() }()
-		fd, out = int(tty.Fd()), tty
-	} else if term.IsTerminal(int(os.Stdin.Fd())) {
-		// No /dev/tty (Windows): use stdin when it is the console.
-		fd, out = int(os.Stdin.Fd()), os.Stderr
-	} else {
-		return nil, errors.New("a passphrase is needed, but there is no terminal to ask on")
+	t, err := openTerminal("a passphrase")
+	if err != nil {
+		return nil, err
 	}
+	defer t.close()
+	fd, out := t.fd, t.out
 	if _, err := fmt.Fprint(out, prompt); err != nil {
 		return nil, err
 	}
@@ -85,18 +99,12 @@ func interruptible(read func() ([]byte, error), restore func()) ([]byte, error) 
 // Confirm asks a yes/no question on the terminal; anything but "y" or "yes"
 // is no.
 func (TerminalPrompter) Confirm(question string) (bool, error) {
-	var (
-		in  io.Reader
-		out io.Writer
-	)
-	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
-		defer func() { _ = tty.Close() }()
-		in, out = tty, tty
-	} else if term.IsTerminal(int(os.Stdin.Fd())) {
-		in, out = os.Stdin, os.Stderr
-	} else {
-		return false, fmt.Errorf("a confirmation is needed, but there is %w", ErrNoTerminal)
+	t, err := openTerminal("a confirmation")
+	if err != nil {
+		return false, err
 	}
+	defer t.close()
+	in, out := t.in, t.out
 	if _, err := fmt.Fprintf(out, "%s [y/N] ", question); err != nil {
 		return false, err
 	}

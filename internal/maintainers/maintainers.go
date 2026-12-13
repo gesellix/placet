@@ -279,3 +279,9 @@ func (l *List) Marshal() []byte {
 func (l *List) Save(path string) error {
 	return fsutil.WriteFileAtomic(path, l.Marshal(), 0o644)
 }
+
+// MayRelease reports whether a GitHub repository role counts as a
+// maintainer role: admin or maintain (placet maintainers check).
+func MayRelease(role string) bool {
+	return role == "admin" || role == "maintain"
+}

@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gesellix/placet/internal/fsutil"
-	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/signing"
@@ -317,7 +316,7 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 				case err != nil:
 					failed++
 					fmt.Fprintf(cmd.OutOrStdout(), "%s: %v\n", m.Login, err)
-				case github.MayRelease(role):
+				case maintainers.MayRelease(role):
 					fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", m.Login, role)
 				default:
 					failed++

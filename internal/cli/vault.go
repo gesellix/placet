@@ -14,12 +14,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gesellix/placet/internal/localvault"
+	"github.com/gesellix/placet/internal/secret"
 	"github.com/gesellix/placet/internal/vault"
 )
 
 // maxSecretSize bounds what vault add reads, as a guard against piping in
 // the wrong thing.
-const maxSecretSize = 16 << 20
+const maxSecretSize = secret.MaxValueSize
 
 func newVaultCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
