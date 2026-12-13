@@ -58,6 +58,9 @@ CI uses the same ones. Keep both places in step when changing a version.
 - `internal/github`: the GitHub API calls, through go-gh.
 - `internal/compat`: fixtures of every format version.
 - `internal/fsutil`: atomic and exclusive file writes.
+- `internal/sections`: the `format:` / `[section]` / `key: value` line
+  format that the delivery profiles and the local vaults file share.
+- `internal/secret`: the secret name rule and the value size limit.
 - `receive/`, `cleanup/`: the composite actions.
 - `setup/`: Node action that installs a recorded release (`releases.json`,
   checksums per version); no dependencies, tests in `lib.test.js` and `install.test.js`.

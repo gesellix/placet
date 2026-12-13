@@ -31,7 +31,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +38,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/gesellix/placet/internal/fsutil"
+	"github.com/gesellix/placet/internal/secret"
 	"github.com/gesellix/placet/internal/signing"
 )
 
@@ -81,17 +81,8 @@ type Entry struct {
 	signed    []byte
 }
 
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
-// ValidateName checks that name can be used as a secret name: lowercase
-// letters, digits, '.', '_' and '-', starting with a letter or digit, at most
-// 64 characters.
-func ValidateName(name string) error {
-	if !namePattern.MatchString(name) || strings.HasSuffix(name, ext) {
-		return fmt.Errorf("invalid secret name %q: use lowercase letters, digits, '.', '_' and '-' (at most 64)", name)
-	}
-	return nil
-}
+// ValidateName checks a secret name; see secret.ValidateName.
+func ValidateName(name string) error { return secret.ValidateName(name) }
 
 // Vault is a directory of encrypted secrets.
 type Vault struct {

@@ -28,20 +28,17 @@
 package localvault
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/gesellix/placet/internal/github"
-	"github.com/gesellix/placet/internal/vault"
+	"github.com/gesellix/placet/internal/secret"
+	"github.com/gesellix/placet/internal/sections"
 )
 
 // EnvPath overrides the location of the local vaults file.
@@ -52,8 +49,6 @@ const FormatVersion = 1
 
 // TypeCommand is the one vault type so far.
 const TypeCommand = "command"
-
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // Secret is one entry of a local vault.
 type Secret struct {
@@ -136,13 +131,13 @@ func (s *Set) Names() []string {
 
 // PathFor returns where the local vaults file of a repository lives:
 // PLACET_VAULTS, or <user config dir>/placet/repos/<owner>/<repo>/vaults.
-func PathFor(repo github.Repo) (string, error) {
+func PathFor(owner, name string) (string, error) {
 	if p := os.Getenv(EnvPath); p != "" {
 		return p, nil
 	}
-	for _, part := range []string{repo.Owner, repo.Name} {
+	for _, part := range []string{owner, name} {
 		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, `/\`) {
-			return "", fmt.Errorf("unusable repository name %q", repo)
+			return "", fmt.Errorf("unusable repository name %q", owner+"/"+name)
 		}
 	}
 	dir, err := os.UserConfigDir()
@@ -150,7 +145,7 @@ func PathFor(repo github.Repo) (string, error) {
 		return "", fmt.Errorf("find the configuration directory (set %s): %w", EnvPath, err)
 	}
 	// GitHub names are case-insensitive.
-	return filepath.Join(dir, "placet", "repos", strings.ToLower(repo.Owner), strings.ToLower(repo.Name), "vaults"), nil
+	return filepath.Join(dir, "placet", "repos", strings.ToLower(owner), strings.ToLower(name), "vaults"), nil
 }
 
 // HasUserVaults reports whether this user has local vaults of any
@@ -187,52 +182,24 @@ func Load(path string) (*Set, error) {
 func Parse(r io.Reader) (*Set, error) {
 	s := &Set{}
 	var cur *Vault
-	version := 0
-	sc := bufio.NewScanner(r)
-	n := 0
-	for sc.Scan() {
-		n++
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if version == 0 {
-			v, err := parseFormat(line)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", n, err)
-			}
-			version = v
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
+	_, err := sections.Format{
+		What:        "local vaults file",
+		MaxVersion:  FormatVersion,
+		SectionHint: "[vault <name>]",
+		Section: func(header string) error {
 			if cur != nil {
 				if err := cur.validate(); err != nil {
-					return nil, err
+					return err
 				}
 			}
-			v, err := s.startVault(line)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", n, err)
-			}
+			v, err := s.startVault(header)
 			cur = v
-			continue
-		}
-		if cur == nil {
-			return nil, fmt.Errorf("line %d: settings must follow a [vault <name>] line", n)
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			return nil, fmt.Errorf("line %d: expected \"key: value\"", n)
-		}
-		if err := cur.set(strings.TrimSpace(key), strings.TrimSpace(value)); err != nil {
-			return nil, fmt.Errorf("line %d: %w", n, err)
-		}
-	}
-	if err := sc.Err(); err != nil {
+			return err
+		},
+		Set: func(key, value string) error { return cur.set(key, value) },
+	}.Parse(r)
+	if err != nil {
 		return nil, err
-	}
-	if version == 0 {
-		return nil, errors.New("not a local vaults file: no format line")
 	}
 	if cur == nil {
 		return nil, errors.New("the local vaults file has no vaults")
@@ -240,32 +207,13 @@ func Parse(r io.Reader) (*Set, error) {
 	return s, cur.validate()
 }
 
-func parseFormat(line string) (int, error) {
-	key, value, ok := strings.Cut(line, ":")
-	if !ok || strings.TrimSpace(key) != "format" {
-		return 0, fmt.Errorf("expected \"format: %d\" first", FormatVersion)
-	}
-	value = strings.TrimSpace(value)
-	v, err := strconv.Atoi(value)
-	if err != nil || v < 1 {
-		return 0, fmt.Errorf("invalid format version %q", value)
-	}
-	if v > FormatVersion {
-		return 0, fmt.Errorf("format %d is newer than this placet supports (%d), update placet", v, FormatVersion)
-	}
-	return v, nil
-}
-
-func (s *Set) startVault(line string) (*Vault, error) {
-	if !strings.HasSuffix(line, "]") {
-		return nil, fmt.Errorf("malformed vault line %q", line)
-	}
-	kind, name, _ := strings.Cut(strings.TrimSpace(line[1:len(line)-1]), " ")
+func (s *Set) startVault(header string) (*Vault, error) {
+	kind, name, _ := strings.Cut(header, " ")
 	name = strings.TrimSpace(name)
 	if kind != "vault" || name == "" {
-		return nil, fmt.Errorf("expected \"[vault <name>]\", got %q", line)
+		return nil, fmt.Errorf("expected \"[vault <name>]\", got %q", "["+header+"]")
 	}
-	if !namePattern.MatchString(name) {
+	if !sections.NamePattern.MatchString(name) {
 		return nil, fmt.Errorf("invalid vault name %q: lowercase letters, digits, '_' and '-'", name)
 	}
 	for _, v := range s.vaults {
@@ -282,7 +230,7 @@ func (v *Vault) set(key, value string) error {
 	kind, name, isSecret := strings.Cut(key, " ")
 	if isSecret && kind == "secret" {
 		name = strings.TrimSpace(name)
-		if err := vault.ValidateName(name); err != nil {
+		if err := secret.ValidateName(name); err != nil {
 			return err
 		}
 		if v.Secret(name) != nil {

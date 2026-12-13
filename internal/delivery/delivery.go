@@ -17,6 +17,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/gesellix/placet/internal/secret"
 	"github.com/gesellix/placet/internal/vault"
 )
 
@@ -124,7 +125,7 @@ func (r *Request) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, s := range r.Secrets {
-		if err := vault.ValidateName(s); err != nil {
+		if err := secret.ValidateName(s); err != nil {
 			return err
 		}
 		if seen[s] {
@@ -346,7 +347,7 @@ func Open(ciphertext []byte, identity age.Identity, want Expect) (*Payload, erro
 			p.RunID, p.RunAttempt, p.CheckRunID, want.Binding.RunID, want.Binding.RunAttempt, want.Binding.CheckRunID)
 	}
 	for name := range p.Secrets {
-		if err := vault.ValidateName(name); err != nil {
+		if err := secret.ValidateName(name); err != nil {
 			return nil, err
 		}
 	}

@@ -28,7 +28,7 @@ import (
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/oidc"
-	"github.com/gesellix/placet/internal/vault"
+	"github.com/gesellix/placet/internal/secret"
 )
 
 const (
@@ -568,7 +568,7 @@ func SecretNamesValid(names []string) error {
 		return errors.New("name at least one secret")
 	}
 	for _, n := range names {
-		if err := vault.ValidateName(n); err != nil {
+		if err := secret.ValidateName(n); err != nil {
 			return err
 		}
 	}

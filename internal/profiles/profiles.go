@@ -26,20 +26,18 @@
 package profiles
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/gesellix/placet/internal/vault"
+	"github.com/gesellix/placet/internal/secret"
+	"github.com/gesellix/placet/internal/sections"
 )
 
 // FormatVersion is the format this version reads and documents.
@@ -50,8 +48,6 @@ const DefaultRequireProtectedRef = true
 
 // maxJobPattern bounds the job pattern; GitHub job names are short.
 const maxJobPattern = 200
-
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // Profile allows one workflow job to receive a set of secrets.
 type Profile struct {
@@ -175,47 +171,19 @@ func Load(path string) (*Set, error) {
 func Parse(r io.Reader) (*Set, error) {
 	s := &Set{}
 	var cur *Profile
-	version := 0
-	sc := bufio.NewScanner(r)
-	n := 0
-	for sc.Scan() {
-		n++
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if version == 0 {
-			v, err := parseFormat(line)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", n, err)
-			}
-			version = v
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			p, err := s.startProfile(line)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", n, err)
-			}
+	_, err := sections.Format{
+		What:        "delivery file",
+		MaxVersion:  FormatVersion,
+		SectionHint: "[profile]",
+		Section: func(header string) error {
+			p, err := s.startProfile(header)
 			cur = p
-			continue
-		}
-		if cur == nil {
-			return nil, fmt.Errorf("line %d: settings must follow a [profile] line", n)
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			return nil, fmt.Errorf("line %d: expected \"key: value\"", n)
-		}
-		if err := cur.set(strings.TrimSpace(key), strings.TrimSpace(value)); err != nil {
-			return nil, fmt.Errorf("line %d: %w", n, err)
-		}
-	}
-	if err := sc.Err(); err != nil {
+			return err
+		},
+		Set: func(key, value string) error { return cur.set(key, value) },
+	}.Parse(r)
+	if err != nil {
 		return nil, err
-	}
-	if version == 0 {
-		return nil, errors.New("not a delivery file: no format line")
 	}
 	if len(s.profiles) == 0 {
 		return nil, errors.New("the delivery file has no profiles")
@@ -231,28 +199,8 @@ func Parse(r io.Reader) (*Set, error) {
 	return s, nil
 }
 
-func parseFormat(line string) (int, error) {
-	key, value, ok := strings.Cut(line, ":")
-	if !ok || strings.TrimSpace(key) != "format" {
-		return 0, fmt.Errorf("expected \"format: %d\" first", FormatVersion)
-	}
-	value = strings.TrimSpace(value)
-	v, err := strconv.Atoi(value)
-	if err != nil || v < 1 {
-		return 0, fmt.Errorf("invalid format version %q", value)
-	}
-	if v > FormatVersion {
-		return 0, fmt.Errorf("format %d is newer than this placet supports (%d), update placet", v, FormatVersion)
-	}
-	return v, nil
-}
-
-func (s *Set) startProfile(line string) (*Profile, error) {
-	if !strings.HasSuffix(line, "]") {
-		return nil, fmt.Errorf("malformed profile line %q", line)
-	}
-	name := strings.TrimSpace(line[1 : len(line)-1])
-	if !namePattern.MatchString(name) {
+func (s *Set) startProfile(name string) (*Profile, error) {
+	if !sections.NamePattern.MatchString(name) {
 		return nil, fmt.Errorf("invalid profile name %q: lowercase letters, digits, '_' and '-'", name)
 	}
 	for _, p := range s.profiles {
@@ -358,7 +306,7 @@ func (p *Profile) validate() error {
 	}
 	seen := map[string]bool{}
 	for _, name := range p.Secrets {
-		if err := vault.ValidateName(name); err != nil {
+		if err := secret.ValidateName(name); err != nil {
 			return err
 		}
 		if seen[name] {
