@@ -289,7 +289,10 @@ func (e *Env) vouch(cmd *cobra.Command, login string) func([]string) (bool, erro
 		out := cmd.OutOrStdout()
 		fmt.Fprintf(out, "These secrets are unsigned: %s\n", strings.Join(unsigned, ", "))
 		fmt.Fprintln(out, "An earlier placet wrote them, or someone who can change the repository")
-		fmt.Fprintln(out, "but is no maintainer. Check in the git history who added them before going on.")
+		fmt.Fprintln(out, "but is no maintainer. Check in the git history who added them before going on:")
+		for _, name := range unsigned {
+			fmt.Fprintf(out, "  git log --format='%%h %%an %%ad %%s' -- %s/vault/%s.age\n", ConfigDir, name)
+		}
 		return e.Prompter.Confirm(fmt.Sprintf("Sign them as %s?", login))
 	}
 }
