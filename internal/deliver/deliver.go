@@ -154,11 +154,14 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	return errors.Join(errs...)
 }
 
+// ErrStopped is returned when the user stopped deliver with Ctrl-C.
+var ErrStopped = errors.New("stopped (Ctrl-C)")
+
 // stopped turns a cancellation by Ctrl-C into a message that says what
 // state was left behind.
 func stopped(err error, state string) error {
 	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("stopped (Ctrl-C), %s", state)
+		return fmt.Errorf("%w, %s", ErrStopped, state)
 	}
 	return err
 }

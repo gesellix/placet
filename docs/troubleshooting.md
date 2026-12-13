@@ -2,6 +2,11 @@
 
 Messages are quoted as placet prints them; parts in angle brackets vary.
 
+For more detail from the `receive` step, re-run the job with "Enable debug
+logging" (or set the repository variable `ACTIONS_STEP_DEBUG` to `true`):
+the step then also shows which maintainers file it checks against and
+each poll of the payload ref. Secret values are never logged.
+
 ## Delivery
 
 ### deliver: `no waiting or running run of a workflow in .placet/delivery (pass --run)`

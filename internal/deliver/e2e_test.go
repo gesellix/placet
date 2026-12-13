@@ -303,15 +303,16 @@ secrets:     keystore keystore-password
 `
 
 type setup struct {
-	gh       *fakeGitHub
-	iss      *issuer
-	vault    *vault.Vault
-	identity *age.HybridIdentity
-	signer   vault.Signer
-	maint    *maintainers.List
-	set      *profiles.Set
-	renv     *runner.Env
-	out      *bytes.Buffer
+	gh          *fakeGitHub
+	iss         *issuer
+	vault       *vault.Vault
+	identity    *age.HybridIdentity
+	signer      vault.Signer
+	maint       *maintainers.List
+	set         *profiles.Set
+	renv        *runner.Env
+	out         *bytes.Buffer
+	summaryFile string
 }
 
 func newSetup(t *testing.T) *setup {
@@ -359,7 +360,9 @@ func newSetup(t *testing.T) *setup {
 		"GITHUB_SHA":                     "abc",
 		"ACTIONS_ID_TOKEN_REQUEST_URL":   srv.URL + "/token?api-version=2.0",
 		"ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-token",
+		"GITHUB_STEP_SUMMARY":            filepath.Join(t.TempDir(), "summary.md"),
 	}
+	s.summaryFile = vars["GITHUB_STEP_SUMMARY"]
 	s.renv = &runner.Env{
 		Getenv: func(k string) string { return vars[k] },
 		HTTP:   srv.Client(),
@@ -465,6 +468,10 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(s.out.String(), "::add-mask::s3cret pass") {
 		t.Fatalf("password not masked:\n%s", s.out.String())
+	}
+	summary, _ := os.ReadFile(s.summaryFile)
+	if !strings.Contains(string(summary), "Delivered and signed by `alice` for check run 555") || !strings.Contains(string(summary), "- `keystore-password`") || strings.Contains(string(summary), "s3cret") {
+		t.Fatalf("step summary:\n%s", summary)
 	}
 	if strings.Contains(strings.ReplaceAll(s.out.String(), "::add-mask::s3cret pass", ""), "s3cret") {
 		t.Fatal("password printed outside the mask command")

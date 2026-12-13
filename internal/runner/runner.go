@@ -82,6 +82,33 @@ func (e *Env) logf(format string, args ...any) {
 	fmt.Fprintf(e.Out, format+"\n", args...)
 }
 
+// debugf writes a line that GitHub shows only with debug logging on
+// (re-run with "Enable debug logging", or RUNNER_DEBUG=1). Never pass
+// secret values.
+func (e *Env) debugf(format string, args ...any) {
+	e.logf("::debug::"+format, args...)
+}
+
+// summary appends Markdown to the job's step summary, which stays with
+// the run after its logs and artifacts expire. Failing to write it is not
+// worth failing the job for.
+func (e *Env) summary(markdown string) {
+	path := e.Getenv("GITHUB_STEP_SUMMARY")
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err == nil {
+		_, err = f.WriteString(markdown)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if err != nil {
+		e.logf("::warning::could not write the step summary: %v", err)
+	}
+}
+
 // baseDir picks memory-backed storage for the key and the secrets:
 // /dev/shm on Linux, otherwise RUNNER_TEMP (spec-v1.md section 8; macOS is
 // still open).
@@ -284,7 +311,9 @@ func Wait(ctx context.Context, env *Env, o WaitOptions) (*WaitResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	env.debugf("checking signatures against %d maintainer(s) from the maintainers file at %s", len(list.Entries()), sha)
 	ref := delivery.PayloadRef(binding)
+	env.debugf("polling refs/%s every %s", ref, o.Interval)
 	env.logf("Waiting up to %s for a maintainer to run: placet deliver --run %s", o.Timeout, binding.RunID)
 	ciphertext, err := pollRef(ctx, env, gh, ref, o.Timeout, o.Interval)
 	if err != nil {
@@ -308,7 +337,19 @@ func Wait(ctx context.Context, env *Env, o WaitOptions) (*WaitResult, error) {
 		return nil, err
 	}
 	env.logf("Received %s, delivered and signed by %s.", strings.Join(payload.Names(), ", "), payload.Signer)
+	env.summary(receivedSummary(payload, binding))
 	return res, nil
+}
+
+// receivedSummary records who delivered which secrets (names only).
+func receivedSummary(p *delivery.Payload, b delivery.Binding) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "### placet: secrets received\n\nDelivered and signed by `%s` for check run %s (run %s, attempt %s):\n\n", p.Signer, b.CheckRunID, b.RunID, b.RunAttempt)
+	for _, n := range p.Names() {
+		fmt.Fprintf(&sb, "- `%s`\n", n)
+	}
+	sb.WriteString("\n")
+	return sb.String()
 }
 
 // readRequest reads the ephemeral key and the request Prepare wrote.
@@ -406,6 +447,7 @@ func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, inte
 		case err == nil:
 			backoff.Reset()
 			lastErr = nil
+			env.debugf("no payload at refs/%s yet", ref)
 		default:
 			d, transient := backoff.Next(err)
 			if !transient {
