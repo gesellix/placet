@@ -6,13 +6,13 @@ description: >-
 inputs:
   version:
     description: >-
-      The release to install, such as v0.1.0. Empty means the default of this
+      The release to install, such as v0.3.0. Empty means the default of this
       commit of the action. Only releases recorded at this commit can be
       installed, since only their checksums are known here.
     required: false
     default: ''
   token:
-    description: Token to read the release (needed while the repository is private).
+    description: Token for the GitHub API requests that find the release (anonymous requests have a low rate limit).
     required: false
     default: ${{ github.token }}
 outputs:

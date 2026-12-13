@@ -21,7 +21,7 @@ inputs:
     default: .placet
   version:
     description: >-
-      The release of placet to run, such as v0.1.0. Empty means the
+      The release of placet to run, such as v0.3.0. Empty means the
       release this commit of the action names; only releases recorded at this
       commit can be chosen. "source" builds placet from the action's own
       source at this commit instead.

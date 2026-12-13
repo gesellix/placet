@@ -81,11 +81,28 @@ know who wrote it, do not deliver: check the git history of the entry.
 The entry was written by a placet version before signed vault entries.
 See [Upgrading](guide.md#upgrading-from-an-earlier-placet).
 
+### deliver: `no <dir>/.placet/delivery: add a profile for the job that receives secrets`
+
+deliver needs `.placet/delivery` to know which job may receive which
+secrets. Add a profile (guide, section 5) and commit it.
+
+### deliver: `job <id> belongs to run <run> attempt <a>, not run <run> attempt <b>`
+
+The run was re-run after the job asked for secrets, so the request belongs
+to an older attempt. Deliver to the current attempt once its job asks.
+
 ### deliver: `publish refs/placet/... (left over from an earlier attempt? delete it and retry)`
 
 A payload ref from an interrupted delivery still exists. Delete that ref
 (`git push origin :refs/placet/<name>`, or in the GitHub UI) and
 deliver again.
+
+### deliver: `Could not delete refs/placet/...: ... (delete it by hand)`
+
+The delivery is over, but removing the payload ref failed. The ref holds
+only ciphertext for a job that has its key already, but delete it
+(`git push origin :refs/placet/<name>`, or in the GitHub UI) so the next
+attempt does not run into it.
 
 ### deliver: `the run did not confirm within <timeout>`
 
@@ -140,6 +157,33 @@ Add `id-token: write` (and `contents: read`) to the job's `permissions:`.
 
 Nobody delivered while the job waited. Run `placet deliver` while the
 `receive` step runs, or raise `timeout:`.
+
+### receive: `no GitHub token (is GITHUB_TOKEN passed to the step?)`
+
+`receive wait` reads the payload with the job's token. The receive action
+passes it; a custom step must set `GITHUB_TOKEN: ${{ github.token }}`.
+
+### receive: `the OIDC token has no check_run_id claim; placet needs it to identify the job`
+
+GitHub's OIDC tokens carry `check_run_id` on github.com. Without it placet
+cannot tell matrix legs and attempts apart; GitHub Enterprise Server is not
+supported yet.
+
+### receive: `decrypt the payload: ...` or `the payload is for run ... not run ...`
+
+The payload was made for another job key or another run, attempt or job,
+for example a ref left over from an earlier attempt. Nothing was written.
+Rerun the job and deliver again.
+
+### receive: `<version> was released before the rename to placet and cannot be installed by this action; choose a later release`
+
+The `version` input names a release from before the project was renamed.
+Choose a later release, or leave `version` empty for the default of the
+action's commit.
+
+### receive: `version "<value>": expected vMAJOR.MINOR.PATCH, "source", or nothing for the default`
+
+The `version` input is not a release name such as `v0.3.0`.
 
 ### receive: `no release of placet is recorded at this commit of the action ...`
 

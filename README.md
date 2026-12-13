@@ -3,7 +3,7 @@
 Securely release your artifacts: deliver signing keys and registry or store
 credentials into approved CI runs, without storing them in GitHub.
 
-Secrets live in the repository as a team vault, encrypted to every
+Secrets live in the repository vault (`.placet/vault/`), encrypted to every
 maintainer's post-quantum key and signed by the maintainer who wrote them.
 When a release job needs them, it waits; a maintainer runs `placet
 deliver`, which checks that the job is the one its delivery profile allows
@@ -53,26 +53,28 @@ The job receives them as files:
       id-token: write
     steps:
       - id: secrets
-        uses: gesellix/placet/receive@<sha> # v0.1.0
+        uses: gesellix/placet/receive@<sha> # <version>
         with:
           secrets: android-keystore
       - env:
           SECRETS_DIR: ${{ steps.secrets.outputs.secrets-dir }}
         run: ./build.sh "$SECRETS_DIR/android-keystore"
       - if: always()
-        uses: gesellix/placet/cleanup@<sha> # v0.1.0
+        uses: gesellix/placet/cleanup@<sha> # <version>
         with:
           dir: ${{ steps.secrets.outputs.dir }}
 ```
 
-While it waits, a maintainer runs `placet deliver`.
+While it waits, a maintainer runs `placet deliver`. Before the first
+release, give the job a GitHub Environment and protect the release tags with
+a ruleset: profiles require both by default (see the guide, section 8).
 
 ## Install
 
 Binaries for Linux, macOS and Windows are attached to each
 [release](https://github.com/gesellix/placet/releases), with
-`SHA256SUMS` and, once this repository is public, a build provenance
-attestation (`gh attestation verify <file> --repo gesellix/placet`). Or
+`SHA256SUMS` and a build provenance attestation
+(`gh attestation verify <file> --repo gesellix/placet`). Or
 build from source:
 
 ```sh

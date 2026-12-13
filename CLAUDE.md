@@ -17,12 +17,13 @@ unchanged in [docs/spec/spec-v0.md](docs/spec/spec-v0.md).
 
 1. Read this file and the parts of the specification the task touches.
 2. Run `make check` once to confirm the environment builds, lints and tests
-   cleanly (it needs Docker for the linter).
+   cleanly (it needs Docker for the linter and Node.js for the setup action's
+   tests).
 
 ## Commands
 
 ```sh
-make check          # gofmt, go vet, golangci-lint (Docker), tests
+make check          # gofmt, go vet, golangci-lint (Docker), Go and Node tests
 make test-race      # tests with the race detector
 make vuln           # govulncheck
 make lint-actions   # actionlint and zizmor on .github/workflows
@@ -48,6 +49,8 @@ CI uses the same ones. Keep both places in step when changing a version.
   file per secret.
 - `internal/profiles`: `.placet/delivery`, which job may receive which
   secrets.
+- `internal/localvault`: the maintainer's local vaults file (secrets from
+  a command at delivery time) and running those commands.
 - `internal/oidc`: verifying the runner's GitHub OIDC token.
 - `internal/delivery`: request, payload and acknowledgement formats.
 - `internal/deliver`: the maintainer side of a delivery.
@@ -85,7 +88,8 @@ CI uses the same ones. Keep both places in step when changing a version.
 - **Never print or log secret values**, in commands, errors or tests. Print
   names and sizes.
 - **File formats carry a version** (identity, maintainers file, vault
-  entries, delivery profiles, request, payload, acknowledgement). Newer
+  entries, delivery profiles, local vaults file, request, payload,
+  acknowledgement). Newer
   placet versions read older formats. Fixtures of every format version
   live in `internal/compat/testdata/<format>/<version>/` and are never
   rewritten; a new version gets a new directory (see

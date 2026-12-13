@@ -41,8 +41,9 @@ workflow, ref) and that .placet/delivery allows them for that job.
 
 Without --run, deliver takes the one waiting or running run of a workflow
 listed in .placet/delivery. It approves a pending deployment if the
-Environment requires reviewers, asks before delivering, signs the payload
-with your signing key, and removes the payload ref when done. The job
+Environment requires reviewers, asks before delivering, publishes the
+payload (encrypted to the job's key and signed with your signing key) as a
+ref, and removes that ref when done. The job
 accepts the payload only if you are in .placet/maintainers at the commit
 the run started from.
 
@@ -126,7 +127,7 @@ payload.`,
 	cmd.Flags().Int64Var(&runID, "run", 0, "the workflow run ID (default: the one waiting run)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before approving and delivering")
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
-	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request and confirmation")
+	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request, and again for each job's confirmation")
 	return cmd
 }
 
