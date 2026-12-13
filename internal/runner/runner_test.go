@@ -58,3 +58,23 @@ func TestWaitRefusesForeignDirectory(t *testing.T) {
 		t.Fatal("accepted a directory without the prefix")
 	}
 }
+
+func TestBaseDirFallsBackToRunnerTemp(t *testing.T) {
+	tmp := t.TempDir()
+	var out bytes.Buffer
+	vars := map[string]string{"RUNNER_TEMP": tmp}
+	env := &Env{Getenv: func(k string) string { return vars[k] }, Out: &out, ShmDir: filepath.Join(t.TempDir(), "no-shm")}
+	dir, err := env.baseDir()
+	if err != nil || dir != tmp || !strings.Contains(out.String(), "::warning::no memory-backed storage") {
+		t.Fatalf("%q %v %q", dir, err, out.String())
+	}
+	vars = map[string]string{}
+	if _, err := env.baseDir(); err == nil || !strings.Contains(err.Error(), "nor RUNNER_TEMP is available") {
+		t.Fatalf("got %v", err)
+	}
+	shm := t.TempDir()
+	env.ShmDir = shm
+	if dir, err := env.baseDir(); err != nil || dir != shm {
+		t.Fatalf("%q %v", dir, err)
+	}
+}

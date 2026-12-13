@@ -54,6 +54,8 @@ type fakeGitHub struct {
 	// fail makes the next calls of a method ("Artifacts", "RefBlob") fail
 	// with the given errors, in order.
 	fail map[string][]error
+	// otherRuns are listed by ActiveRuns besides run.
+	otherRuns []github.Run
 }
 
 // failing returns the next planned error of a method; f.mu must be held.
@@ -67,9 +69,10 @@ func (f *fakeGitHub) failing(method string) error {
 }
 
 type fakeArtifact struct {
-	id    int64
-	name  string
-	files map[string][]byte
+	id      int64
+	name    string
+	files   map[string][]byte
+	expired bool
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -128,7 +131,7 @@ func (f *fakeGitHub) Run(id int64) (*github.Run, error) {
 func (f *fakeGitHub) ActiveRuns() ([]github.Run, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return []github.Run{f.run}, nil
+	return append([]github.Run{f.run}, f.otherRuns...), nil
 }
 func (f *fakeGitHub) Artifacts(_ int64, name string) ([]github.Artifact, error) {
 	f.mu.Lock()
@@ -139,7 +142,7 @@ func (f *fakeGitHub) Artifacts(_ int64, name string) ([]github.Artifact, error) 
 	var out []github.Artifact
 	for _, a := range f.artifacts {
 		if name == "" || a.name == name {
-			out = append(out, github.Artifact{ID: a.id, Name: a.name})
+			out = append(out, github.Artifact{ID: a.id, Name: a.name, Expired: a.expired})
 		}
 	}
 	return out, nil
@@ -1268,5 +1271,134 @@ func TestDeliverDoesNotApproveRunsNoProfileAllows(t *testing.T) {
 				t.Fatalf("got %v, approved %v", err, s.gh.approved)
 			}
 		})
+	}
+}
+
+// fakeClock makes waits instant: Sleep moves Now forward.
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+	return nil
+}
+
+// withClock makes deps wait on a fake clock that starts at the issuer's
+// token time, so the tokens stay valid.
+func withClock(deps deliver.Deps) deliver.Deps {
+	c := &fakeClock{now: time.Now()}
+	deps.Now, deps.Sleep = c.Now, c.Sleep
+	return deps
+}
+
+func TestDeliverPicksTheRun(t *testing.T) {
+	t.Run("inactive --run", func(t *testing.T) {
+		s := newSetup(t)
+		s.gh.run.Status = "completed"
+		err := deliver.Deliver(context.Background(), s.deps(t), deliver.Options{RunID: 100, Timeout: time.Second})
+		if err == nil || err.Error() != "run 100 is completed, not waiting or in progress" {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("no candidate", func(t *testing.T) {
+		s := newSetup(t)
+		s.gh.run.Path = ".github/workflows/ci.yml"
+		err := deliver.Deliver(context.Background(), s.deps(t), opts)
+		if err == nil || !strings.Contains(err.Error(), "no waiting or running run of a workflow in .placet/delivery (pass --run)") {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("several candidates", func(t *testing.T) {
+		s := newSetup(t)
+		other := s.gh.run
+		other.ID, other.HeadBranch = 101, "v1.2.4"
+		s.gh.otherRuns = []github.Run{other, {ID: 102, Path: ".github/workflows/ci.yml", Status: "queued"}}
+		err := deliver.Deliver(context.Background(), s.deps(t), opts)
+		if err == nil || !strings.Contains(err.Error(), "several runs are active") ||
+			!strings.Contains(err.Error(), "100  .github/workflows/release.yml  v1.2.3") ||
+			!strings.Contains(err.Error(), "101  .github/workflows/release.yml  v1.2.4") || strings.Contains(err.Error(), "102") {
+			t.Fatalf("got %v", err)
+		}
+	})
+}
+
+func TestDeliverTimeouts(t *testing.T) {
+	t.Run("no request", func(t *testing.T) {
+		s := newSetup(t)
+		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
+		if err == nil || !strings.Contains(err.Error(), "the run asked for no secrets within 5s") {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("no acknowledgement", func(t *testing.T) {
+		s := newSetup(t)
+		s.prepare(t, "keystore")
+		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
+		if err == nil || !strings.Contains(err.Error(), "the run did not confirm within 5s") {
+			t.Fatalf("got %v", err)
+		}
+		if len(s.refsEver()) != 1 || len(s.gh.refs) != 0 {
+			t.Fatalf("refs ever %v, left %v", s.refsEver(), s.gh.refs)
+		}
+	})
+}
+
+// Requests that were acknowledged already, or whose artifact expired, are
+// not served again.
+func TestDeliverSkipsDoneRequests(t *testing.T) {
+	for name, mark := range map[string]func(s *setup){
+		"acknowledged": func(s *setup) {
+			s.gh.upload(delivery.AckArtifact("555"), map[string][]byte{delivery.AckFile: []byte("{}")})
+		},
+		"expired": func(s *setup) {
+			s.gh.mu.Lock()
+			s.gh.artifacts[0].expired = true
+			s.gh.mu.Unlock()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			s.prepare(t, "keystore")
+			mark(s)
+			err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
+			if err == nil || !strings.Contains(err.Error(), "asked for no secrets") || len(s.refsEver()) != 0 {
+				t.Fatalf("got %v, refs %v", err, s.refsEver())
+			}
+		})
+	}
+}
+
+// The maintainer side prints names and sizes, never values.
+func TestDeliverPrintsNoSecretValues(t *testing.T) {
+	s := newSetup(t)
+	prep := s.prepare(t, "keystore", "keystore-password")
+	done := s.receiveInBackground(t, prep)
+	deps := s.deps(t)
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "keystore-password") {
+		t.Fatalf("names missing:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "s3cret") || bytes.Contains(out.Bytes(), []byte{0x00, 0x01, 0xfe}) {
+		t.Fatalf("a secret value was printed:\n%s", out.String())
 	}
 }
