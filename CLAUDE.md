@@ -60,7 +60,7 @@ CI uses the same ones. Keep both places in step when changing a version.
 - `internal/fsutil`: atomic and exclusive file writes.
 - `receive/`, `cleanup/`: the composite actions.
 - `setup/`: Node action that installs a recorded release (`releases.json`,
-  checksums per version); no dependencies, tests in `lib.test.js`.
+  checksums per version); no dependencies, tests in `lib.test.js` and `install.test.js`.
 - `tools/release`: the reproducible release build, recording or checking
   checksums.
 - `docs/`: the user guide, the security model and troubleshooting (quotes

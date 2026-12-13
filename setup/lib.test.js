@@ -98,3 +98,19 @@ test('download refuses missing assets, foreign asset URLs, errors and oversize',
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ status: 404 }) }), /HTTP 404/);
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ length: lib.MAX_BINARY + 1 }) }), /larger than/);
 });
+
+test('expectedSum refuses malformed and missing checksums', () => {
+  const r = lib.parseReleases(JSON.stringify({
+    format: 1, repository: 'o/r', default: '',
+    releases: { 'v0.2.0': { 'placet-linux-amd64': 'not-a-sum', 'placet-darwin-arm64': sha('x').toUpperCase() } },
+  }));
+  assert.throws(() => lib.expectedSum(r, 'v0.2.0', 'placet-linux-amd64'), /no checksum for placet-linux-amd64/);
+  assert.throws(() => lib.expectedSum(r, 'v0.2.0', 'placet-darwin-arm64'), /no checksum/);
+  assert.throws(() => lib.expectedSum(r, 'v0.2.0', 'placet-windows-amd64.exe'), /no checksum/);
+});
+
+test('download checks the size also without content-length', async () => {
+  const args = { repository: 'o/r', version: 'v0.2.0', asset: 'placet-linux-amd64' };
+  const big = Buffer.alloc(lib.MAX_BINARY + 1);
+  await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ body: big }) }), /larger than/);
+});
