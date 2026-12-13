@@ -143,6 +143,19 @@ The two kinds are protected differently:
   the run started from. Someone who could change that file on a protected
   release ref could add their own key; this is the same limitation as above,
   and why protected refs are required by default.
+- **Older vault entries can be restored.** An entry's signature covers its
+  name, its signer and its value, not when it was written. Someone who can
+  write to `.placet/vault/` could put back an older entry from the git
+  history, validly signed, for example a credential that was rotated after
+  a leak. Review changes to `.placet/vault/` like changes to the
+  maintainers list (CODEOWNERS, required reviews), and revoke rotated
+  credentials at their issuer rather than relying on the vault alone. A
+  version counter or a signed list of all entries would need a new vault
+  format.
+- **Unsigned entries are caught late.** Entries of the first vault format
+  carry no signature. deliver refuses them, and `vault rekey` asks before
+  signing one. It names the entry and the `git log` command that shows who
+  committed it, but does not run it; check before answering yes.
 - **The job's OIDC token is readable** by everyone who can read the run's
   artifacts (for a public repository: anyone signed in), for the token's
   lifetime of a few minutes. Its audience is bound to the job's ephemeral

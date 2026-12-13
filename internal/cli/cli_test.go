@@ -325,8 +325,12 @@ func TestMigrationFromVersion1(t *testing.T) {
 	// Declining to vouch leaves the entry unsigned.
 	alice.answer(pass)
 	alice.prompter.confirms = []bool{false}
-	if _, err := alice.run("", "vault", "rekey"); err == nil {
+	rekeyOut, err := alice.run("", "vault", "rekey")
+	if err == nil {
 		t.Fatal("rekey went on although declined")
+	}
+	if !strings.Contains(rekeyOut, "git log --format='%h %an %ad %s' -- .placet/vault/") {
+		t.Fatalf("no git log hint: %s", rekeyOut)
 	}
 	if len(alice.prompter.asked) != 1 || !strings.Contains(alice.prompter.asked[0], "Sign them as alice") {
 		t.Fatalf("asked %v", alice.prompter.asked)
