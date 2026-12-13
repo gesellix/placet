@@ -47,10 +47,18 @@ func WriteFileExclusive(path string, data []byte, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	_, err = f.Write(data)
+	if err == nil {
+		// Close reports write errors that the file system deferred.
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		// A partly written file must not stay behind as if complete.
 		_ = os.Remove(path)
 		return err
 	}
-	return f.Close()
+	return nil
 }

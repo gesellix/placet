@@ -23,6 +23,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -319,6 +320,38 @@ func TestFixtures(t *testing.T) {
 	t.Run("ack/2", checkAckV2)
 	t.Run("payload/1", checkPayloadV1)
 	t.Run("payload/2", checkPayloadV2)
+}
+
+// TestEveryFixtureIsChecked fails when a fixture directory has no check,
+// so a new format version cannot be added without a test that reads it.
+func TestEveryFixtureIsChecked(t *testing.T) {
+	// The subtests of TestFixtures, read from this file: the checks are
+	// passed to t.Run by name, as the linters want for subtests.
+	src, err := os.ReadFile("compat_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\tt\.Run\("([a-z]+/[0-9]+)", check`).FindAllSubmatch(src, -1) {
+		checked[string(m[1])] = true
+	}
+	if len(checked) == 0 {
+		t.Fatal("found no t.Run calls in TestFixtures")
+	}
+	dirs, err := filepath.Glob(filepath.Join("testdata", "*", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dirs {
+		rel := filepath.ToSlash(strings.TrimPrefix(d, "testdata"+string(filepath.Separator)))
+		if !checked[rel] {
+			t.Errorf("testdata/%s has no t.Run in TestFixtures", rel)
+		}
+		delete(checked, rel)
+	}
+	for dir := range checked {
+		t.Errorf("TestFixtures checks %s, which has no testdata directory", dir)
+	}
 }
 
 func checkIdentityV1(t *testing.T) {
