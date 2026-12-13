@@ -1239,3 +1239,27 @@ func TestDeliverSkipsUnparsableRequest(t *testing.T) {
 		t.Fatalf("%s", out.String())
 	}
 }
+
+// The Environment is approved only for runs a profile could serve.
+func TestDeliverDoesNotApproveRunsNoProfileAllows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		branch, event, env string
+		want               string
+	}{
+		"branch":       {"main", "push", "release", "no profile in .placet/delivery allows .github/workflows/release.yml on main"},
+		"pull request": {"v1.2.3", "pull_request", "release", "started by pull_request"},
+		"environment":  {"v1.2.3", "push", "other", "not approving environment other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			s.gh.run.HeadBranch, s.gh.run.Event = tc.branch, tc.event
+			s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: tc.env, CanApprove: true}}
+			deps := s.deps(t)
+			deps.Confirm = func(q string) (bool, error) { t.Fatalf("asked %q", q); return false, nil }
+			err := deliver.Deliver(context.Background(), deps, opts)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || len(s.gh.approved) != 0 {
+				t.Fatalf("got %v, approved %v", err, s.gh.approved)
+			}
+		})
+	}
+}

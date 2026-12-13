@@ -217,6 +217,12 @@ func (d *deliverer) approve(run *github.Run) error {
 			d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
 			continue
 		}
+		// The job's request, and with it the OIDC check, only comes after
+		// the approval. Approving also releases the Environment's own
+		// secrets, so check first what can be known about the run.
+		if err := d.approvalFits(run, p.EnvironmentName); err != nil {
+			return fmt.Errorf("not approving environment %s: %w (approve it in GitHub if you mean to)", p.EnvironmentName, err)
+		}
 		if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
 			return err
 		}
@@ -226,6 +232,28 @@ func (d *deliverer) approve(run *github.Run) error {
 		d.logf("Approved environment %s.", p.EnvironmentName)
 	}
 	return nil
+}
+
+// approvalFits checks that a profile could serve the run behind env: same
+// workflow, same Environment, and a ref pattern that fits the run's branch
+// or tag. GitHub's run lists the ref name without its kind, so either
+// fits here; the OIDC check after the approval sees the full ref. Pull
+// request runs never fit: profiles allow branches and tags only, and the
+// run's head branch is not the ref the job runs on.
+func (d *deliverer) approvalFits(run *github.Run, env string) error {
+	if strings.HasPrefix(run.Event, "pull_request") {
+		return fmt.Errorf("run %d was started by %s, which no profile allows", run.ID, run.Event)
+	}
+	refs := []string{"refs/heads/" + run.HeadBranch, "refs/tags/" + run.HeadBranch}
+	for _, p := range d.Profiles.Profiles() {
+		if p.Workflow != run.Workflow() || p.Environment != env {
+			continue
+		}
+		if p.MatchesRef(refs[0]) || p.MatchesRef(refs[1]) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no profile in .placet/delivery allows %s on %s with this environment", run.Workflow(), run.HeadBranch)
 }
 
 // pending is a request artifact that has no acknowledgement yet.

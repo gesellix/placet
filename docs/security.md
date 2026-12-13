@@ -14,7 +14,9 @@ and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   sends a secret only to a job whose ephemeral key is bound to it by a
   GitHub OIDC token, and only if a delivery profile allows that job, ref,
   environment and workflow to receive it. A maintainer confirms each
-  delivery.
+  delivery. deliver approves an Environment only for a run whose workflow,
+  Environment and branch or tag fit a profile, since the approval also
+  releases the Environment's own secrets.
 - **Stored ciphertext stays confidential against future quantum
   computers.** The vault and the payload use hybrid post-quantum age
   recipients (ML-KEM-768 + X25519) only; SSH and X25519-only keys are
