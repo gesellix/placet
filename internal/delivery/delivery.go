@@ -281,8 +281,16 @@ func Seal(p Payload, recipient string, format int, signer *vault.Signer) ([]byte
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
+	if out.Len() > MaxPayload {
+		return nil, fmt.Errorf("the encrypted payload has %d bytes, more than the %d a runner accepts: deliver fewer or smaller secrets", out.Len(), MaxPayload)
+	}
 	return out.Bytes(), nil
 }
+
+// MaxPayload is the largest encrypted payload Seal writes. It equals the
+// runner's download limit (maxDownload in internal/github), so that a
+// payload that is published can also be received.
+const MaxPayload = 64 << 20
 
 // Expect is what Open checks a payload against.
 type Expect struct {

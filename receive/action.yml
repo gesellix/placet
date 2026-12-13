@@ -12,6 +12,14 @@ inputs:
     description: How long to wait for a maintainer, as a Go duration (for example 15m).
     required: false
     default: 15m
+  interval:
+    description: >-
+      How often to look for the delivery during the first minute, as a Go
+      duration. Later the runner looks every 15 seconds, after 5 minutes
+      every 30, since every look is a request on the repository's shared
+      GITHUB_TOKEN rate limit.
+    required: false
+    default: 5s
   config-dir:
     description: >-
       The placet directory in the repository. The runner accepts only a
@@ -79,10 +87,11 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         DIR: ${{ steps.prepare.outputs.dir }}
         TIMEOUT: ${{ inputs.timeout }}
+        INTERVAL: ${{ inputs.interval }}
         # An environment variable, not a flag: older releases chosen with
         # "version" do not know it and ignore it.
         PLACET_CONFIG_DIR: ${{ inputs.config-dir }}
-      run: '"$RUNNER_TEMP/placet-bin/placet" receive wait --work-dir "$DIR" --timeout "$TIMEOUT"'
+      run: '"$RUNNER_TEMP/placet-bin/placet" receive wait --work-dir "$DIR" --timeout "$TIMEOUT" --interval "$INTERVAL"'
     - name: Confirm receipt
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

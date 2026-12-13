@@ -478,3 +478,16 @@ func TestArtifactNames(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSealRefusesPayloadsTheRunnerWouldRefuse(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, MaxPayload*3/4+1) // base64 in the JSON body makes it 4/3 as large
+	p := Payload{Binding: Binding{RunID: "1", RunAttempt: "1", CheckRunID: "2"}, Secrets: map[string][]byte{"big": big}}
+	_, err = Seal(p, id.Recipient().String(), 1, nil)
+	if err == nil || !strings.Contains(err.Error(), "deliver fewer or smaller secrets") {
+		t.Fatalf("got %v", err)
+	}
+}

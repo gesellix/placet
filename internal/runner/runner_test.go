@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrepareNeedsIDTokenPermission(t *testing.T) {
@@ -76,5 +77,21 @@ func TestBaseDirFallsBackToRunnerTemp(t *testing.T) {
 	env.ShmDir = shm
 	if dir, err := env.baseDir(); err != nil || dir != shm {
 		t.Fatalf("%q %v", dir, err)
+	}
+}
+
+func TestPollIntervalSlowsDown(t *testing.T) {
+	for _, tc := range []struct {
+		base, waited, want time.Duration
+	}{
+		{5 * time.Second, 0, 5 * time.Second},
+		{5 * time.Second, 59 * time.Second, 5 * time.Second},
+		{5 * time.Second, time.Minute, 15 * time.Second},
+		{5 * time.Second, 5 * time.Minute, 30 * time.Second},
+		{time.Minute, 10 * time.Minute, time.Minute},
+	} {
+		if got := pollInterval(tc.base, tc.waited); got != tc.want {
+			t.Errorf("pollInterval(%s, %s) = %s, want %s", tc.base, tc.waited, got, tc.want)
+		}
 	}
 }
