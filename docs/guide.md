@@ -41,7 +41,7 @@ verify <file> --repo gesellix/placet`). Or build from source with Go:
 
 ```sh
 go install github.com/gesellix/placet/cmd/placet@latest
-placet --version
+placet --version   # the module version, such as v0.3.0
 ```
 
 Placet needs no other tools. It talks to GitHub with your `gh` login
@@ -363,9 +363,9 @@ Since deliveries are signed (request, payload and acknowledgement format
 
 ## Command reference
 
-`placet <command> --help` shows the details. Every maintainer command
-accepts `--dir <path>`, the repository directory (default: the nearest
-directory with `.placet`).
+`placet <command> --help` shows the details. `init`, `maintainers`, `vault`
+and `deliver` accept `--dir <path>` after the command name, the repository
+directory (default: the nearest directory with `.placet`).
 
 | Command | What it does |
 |---|---|
@@ -374,19 +374,20 @@ directory with `.placet`).
 | `init [--login <login>]` | Create `.placet/` with you as the first maintainer (login from your gh login by default). |
 | `maintainers add <login> <age-key> [<signing-key>] [--replace]` | Add a maintainer, or change their keys, and re-encrypt the vault. |
 | `maintainers remove <login> [--yes]` | Remove a maintainer and re-encrypt the vault without them (asks first). Another maintainer must remove you. |
-| `maintainers list` | Show the maintainers and their keys. |
+| `maintainers list [--json]` | Show the maintainers and their keys; `--json` prints the full keys as `[{login, recipient, signing}]`. |
 | `maintainers check [--repo owner/name]` | Compare the list with the GitHub roles of each login. |
-| `vault add <name> [--file <path> \| --from <local vault>] [--replace]` | Sign and encrypt a secret into the repository vault (from stdin without `--file`). |
-| `vault list` | Names and where each secret comes from; nothing is decrypted. |
+| `vault add <name> [--file <path> \| --from <local vault>] [--replace]` | Sign and encrypt a secret into the repository vault (from stdin without `--file`; typed on a terminal, it is asked twice). |
+| `vault list [--json]` | Names and where each secret comes from; nothing is decrypted. `--json` prints `[{name, sources}]`, sources being `repository` or `local:<vault>`. |
 | `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
 | `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
+| `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |
 
-The `vault` commands take `--repo owner/name` to find your local vaults file
-when the checkout has no origin remote; `PLACET_VAULTS` names that file
-directly.
+`vault list`, `vault add` and `vault verify` take `--repo owner/name` to find
+your local vaults file when the checkout has no origin remote;
+`PLACET_VAULTS` names that file directly.
 
 placet exits with 0 on success, 2 for a mistake on the command line
 (unknown command or flag, wrong number of arguments), 130 when stopped

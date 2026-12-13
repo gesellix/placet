@@ -92,33 +92,12 @@ func newMaintainersCommand(env *Env) *cobra.Command {
 		Short: "List and change the maintainers who can decrypt the vault",
 	}
 	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "list",
-			Short: "List the maintainers",
-			Args:  cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				p, err := findProject(cmd, env)
-				if err != nil {
-					return err
-				}
-				l, err := p.maintainers()
-				if err != nil {
-					return err
-				}
-				for _, m := range l.Entries() {
-					sig := "no signing key"
-					if m.Signing != nil {
-						sig = "signing key " + shortKey(m.Signing.String())
-					}
-					fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s\n", m.Login, shortKey(m.Recipient.String()), sig)
-				}
-				return nil
-			},
-		},
+		newMaintainersListCommand(env),
 		newMaintainersAddCommand(env),
 		withYes(&cobra.Command{
-			Use:   "remove <login>",
-			Short: "Remove a maintainer and re-encrypt the vault without them",
+			Use:               "remove <login>",
+			ValidArgsFunction: completeLogins(env),
+			Short:             "Remove a maintainer and re-encrypt the vault without them",
 			Long: `Remove a maintainer and re-encrypt the vault without them.
 
 A removed maintainer may have kept copies of secrets they could decrypt
@@ -351,4 +330,76 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
 	return cmd
+}
+
+// listedMaintainer is one entry of maintainers list --json.
+type listedMaintainer struct {
+	Login     string `json:"login"`
+	Recipient string `json:"recipient"`
+	Signing   string `json:"signing,omitempty"`
+}
+
+func newMaintainersListCommand(env *Env) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "Show the maintainers and their keys",
+		Example: `  placet maintainers list
+  placet maintainers list --json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := findProject(cmd, env)
+			if err != nil {
+				return err
+			}
+			l, err := p.maintainers()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				list := []listedMaintainer{}
+				for _, m := range l.Entries() {
+					e := listedMaintainer{Login: m.Login, Recipient: m.Recipient.String()}
+					if m.Signing != nil {
+						e.Signing = m.Signing.String()
+					}
+					list = append(list, e)
+				}
+				return writeJSON(out, list)
+			}
+			for _, m := range l.Entries() {
+				sig := "no signing key"
+				if m.Signing != nil {
+					sig = "signing key " + shortKey(m.Signing.String())
+				}
+				fmt.Fprintf(out, "%s  %s  %s\n", m.Login, shortKey(m.Recipient.String()), sig)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print a JSON array of {login, recipient, signing} with the full keys")
+	return cmd
+}
+
+// completeLogins completes the logins in the maintainers list.
+func completeLogins(env *Env) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		p, err := findProject(cmd, env)
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		l, err := p.maintainers()
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		var logins []string
+		for _, m := range l.Entries() {
+			logins = append(logins, m.Login)
+		}
+		return logins, cobra.ShellCompDirectiveNoFileComp
+	}
 }

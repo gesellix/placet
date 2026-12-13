@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"runtime/debug"
 
 	"github.com/gesellix/placet/internal/cli"
 )
@@ -11,9 +12,21 @@ import (
 // version is set at release builds (tools/release) with -ldflags -X.
 var version = "dev"
 
+// buildVersion is the module version of a "go install ...@vX.Y.Z" build,
+// when the release build did not set one.
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
+}
+
 func main() {
 	env := &cli.Env{
-		Version:  version,
+		Version:  buildVersion(),
 		Stdin:    os.Stdin,
 		Stdout:   os.Stdout,
 		Stderr:   os.Stderr,
