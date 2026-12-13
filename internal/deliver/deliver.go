@@ -75,6 +75,7 @@ type deliverer struct {
 	Deps
 	opts     Options
 	identity age.Identity
+	skipped  map[int64]bool // request artifacts that did not parse
 }
 
 func (d *deliverer) logf(format string, args ...any) {
@@ -118,7 +119,7 @@ func (d *deliverer) confirm(question string) error {
 
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
-	d := &deliverer{Deps: deps, opts: opts}
+	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}}
 	if d.Commands != nil {
 		defer d.Commands.Close()
 	}
@@ -133,14 +134,33 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	}
 	requests, err := d.waitForRequests(ctx, run)
 	if err != nil {
-		return err
+		return stopped(err, "nothing was delivered")
 	}
+	// Each job (matrix leg) on its own: one that fails or is declined does
+	// not keep the others from their secrets.
+	var errs []error
 	for _, req := range requests {
 		if err := d.deliverOne(ctx, run, req); err != nil {
-			return fmt.Errorf("check run %s: %w", req.checkRunID, err)
+			err = fmt.Errorf("check run %s: %w", req.checkRunID, stopped(err, "the payload ref was removed"))
+			if len(requests) > 1 {
+				d.logf("%v", err)
+			}
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// stopped turns a cancellation by Ctrl-C into a message that says what
+// state was left behind.
+func stopped(err error, state string) error {
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("stopped (Ctrl-C), %s", state)
+	}
+	return err
 }
 
 func (d *deliverer) pickRun() (*github.Run, error) {
@@ -194,7 +214,7 @@ func (d *deliverer) approve(run *github.Run) error {
 	}
 	for _, p := range pending {
 		if !p.CanApprove {
-			d.logf("The run waits for approval of environment %s, which you cannot give.", p.EnvironmentName)
+			d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
 			continue
 		}
 		if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
@@ -230,8 +250,18 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 			return reqs, nil
 		}
 		if !announced {
-			d.logf("Waiting for the run to ask for secrets...")
+			d.logf("Waiting up to %s for the run to ask for secrets (Ctrl-C to stop)...", d.opts.Timeout)
 			announced = true
+		}
+		if err := d.checkStillRunning(poll, func() error {
+			r, err := d.GitHub.Run(run.ID)
+			if err == nil && !r.Active() {
+				err = fmt.Errorf("run %d ended (%s) without asking for secrets", run.ID, r.Status)
+				return errFinal{err}
+			}
+			return err
+		}); err != nil {
+			return nil, err
 		}
 		if d.now().After(deadline) {
 			return nil, poll.timeout(fmt.Errorf("the run asked for no secrets within %s", d.opts.Timeout))
@@ -248,6 +278,31 @@ type poller struct {
 	d       *deliverer
 	backoff github.Backoff
 	lastErr error
+	rounds  int
+}
+
+// statusEvery is how many polling rounds pass between checks that the run
+// or job is still going.
+const statusEvery = 5
+
+// errFinal marks a status check result that ends the wait.
+type errFinal struct{ error }
+
+func (e errFinal) Unwrap() error { return e.error }
+
+// checkStillRunning runs check every statusEvery rounds. It returns the
+// error of a check that found the run or job ended; API errors are left to
+// the next round.
+func (d *deliverer) checkStillRunning(p *poller, check func() error) error {
+	p.rounds++
+	if p.rounds%statusEvery != 0 {
+		return nil
+	}
+	var final errFinal
+	if err := check(); errors.As(err, &final) {
+		return final.error
+	}
+	return nil
 }
 
 func (d *deliverer) poller() *poller {
@@ -303,7 +358,13 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		}
 		req, err := delivery.ParseRequest(data)
 		if err != nil {
-			return nil, fmt.Errorf("artifact %s: %w", a.Name, err)
+			// Any job of the run can upload an artifact by this name; one
+			// that does not parse must not keep the others from delivery.
+			if !d.skipped[a.ID] {
+				d.logf("Ignoring artifact %s: %v", a.Name, err)
+				d.skipped[a.ID] = true
+			}
+			continue
 		}
 		out = append(out, pending{checkRunID: id, req: req})
 	}
@@ -335,7 +396,7 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	if claims.RefProtected == "true" {
 		protected = "protected"
 	}
-	d.logf("\nVerified: the key belongs to job %q of run %s attempt %s (profile [%s]).", job.Name, claims.RunID, claims.RunAttempt, profile.Name)
+	d.logf("\nVerified: the key belongs to job %q (check run %s) of run %s attempt %s (profile [%s]).", job.Name, claims.CheckRunID, claims.RunID, claims.RunAttempt, profile.Name)
 	d.logf("  workflow  %s at %s", claims.WorkflowRef, claims.WorkflowSHA)
 	d.logf("  ref       %s (%s, %s), event %s, by %s", claims.Ref, claims.RefType, protected, claims.EventName, claims.Actor)
 	d.logf("  env       %s", claims.Environment)
@@ -390,7 +451,7 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	if err != nil {
 		return err
 	}
-	return d.publish(ctx, run, payload.Binding, payload.Nonce, sealed)
+	return d.publish(ctx, run, job, payload.Binding, payload.Nonce, sealed)
 }
 
 // checkRequest verifies the token, finds the job it belongs to through the
@@ -522,14 +583,14 @@ func (d *deliverer) secret(ctx context.Context, name string, local *localvault.E
 
 // publish writes the payload ref, waits for the acknowledgement, and deletes
 // the ref in every case.
-func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Binding, nonce string, sealed []byte) (err error) {
+func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Job, b delivery.Binding, nonce string, sealed []byte) (err error) {
 	sha, err := d.GitHub.CreateBlob(sealed)
 	if err != nil {
 		return fmt.Errorf("upload the payload: %w", err)
 	}
 	ref := delivery.PayloadRef(b)
-	if err := d.GitHub.CreateRef(ref, sha); err != nil {
-		return fmt.Errorf("publish refs/%s (left over from an earlier attempt? delete it and retry): %w", ref, err)
+	if err := d.createRef(ref, sha); err != nil {
+		return err
 	}
 	defer func() {
 		if delErr := d.GitHub.DeleteRef(ref); delErr != nil {
@@ -539,7 +600,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Bin
 			}
 		}
 	}()
-	d.logf("Published the encrypted payload, waiting for the run to confirm...")
+	d.logf("Published the encrypted payload, waiting up to %s for job %q to confirm (Ctrl-C to stop)...", d.opts.Timeout, job.Name)
 
 	deadline := d.now().Add(d.opts.Timeout)
 	rejected := map[int64]bool{}
@@ -551,16 +612,50 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Bin
 			return err
 		}
 		if ack {
-			d.logf("Delivered: the run confirmed receipt.")
+			d.logf("Delivered: job %q (check run %s) confirmed receipt.", job.Name, b.CheckRunID)
 			return nil
 		}
+		if err := d.checkStillRunning(poll, func() error {
+			j, err := d.GitHub.Job(job.ID)
+			if err == nil && j.Status != "in_progress" {
+				return errFinal{fmt.Errorf("job %q is %s and did not confirm receipt; see its receive step's log", job.Name, j.Status)}
+			}
+			return err
+		}); err != nil {
+			return err
+		}
 		if d.now().After(deadline) {
-			return poll.timeout(fmt.Errorf("the run did not confirm within %s", d.opts.Timeout))
+			return poll.timeout(fmt.Errorf("the run did not confirm within %s (if the receive step got the secrets but could not upload its acknowledgement, its log says so)", d.opts.Timeout))
 		}
 		if err := d.sleep(ctx, wait); err != nil {
 			return err
 		}
 	}
+}
+
+// createRef publishes the payload ref. The ref name follows from the job,
+// so one that exists is left over from an interrupted delivery, or belongs
+// to another delivery in progress, or was planted (the runner refuses
+// payloads no maintainer signed): deliver offers to replace it.
+func (d *deliverer) createRef(ref, sha string) error {
+	err := d.GitHub.CreateRef(ref, sha)
+	if err == nil {
+		return nil
+	}
+	if !github.RefExists(err) {
+		return fmt.Errorf("publish refs/%s: %w", ref, err)
+	}
+	if err := d.confirm(fmt.Sprintf("refs/%s exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?", ref)); err != nil {
+		return err
+	}
+	if err := d.GitHub.DeleteRef(ref); err != nil {
+		return fmt.Errorf("delete the old refs/%s: %w", ref, err)
+	}
+	if err := d.GitHub.CreateRef(ref, sha); err != nil {
+		return fmt.Errorf("publish refs/%s: %w", ref, err)
+	}
+	d.logf("Replaced the old refs/%s.", ref)
+	return nil
 }
 
 // findAck looks for the job's acknowledgement. Artifacts that do not fit

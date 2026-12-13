@@ -301,8 +301,9 @@ your signing key is in `.placet/maintainers` at the commit the run started
 from (see the [security model](security.md#what-the-runner-checks-before-using-a-payload)).
 If the job runs an older `receive` action, deliver warns that it cannot
 check the signature; update the action's pin. Matrix legs that have
-asked for secrets by then are delivered one after another; run deliver again
-for legs that ask later.
+asked for secrets by then are delivered one after another (a leg that is
+refused or declined does not stop the others); run deliver again for legs
+that ask later. deliver stops waiting early when the run or job ends.
 
 deliver writes to the repository with your GitHub login: it creates and
 deletes a ref under `refs/placet/` that holds only the encrypted payload,

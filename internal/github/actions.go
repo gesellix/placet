@@ -300,6 +300,13 @@ func (c *Client) CreateRef(repo Repo, ref, sha string) error {
 	return c.rest.Post(repoPath(repo, "git/refs"), bytes.NewReader(body), nil)
 }
 
+// RefExists reports whether CreateRef failed because the ref exists.
+func RefExists(err error) bool {
+	var httpErr *api.HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusUnprocessableEntity &&
+		strings.Contains(strings.ToLower(httpErr.Message), "already exists")
+}
+
 // DeleteRef deletes ref (without "refs/").
 func (c *Client) DeleteRef(repo Repo, ref string) error {
 	return c.rest.Delete(repoPath(repo, "git/refs/%s", ref), nil)

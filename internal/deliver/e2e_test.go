@@ -175,7 +175,7 @@ func (f *fakeGitHub) CreateRef(ref, sha string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.refs[ref]; ok {
-		return errors.New("reference already exists")
+		return &api.HTTPError{StatusCode: http.StatusUnprocessableEntity, Message: "Reference already exists", Headers: http.Header{}}
 	}
 	f.refs[ref] = sha
 	f.refsEver = append(f.refsEver, ref)
@@ -1072,5 +1072,170 @@ func TestRunnerTimeoutNamesLastError(t *testing.T) {
 	_, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 50*time.Millisecond))
 	if err == nil || !strings.Contains(err.Error(), "no delivery within 50ms (last error: HTTP 502") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// receiveInBackground plays the runner side of one prepared job and
+// returns a function that waits for it.
+func (s *setup) receiveInBackground(t *testing.T, prep *runner.PrepareResult) func() error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		res, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
+		if err == nil {
+			ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
+			s.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
+		}
+		done <- err
+	}()
+	return func() error { return <-done }
+}
+
+// A payload ref left over from an interrupted delivery is replaced after
+// asking.
+func TestDeliverReplacesStaleRef(t *testing.T) {
+	s := newSetup(t)
+	stale, _ := s.gh.CreateBlob([]byte("left over"))
+	if err := s.gh.CreateRef("placet/100-1-555", stale); err != nil {
+		t.Fatal(err)
+	}
+	prep := s.prepare(t, "keystore")
+	deps := s.deps(t)
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) { asked = append(asked, q); return true, nil }
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	// The runner would read the stale ref first and refuse it; start it
+	// once the ref has been replaced.
+	errc := make(chan error, 1)
+	go func() { errc <- deliver.Deliver(context.Background(), deps, opts) }()
+	for {
+		s.gh.mu.Lock()
+		sha := s.gh.refs["placet/100-1-555"]
+		s.gh.mu.Unlock()
+		if sha != "" && sha != stale {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitDone := s.receiveInBackground(t, prep)
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if err := waitDone(); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || !strings.Contains(asked[1], "exists already") || !strings.Contains(out.String(), "Replaced the old refs/placet/100-1-555") {
+		t.Fatalf("asked %q\n%s", asked, out.String())
+	}
+}
+
+func TestDeliverKeepsStaleRefWhenDeclined(t *testing.T) {
+	s := newSetup(t)
+	stale, _ := s.gh.CreateBlob([]byte("left over"))
+	_ = s.gh.CreateRef("placet/100-1-555", stale)
+	s.prepare(t, "keystore")
+	deps := s.deps(t)
+	deps.Confirm = func(q string) (bool, error) { return !strings.Contains(q, "exists already"), nil }
+	err := deliver.Deliver(context.Background(), deps, opts)
+	if err == nil || !strings.Contains(err.Error(), "nothing was delivered") {
+		t.Fatalf("got %v", err)
+	}
+	if s.gh.refs["placet/100-1-555"] != stale {
+		t.Fatal("replaced the ref after a no")
+	}
+}
+
+// One refused matrix leg does not keep the other from its secrets.
+func TestDeliverOtherLegsAfterAFailure(t *testing.T) {
+	s := newSetup(t)
+	var err error
+	s.set, err = profiles.Parse(strings.NewReader(strings.Replace(deliveryFile, "job:         sign", "job:         sign (arm64)", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.gh.jobs = map[int64]github.Job{
+		601: {ID: 601, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "sign (amd64)"}, // no profile
+		602: {ID: 602, RunID: 100, RunAttempt: 1, Status: "in_progress", Name: "sign (arm64)"},
+	}
+	s.iss.setCheckRun("601")
+	s.prepare(t, "keystore")
+	s.iss.setCheckRun("602")
+	prep := s.prepare(t, "keystore")
+	done := s.receiveInBackground(t, prep)
+	err = deliver.Deliver(context.Background(), s.deps(t), opts)
+	if err == nil || !strings.Contains(err.Error(), `check run 601: no profile in .placet/delivery for job "sign (amd64)"`) {
+		t.Fatalf("got %v", err)
+	}
+	if err := done(); err != nil {
+		t.Fatalf("the valid leg was not served: %v", err)
+	}
+}
+
+// deliver stops waiting when the job it delivered to has ended.
+func TestDeliverStopsWhenJobEnds(t *testing.T) {
+	s := newSetup(t)
+	s.prepare(t, "keystore")
+	go func() {
+		for len(s.refsEver()) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		s.gh.mu.Lock()
+		j := s.gh.jobs[555]
+		j.Status = "completed"
+		s.gh.jobs[555] = j
+		s.gh.mu.Unlock()
+	}()
+	err := deliver.Deliver(context.Background(), s.deps(t), opts)
+	if err == nil || !strings.Contains(err.Error(), `job "sign" is completed and did not confirm receipt`) {
+		t.Fatalf("got %v", err)
+	}
+	if len(s.gh.refs) != 0 {
+		t.Fatal("payload ref left behind")
+	}
+}
+
+func TestDeliverStopsWhenRunEnds(t *testing.T) {
+	s := newSetup(t)
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		s.gh.mu.Lock()
+		s.gh.run.Status = "completed"
+		s.gh.mu.Unlock()
+	}()
+	d := s.deps(t)
+	err := deliver.Deliver(context.Background(), d, deliver.Options{RunID: 100, Timeout: 5 * time.Second, Interval: 10 * time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "run 100 ended (completed) without asking for secrets") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDeliverCancelSaysWhatWasLeft(t *testing.T) {
+	s := newSetup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
+	err := deliver.Deliver(ctx, s.deps(t), opts)
+	if err == nil || err.Error() != "stopped (Ctrl-C), nothing was delivered" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A request artifact that does not parse is skipped, not fatal.
+func TestDeliverSkipsUnparsableRequest(t *testing.T) {
+	s := newSetup(t)
+	s.gh.upload(delivery.RequestArtifact("999"), map[string][]byte{delivery.RequestFile: []byte("garbage")})
+	prep := s.prepare(t, "keystore")
+	done := s.receiveInBackground(t, prep)
+	deps := s.deps(t)
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Ignoring artifact placet-request-999") {
+		t.Fatalf("%s", out.String())
 	}
 }
