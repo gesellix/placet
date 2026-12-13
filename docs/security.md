@@ -53,6 +53,35 @@ For each request, `placet deliver`:
 The payload is encrypted to the job's ephemeral key and bound to the run,
 attempt and job, so it cannot be replayed into another job.
 
+## What the runner checks before using a payload
+
+Anyone can encrypt to the job's ephemeral key: it is in the request
+artifact, next to the run, attempt and job the payload must name. So the
+payload carries a hybrid signature (Ed25519 + ML-DSA-65) of the delivering
+maintainer, inside the encryption, and `receive` accepts it only if:
+
+1. the signer is in `.placet/maintainers` **at the run's own commit**
+   (`GITHUB_SHA`, read through the API with the job's `contents: read`; set
+   the action's `config-dir` if `.placet` is elsewhere) and has a signing
+   key there, and the signature verifies;
+2. it is made for this repository, this job's key, and this run, attempt
+   and job;
+3. it holds exactly the secrets the job asked for.
+
+Unsigned payloads are refused, so someone who can create refs in the
+repository (a collaborator with write access, or another job with
+`contents: write`) cannot hand the release job values of their choice. The
+runner writes nothing before these checks pass. Its log names the
+maintainer who delivered.
+
+The acknowledgement echoes a random value from inside the payload, so an
+acknowledgement that another job of the run uploads under the same name is
+ignored.
+
+A job that runs an older `receive` action (before the payload was signed)
+still receives its secrets, unsigned, and deliver warns about it. Update
+the pinned `receive` action to get the check.
+
 ## Local vaults
 
 A maintainer can configure local vaults (see the
@@ -107,6 +136,18 @@ The two kinds are protected differently:
   list changes are authenticated, protect `.placet/` with CODEOWNERS and
   required reviews, compare keys with new maintainers over a second channel,
   and run `placet maintainers check`.
+- **The maintainer list is read at the run's commit.** A delivery is
+  signed by whoever is a maintainer in `.placet/maintainers` of the commit
+  the run started from. Someone who could change that file on a protected
+  release ref could add their own key; this is the same limitation as above,
+  and why protected refs are required by default.
+- **The job's OIDC token is readable** by everyone who can read the run's
+  artifacts (for a public repository: anyone signed in), for the token's
+  lifetime of a few minutes. Its audience is bound to the job's ephemeral
+  key (`placet:<sha256 of the recipient>`), so services that check the
+  audience do not accept it; one that skips that check would.
+- **Text secrets with bytes that are not valid UTF-8 are not masked**, like
+  binary secrets.
 - **Every step of the receiving job can read the secrets**, including build
   scripts and third-party actions. That is the same exposure as GitHub
   secrets today; the gain is that the secrets are absent at all other times

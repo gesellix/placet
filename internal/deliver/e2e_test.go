@@ -49,6 +49,7 @@ type fakeGitHub struct {
 	pending   []github.PendingDeployment
 	approved  []int64
 	jobs      map[int64]github.Job
+	files     map[string][]byte // "<commit>:<path>"
 }
 
 type fakeArtifact struct {
@@ -169,6 +170,15 @@ func (f *fakeGitHub) DeleteRef(ref string) error {
 	delete(f.refs, ref)
 	return nil
 }
+func (f *fakeGitHub) FileAt(path, ref string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.files[ref+":"+path]
+	if !ok {
+		return nil, github.ErrNotFound
+	}
+	return b, nil
+}
 func (f *fakeGitHub) RefBlob(ref string) ([]byte, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -217,6 +227,7 @@ func newIssuer(t *testing.T) *issuer {
 			"workflow_ref":     "o/r/.github/workflows/release.yml@refs/tags/v1.2.3",
 			"job_workflow_ref": "o/r/.github/workflows/release.yml@refs/tags/v1.2.3",
 			"workflow_sha":     "abc", "actor": "alice", "event_name": "push",
+			"repository": "o/r",
 		}
 	}
 	return i
@@ -276,6 +287,7 @@ type setup struct {
 	iss      *issuer
 	vault    *vault.Vault
 	identity *age.HybridIdentity
+	signer   vault.Signer
 	maint    *maintainers.List
 	set      *profiles.Set
 	renv     *runner.Env
@@ -301,6 +313,10 @@ func newSetup(t *testing.T) *setup {
 		t.Fatal(err)
 	}
 	signer := vault.Signer{Login: "alice", Key: sk}
+	s.signer = signer
+	// The runner checks the payload's signature against the maintainers
+	// list of the run's commit.
+	s.gh.files = map[string][]byte{"abc:.placet/maintainers": s.maint.Marshal()}
 	if err := s.vault.Put("keystore", []byte{0x00, 0x01, 0xfe}, rcpts, signer); err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +335,8 @@ func newSetup(t *testing.T) *setup {
 		"GITHUB_JOB":                     "sign",
 		"GITHUB_RUN_ID":                  "100",
 		"GITHUB_RUN_ATTEMPT":             "1",
+		"GITHUB_REPOSITORY":              "o/r",
+		"GITHUB_SHA":                     "abc",
 		"ACTIONS_ID_TOKEN_REQUEST_URL":   srv.URL + "/token?api-version=2.0",
 		"ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-token",
 	}
@@ -330,6 +348,12 @@ func newSetup(t *testing.T) *setup {
 		ShmDir: t.TempDir(),
 	}
 	return s
+}
+
+func (s *setup) refsEver() []string {
+	s.gh.mu.Lock()
+	defer s.gh.mu.Unlock()
+	return append([]string(nil), s.gh.refsEver...)
 }
 
 type syncWriter struct {
@@ -351,6 +375,7 @@ func (s *setup) deps(t *testing.T) deliver.Deps {
 		Vault:       s.vault,
 		Maintainers: s.maint,
 		Identity:    func() (age.Identity, error) { return s.identity, nil },
+		Signer:      func() (vault.Signer, error) { return s.signer, nil },
 		KeySet:      func(context.Context) (oidc.KeySet, error) { return s.iss.keySet(t), nil },
 		Confirm:     func(string) (bool, error) { return true, nil },
 		Out:         &syncWriter{w: &bytes.Buffer{}},
@@ -358,6 +383,10 @@ func (s *setup) deps(t *testing.T) deliver.Deps {
 }
 
 var opts = deliver.Options{Timeout: 5 * time.Second, Interval: 10 * time.Millisecond}
+
+func wait(dir string, timeout time.Duration) runner.WaitOptions {
+	return runner.WaitOptions{Dir: dir, Timeout: timeout, Interval: 10 * time.Millisecond}
+}
 
 // prepare runs the first step of the composite action and plays
 // actions/upload-artifact.
@@ -385,7 +414,7 @@ func TestEndToEnd(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		waitRes, waitErr = runner.Wait(context.Background(), s.renv, prep.Dir, 5*time.Second, 10*time.Millisecond)
+		waitRes, waitErr = runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
 		if waitErr == nil {
 			ack, _ := os.ReadFile(filepath.Join(waitRes.AckDir, delivery.AckFile))
 			s.gh.upload(waitRes.Artifact, map[string][]byte{delivery.AckFile: ack})
@@ -591,26 +620,266 @@ func TestDeliverApprovesPendingDeployment(t *testing.T) {
 	}
 }
 
-func TestRunnerRejectsPayloadForAnotherRun(t *testing.T) {
-	s := newSetup(t)
-	prep := s.prepare(t, "keystore")
-	req, _ := os.ReadFile(filepath.Join(prep.RequestDir, delivery.RequestFile))
+// plant publishes a payload at the job's ref the way an attacker who can
+// create refs could, before any maintainer delivers.
+func (s *setup) plant(t *testing.T, prep *runner.PrepareResult, p delivery.Payload, format int, signer *vault.Signer) {
+	t.Helper()
+	req, err := os.ReadFile(filepath.Join(prep.RequestDir, delivery.RequestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
 	r, err := delivery.ParseRequest(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A payload bound to attempt 2, published at attempt 1's ref.
-	sealed, err := delivery.Seal(delivery.Payload{
-		Binding: delivery.Binding{RunID: "100", RunAttempt: "2", CheckRunID: "555"},
-		Secrets: map[string][]byte{"keystore": []byte("x")},
-	}, r.Recipient)
+	sealed, err := delivery.Seal(p, r.Recipient, format, signer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sha, _ := s.gh.CreateBlob(sealed)
-	_ = s.gh.CreateRef("placet/100-1-555", sha)
-	if _, err := runner.Wait(context.Background(), s.renv, prep.Dir, time.Second, 10*time.Millisecond); err == nil {
-		t.Fatal("accepted a payload for another attempt")
+	if err := s.gh.CreateRef("placet/100-1-555", sha); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The runner accepts only a payload a maintainer of the run's commit signed
+// for exactly this job; it writes nothing for any other.
+func TestRunnerRejectsPlantedPayload(t *testing.T) {
+	bind := delivery.Binding{RunID: "100", RunAttempt: "1", CheckRunID: "555"}
+	values := map[string][]byte{"keystore": []byte("attacker value")}
+	mallory := func(t *testing.T) *vault.Signer {
+		t.Helper()
+		k, err := signing.Generate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &vault.Signer{Login: "mallory", Key: k}
+	}
+	cases := map[string]struct {
+		plant func(t *testing.T, s *setup, prep *runner.PrepareResult)
+		want  string
+	}{
+		"unsigned (format 1)": {
+			plant: func(t *testing.T, s *setup, prep *runner.PrepareResult) {
+				t.Helper()
+				s.plant(t, prep, delivery.Payload{Binding: bind, Secrets: values}, 1, nil)
+			},
+			want: "unsigned",
+		},
+		"signed by someone who is not a maintainer": {
+			plant: func(t *testing.T, s *setup, prep *runner.PrepareResult) {
+				t.Helper()
+				s.plant(t, prep, delivery.Payload{Binding: bind, Secrets: values, Repository: "o/r", Nonce: "n"}, 2, mallory(t))
+			},
+			want: "signed by mallory, who is not a maintainer",
+		},
+		"a maintainer's login with another key": {
+			plant: func(t *testing.T, s *setup, prep *runner.PrepareResult) {
+				t.Helper()
+				m := mallory(t)
+				m.Login = "alice"
+				s.plant(t, prep, delivery.Payload{Binding: bind, Secrets: values, Repository: "o/r", Nonce: "n"}, 2, m)
+			},
+			want: "does not verify",
+		},
+		"signed for another attempt": {
+			plant: func(t *testing.T, s *setup, prep *runner.PrepareResult) {
+				t.Helper()
+				other := bind
+				other.RunAttempt = "2"
+				s.plant(t, prep, delivery.Payload{Binding: other, Secrets: values, Repository: "o/r", Nonce: "n"}, 2, &s.signer)
+			},
+			want: "the payload is for run 100 attempt 2",
+		},
+		"signed for another repository": {
+			plant: func(t *testing.T, s *setup, prep *runner.PrepareResult) {
+				t.Helper()
+				s.plant(t, prep, delivery.Payload{Binding: bind, Secrets: values, Repository: "o/other", Nonce: "n"}, 2, &s.signer)
+			},
+			want: "for repository",
+		},
+		"other secrets than requested": {
+			plant: func(t *testing.T, s *setup, prep *runner.PrepareResult) {
+				t.Helper()
+				s.plant(t, prep, delivery.Payload{Binding: bind, Secrets: map[string][]byte{"keystore": []byte("x"), "other": []byte("y")},
+					Repository: "o/r", Nonce: "n"}, 2, &s.signer)
+			},
+			want: "the payload holds [keystore other], the request asked for [keystore]",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			prep := s.prepare(t, "keystore")
+			tc.plant(t, s, prep)
+			_, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, time.Second))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error about %q", err, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(prep.Dir, "secrets")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("wrote secrets from a rejected payload")
+			}
+			if _, err := os.Stat(filepath.Join(prep.Dir, "ack")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("acknowledged a rejected payload")
+			}
+		})
+	}
+}
+
+func TestRunnerNeedsMaintainersAtItsCommit(t *testing.T) {
+	s := newSetup(t)
+	s.gh.files = nil
+	prep := s.prepare(t, "keystore")
+	_, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, time.Second))
+	if err == nil || !strings.Contains(err.Error(), "no .placet/maintainers at commit abc") {
+		t.Fatalf("got %v", err)
+	}
+
+	s.gh.files = map[string][]byte{"abc:config/placet/maintainers": s.maint.Marshal()}
+	o := wait(prep.Dir, time.Second)
+	o.ConfigDir = "../outside"
+	if _, err := runner.Wait(context.Background(), s.renv, o); err == nil || !strings.Contains(err.Error(), "inside the repository") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The runner reads the maintainers list from another directory if told so.
+func TestRunnerConfigDir(t *testing.T) {
+	s := newSetup(t)
+	s.gh.files = map[string][]byte{"abc:config/placet/maintainers": s.maint.Marshal()}
+	prep := s.prepare(t, "keystore")
+	var wg sync.WaitGroup
+	var waitErr error
+	wg.Add(1)
+	// The receive action passes config-dir in the environment.
+	getenv := s.renv.Getenv
+	s.renv.Getenv = func(k string) string {
+		if k == runner.EnvConfigDir {
+			return "config/placet/"
+		}
+		return getenv(k)
+	}
+	go func() {
+		defer wg.Done()
+		res, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
+		waitErr = err
+		if err == nil {
+			ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
+			s.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
+		}
+	}()
+	if err := deliver.Deliver(context.Background(), s.deps(t), opts); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+}
+
+// An acknowledgement another job uploads under the runner's artifact name
+// carries no nonce and is ignored; the delivery waits for the real one.
+func TestDeliverIgnoresForgedAck(t *testing.T) {
+	s := newSetup(t)
+	prep := s.prepare(t, "keystore")
+	forged, _ := json.Marshal(delivery.Ack{Format: 2, Binding: delivery.Binding{RunID: "100", RunAttempt: "1", CheckRunID: "555"}, Nonce: "guess"})
+
+	deps := s.deps(t)
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	var wg sync.WaitGroup
+	var waitErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		// Wait until the payload is published, then upload the forged
+		// acknowledgement first and the real one after it.
+		for len(s.refsEver()) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		s.gh.upload(delivery.AckArtifact("555"), map[string][]byte{delivery.AckFile: forged})
+		res, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
+		waitErr = err
+		if err == nil {
+			time.Sleep(50 * time.Millisecond)
+			ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
+			s.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
+		}
+	}()
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+	if !strings.Contains(out.String(), "Ignoring acknowledgement artifact") {
+		t.Fatalf("forged acknowledgement not reported:\n%s", out.String())
+	}
+}
+
+// A job pinned to an older receive action sends request format 1. It still
+// gets its secrets, unsigned (it could not check a signature), and the
+// maintainer is warned.
+func TestDeliverToOlderRunner(t *testing.T) {
+	s := newSetup(t)
+	prep := s.prepare(t, "keystore")
+	body, _ := os.ReadFile(filepath.Join(prep.RequestDir, delivery.RequestFile))
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	req["format"] = 1
+	v1, _ := json.Marshal(req)
+	s.gh.mu.Lock()
+	s.gh.artifacts[0].files[delivery.RequestFile] = v1
+	s.gh.mu.Unlock()
+	id, err := os.ReadFile(filepath.Join(prep.Dir, "identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runnerKey, err := age.ParseHybridIdentity(strings.TrimSpace(string(id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deps := s.deps(t)
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	signed := false
+	deps.Signer = func() (vault.Signer, error) { signed = true; return s.signer, nil }
+	bind := delivery.Binding{RunID: "100", RunAttempt: "1", CheckRunID: "555"}
+	var wg sync.WaitGroup
+	var got *delivery.Payload
+	var openErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		// The older runner: read the ref, open without a signature check,
+		// acknowledge in format 1.
+		for {
+			data, found, _ := s.gh.RefBlob("placet/100-1-555")
+			if found {
+				got, openErr = delivery.Open(data, runnerKey, delivery.Expect{Binding: bind})
+				ack, _ := json.Marshal(delivery.Ack{Format: 1, Binding: bind})
+				s.gh.upload(delivery.AckArtifact("555"), map[string][]byte{delivery.AckFile: ack})
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	if !bytes.Equal(got.Secrets["keystore"], []byte{0x00, 0x01, 0xfe}) || signed {
+		t.Fatalf("payload %v, signed %v", got.Names(), signed)
+	}
+	if !strings.Contains(out.String(), "older receive action (request format 1)") {
+		t.Fatalf("no warning:\n%s", out.String())
 	}
 }
 
@@ -657,7 +926,7 @@ func TestDeliverMatrixLegs(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res, err := runner.Wait(context.Background(), s.renv, prep.Dir, 5*time.Second, 10*time.Millisecond)
+			res, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
 			errs[i] = err
 			if err == nil {
 				dirs[i] = res.SecretsDir
@@ -694,7 +963,13 @@ func TestDeliverRefusesUnsignedSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	prep := s.prepare(t, "keystore")
-	go func() { _, _ = runner.Wait(context.Background(), s.renv, prep.Dir, 2*time.Second, 10*time.Millisecond) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = runner.Wait(ctx, s.renv, wait(prep.Dir, 2*time.Second))
+	}()
+	defer func() { cancel(); <-done }()
 	err := deliver.Deliver(context.Background(), s.deps(t), opts)
 	if err == nil || !strings.Contains(err.Error(), "not a maintainer") {
 		t.Fatalf("got %v", err)

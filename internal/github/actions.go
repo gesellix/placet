@@ -302,3 +302,44 @@ func (c *Client) RefBlob(repo Repo, ref string) (data []byte, found bool, err er
 	}
 	return data, true, nil
 }
+
+// ErrNotFound is returned by FileAt for a file that does not exist at the
+// given commit.
+var ErrNotFound = errors.New("not found")
+
+// maxFile bounds a file read through the contents API, which answers with
+// the content inline only up to 1 MiB.
+const maxFile = 1 << 20
+
+// FileAt returns the content of a file (a slash-separated path from the
+// repository root) at a commit, branch or tag.
+func (c *Client) FileAt(repo Repo, path, ref string) ([]byte, error) {
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	var r struct {
+		Type     string `json:"type"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+		Size     int64  `json:"size"`
+	}
+	if err := c.rest.Get(repoPath(repo, "contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), &r); err != nil {
+		var httpErr *api.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("read %s at %s: %w", path, ref, err)
+	}
+	if r.Type != "file" {
+		return nil, fmt.Errorf("%s at %s is a %s, not a file", path, ref, r.Type)
+	}
+	if r.Size > maxFile || r.Encoding != "base64" {
+		return nil, fmt.Errorf("%s at %s is too large (%d bytes)", path, ref, r.Size)
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(r.Content, "\n", ""))
+	if err != nil {
+		return nil, fmt.Errorf("%s at %s: %w", path, ref, err)
+	}
+	return data, nil
+}

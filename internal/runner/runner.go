@@ -6,6 +6,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -23,6 +25,8 @@ import (
 	"filippo.io/age"
 
 	"github.com/gesellix/placet/internal/delivery"
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/vault"
 )
@@ -36,6 +40,9 @@ const (
 // GitHub is the part of the GitHub API the runner needs.
 type GitHub interface {
 	RefBlob(ref string) (data []byte, found bool, err error)
+	// FileAt returns a file at a commit; github.ErrNotFound if it is
+	// missing.
+	FileAt(path, ref string) ([]byte, error)
 }
 
 // Env carries the runner's environment, replaceable in tests.
@@ -134,7 +141,7 @@ func Prepare(ctx context.Context, env *Env, secrets []string) (*PrepareResult, e
 	}
 
 	req := delivery.Request{
-		Format:    delivery.FormatVersion,
+		Format:    delivery.RequestFormat,
 		Recipient: recipient,
 		IDToken:   token,
 		Secrets:   secrets,
@@ -218,28 +225,37 @@ type WaitResult struct {
 	SecretsDir string
 	AckDir     string
 	Artifact   string
+	Signer     string // the maintainer who signed the payload
 }
 
-// Wait polls for the payload ref, checks and decrypts the payload, masks the
-// values, writes each secret to <dir>/secrets/<name> and the
-// acknowledgement for upload.
-func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Duration) (*WaitResult, error) {
+// WaitOptions control Wait.
+type WaitOptions struct {
+	Dir      string // the work directory from Prepare
+	Timeout  time.Duration
+	Interval time.Duration
+	// ConfigDir is the placet directory in the repository, relative to its
+	// root; empty means $PLACET_CONFIG_DIR, or else ".placet". The payload's
+	// signature is checked against <ConfigDir>/maintainers at the run's
+	// commit (GITHUB_SHA).
+	ConfigDir string
+}
+
+// DefaultConfigDir is the placet directory in a repository.
+const DefaultConfigDir = ".placet"
+
+// EnvConfigDir sets the placet directory for Wait when the flag is not
+// given; the receive action uses it.
+const EnvConfigDir = "PLACET_CONFIG_DIR"
+
+// Wait polls for the payload ref, checks the maintainer's signature,
+// decrypts the payload, masks the values, writes each secret to
+// <dir>/secrets/<name> and the acknowledgement for upload.
+func Wait(ctx context.Context, env *Env, o WaitOptions) (*WaitResult, error) {
+	dir := o.Dir
 	if err := checkWorkDir(dir); err != nil {
 		return nil, err
 	}
-	idText, err := os.ReadFile(filepath.Join(dir, identityFile))
-	if err != nil {
-		return nil, fmt.Errorf("read the ephemeral key (was prepare run?): %w", err)
-	}
-	id, err := age.ParseHybridIdentity(strings.TrimSpace(string(idText)))
-	if err != nil {
-		return nil, err
-	}
-	reqBody, err := os.ReadFile(filepath.Join(dir, "request", delivery.RequestFile))
-	if err != nil {
-		return nil, err
-	}
-	req, err := delivery.ParseRequest(reqBody)
+	id, req, err := readRequest(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -251,30 +267,78 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 	if binding.RunID == "" || binding.RunAttempt == "" {
 		return nil, errors.New("GITHUB_RUN_ID or GITHUB_RUN_ATTEMPT is not set")
 	}
+	repo, sha := env.Getenv("GITHUB_REPOSITORY"), env.Getenv("GITHUB_SHA")
+	if repo == "" || sha == "" {
+		return nil, errors.New("GITHUB_REPOSITORY or GITHUB_SHA is not set")
+	}
 
 	gh, err := env.GitHub()
 	if err != nil {
 		return nil, err
 	}
+	configDir := o.ConfigDir
+	if configDir == "" {
+		configDir = env.Getenv(EnvConfigDir)
+	}
+	list, err := loadMaintainers(gh, configDir, sha)
+	if err != nil {
+		return nil, err
+	}
 	ref := delivery.PayloadRef(binding)
-	env.logf("Waiting up to %s for a maintainer to run: placet deliver --run %s", timeout, binding.RunID)
-	ciphertext, err := pollRef(ctx, env, gh, ref, timeout, interval)
+	env.logf("Waiting up to %s for a maintainer to run: placet deliver --run %s", o.Timeout, binding.RunID)
+	ciphertext, err := pollRef(ctx, env, gh, ref, o.Timeout, o.Interval)
 	if err != nil {
 		return nil, err
 	}
 
-	payload, err := delivery.Open(ciphertext, id, binding)
+	payload, err := delivery.Open(ciphertext, id, delivery.Expect{
+		Binding:     binding,
+		Maintainers: list,
+		Repository:  repo,
+		Recipient:   req.Recipient,
+	})
 	if err != nil {
 		return nil, err
 	}
 	if err := sameNames(payload.Names(), req.Secrets); err != nil {
 		return nil, err
 	}
+	res, err := writeReceived(env, dir, binding, payload)
+	if err != nil {
+		return nil, err
+	}
+	env.logf("Received %s, delivered and signed by %s.", strings.Join(payload.Names(), ", "), payload.Signer)
+	return res, nil
+}
+
+// readRequest reads the ephemeral key and the request Prepare wrote.
+func readRequest(dir string) (*age.HybridIdentity, *delivery.Request, error) {
+	idText, err := os.ReadFile(filepath.Join(dir, identityFile))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the ephemeral key (was prepare run?): %w", err)
+	}
+	id, err := age.ParseHybridIdentity(strings.TrimSpace(string(idText)))
+	if err != nil {
+		return nil, nil, err
+	}
+	reqBody, err := os.ReadFile(filepath.Join(dir, "request", delivery.RequestFile))
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := delivery.ParseRequest(reqBody)
+	if err != nil {
+		return nil, nil, err
+	}
+	return id, req, nil
+}
+
+// writeReceived removes the ephemeral key, masks and writes the secrets,
+// and writes the acknowledgement.
+func writeReceived(env *Env, dir string, binding delivery.Binding, payload *delivery.Payload) (*WaitResult, error) {
 	// The key has done its job; the secrets go next to it.
 	if err := os.Remove(filepath.Join(dir, identityFile)); err != nil {
 		return nil, err
 	}
-
 	secretsDir := filepath.Join(dir, "secrets")
 	if err := os.Mkdir(secretsDir, 0o700); err != nil {
 		return nil, err
@@ -291,15 +355,39 @@ func Wait(ctx context.Context, env *Env, dir string, timeout, interval time.Dura
 	if err := os.Mkdir(ackDir, 0o700); err != nil {
 		return nil, err
 	}
-	ack, err := json.Marshal(delivery.Ack{Format: delivery.FormatVersion, Binding: binding})
+	ack, err := json.Marshal(delivery.Ack{Format: delivery.AckFormat, Binding: binding, Nonce: payload.Nonce})
 	if err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(ackDir, delivery.AckFile), ack, 0o600); err != nil {
 		return nil, err
 	}
-	env.logf("Received %s.", strings.Join(payload.Names(), ", "))
-	return &WaitResult{SecretsDir: secretsDir, AckDir: ackDir, Artifact: delivery.AckArtifact(binding.CheckRunID)}, nil
+	return &WaitResult{SecretsDir: secretsDir, AckDir: ackDir, Artifact: delivery.AckArtifact(binding.CheckRunID), Signer: payload.Signer}, nil
+}
+
+// loadMaintainers reads the maintainers list of the run's own commit, which
+// decides whose signature a payload may carry.
+func loadMaintainers(gh GitHub, configDir, sha string) (*maintainers.List, error) {
+	if configDir == "" {
+		configDir = DefaultConfigDir
+	}
+	clean := path.Clean(strings.ReplaceAll(configDir, "\\", "/"))
+	if !filepath.IsLocal(clean) || strings.HasPrefix(clean, "/") {
+		return nil, fmt.Errorf("the placet directory %q must be a path inside the repository", configDir)
+	}
+	file := path.Join(clean, "maintainers")
+	data, err := gh.FileAt(file, sha)
+	if errors.Is(err, github.ErrNotFound) {
+		return nil, fmt.Errorf("no %s at commit %s: the runner checks who signed the delivery against it (set config-dir if .placet is elsewhere)", file, sha)
+	}
+	if err != nil {
+		return nil, err
+	}
+	list, err := maintainers.Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s at commit %s: %w", file, sha, err)
+	}
+	return list, nil
 }
 
 func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, interval time.Duration) ([]byte, error) {

@@ -243,6 +243,10 @@ jobs:
   Text values are masked in the log, line by line; binary values cannot be
   masked, so never print a secret. Pass the directory to the steps that need
   it, not job-wide.
+- **The job checks who delivered.** It reads `.placet/maintainers` at the
+  run's commit through the API (`contents: read` is enough) and accepts only
+  a payload signed by a maintainer listed there. If your placet directory is
+  not `.placet` at the repository root, set the `config-dir` input.
 - **Keep the job small.** Every step in it can read the secrets. Install
   tools and dependencies before `receive`, and use as few third-party
   actions as possible after it.
@@ -275,10 +279,15 @@ Deliver these secrets to this job? [y/N]
 ```
 
 Check that this is the run you expect, then answer `y` and enter your
-passphrase. Commands of local vaults run only after that answer, with their
-own passphrase prompts if configured; when every secret comes from a local
-vault, your placet identity is not unlocked at all. deliver publishes the encrypted payload, waits for the job to
-confirm receipt, and removes the payload again. Matrix legs that have
+passphrase: it unlocks your identity, which decrypts secrets from the
+repository vault and signs the payload. Commands of local vaults run only
+after that answer, with their own passphrase prompts if configured. deliver
+publishes the encrypted, signed payload, waits for the job to confirm
+receipt, and removes the payload again. The job accepts the payload only if
+your signing key is in `.placet/maintainers` at the commit the run started
+from (see the [security model](security.md#what-the-runner-checks-before-using-a-payload)).
+If the job runs an older `receive` action, deliver warns that it cannot
+check the signature; update the action's pin. Matrix legs that have
 asked for secrets by then are delivered one after another; run deliver again
 for legs that ask later.
 

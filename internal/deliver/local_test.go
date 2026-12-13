@@ -18,6 +18,7 @@ import (
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
 	"github.com/gesellix/placet/internal/runner"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 func TestMain(m *testing.M) {
@@ -33,7 +34,8 @@ type localSetup struct {
 	exe, log string
 	asked    map[string]int
 	deps     deliver.Deps
-	unlocked int
+	unlocked int // the age identity, for secrets from the repository vault
+	signed   int // the signing key, for the payload
 	confirms []string
 	// atConfirm records the fake command calls and prompts when the
 	// maintainer was asked to confirm.
@@ -69,6 +71,7 @@ func newLocalSetup(t *testing.T, vaultsFile string, repoSecrets ...string) *loca
 		},
 	}
 	l.deps.Identity = func() (age.Identity, error) { l.unlocked++; return l.identity, nil }
+	l.deps.Signer = func() (vault.Signer, error) { l.signed++; return l.signer, nil }
 	l.deps.Confirm = func(q string) (bool, error) {
 		l.confirms = append(l.confirms, q)
 		l.callsAtConfirm = len(fakecmd.Calls(t, l.log))
@@ -92,7 +95,7 @@ func (l *localSetup) run(t *testing.T, secrets ...string) map[string][]byte {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		res, waitErr = runner.Wait(context.Background(), l.renv, prep.Dir, 5*time.Second, 10*time.Millisecond)
+		res, waitErr = runner.Wait(context.Background(), l.renv, wait(prep.Dir, 5*time.Second))
 		if waitErr == nil {
 			ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
 			l.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
@@ -127,14 +130,20 @@ type: command
 secret keystore-password: {exe} hex 70770070770a
 `
 
-func TestDeliverFromLocalVaultsDoesNotUnlockIdentity(t *testing.T) {
+// Secrets from local vaults need nothing from the repository vault; the
+// payload is still signed, with the signing key of the maintainer's
+// identity.
+func TestDeliverFromLocalVaultsDecryptsNothingFromTheRepository(t *testing.T) {
 	l := newLocalSetup(t, twoVaults)
 	got := l.run(t, "keystore", "keystore-password")
 	if string(got["keystore"]) != "binary" || !bytes.Equal(got["keystore-password"], []byte("pw\x00pw\n")) {
 		t.Fatalf("values %q", got)
 	}
 	if l.unlocked != 0 {
-		t.Fatal("the identity was unlocked although every secret is local")
+		t.Fatal("the repository vault was used although every secret is local")
+	}
+	if l.signed != 1 {
+		t.Fatalf("payload signed %d times", l.signed)
 	}
 	if len(l.asked) != 1 || l.asked["Password of pw-kdbx: "] != 1 {
 		t.Fatalf("prompts %v", l.asked)
@@ -162,8 +171,8 @@ func TestDeliverDeclinedRunsNothingLocal(t *testing.T) {
 	if err := deliver.Deliver(context.Background(), l.deps, opts); err == nil {
 		t.Fatal("delivered without confirmation")
 	}
-	if len(fakecmd.Calls(t, l.log)) != 0 || len(l.asked) != 0 || l.unlocked != 0 {
-		t.Fatalf("calls %v, prompts %v, unlocked %d", fakecmd.Calls(t, l.log), l.asked, l.unlocked)
+	if len(fakecmd.Calls(t, l.log)) != 0 || len(l.asked) != 0 || l.unlocked != 0 || l.signed != 0 {
+		t.Fatalf("calls %v, prompts %v, unlocked %d, signed %d", fakecmd.Calls(t, l.log), l.asked, l.unlocked, l.signed)
 	}
 }
 

@@ -50,6 +50,11 @@ var (
 	fixtureBind  = delivery.Binding{RunID: "48899800128", RunAttempt: "1", CheckRunID: "150387603668"}
 )
 
+const (
+	fixtureRepo  = "fixture-owner/fixture-repo"
+	fixtureNonce = "fixture-nonce-not-random"
+)
+
 // The profile file as written in format 1.
 const deliveryV1 = `format: 1
 
@@ -210,7 +215,7 @@ func generateV1(t *testing.T) {
 		sealed, err := delivery.Seal(delivery.Payload{
 			Binding: fixtureBind,
 			Secrets: map[string][]byte{"test-text": textSecret, "test-binary": binarySecret},
-		}, rcpt.String())
+		}, rcpt.String(), 1, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,6 +246,37 @@ func generateV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeMissing(t, td("maintainers", "2", "maintainers"), l.Marshal())
+
+	req, err := json.MarshalIndent(delivery.Request{
+		Format:    2,
+		Recipient: id.Age.Recipient().String(),
+		// Not a real token: the request format only carries it.
+		IDToken: "eyJhbGciOiJSUzI1NiJ9.eyJjaGVja19ydW5faWQiOiIxNTAzODc2MDM2NjgifQ.c2lnbmF0dXJl",
+		Secrets: []string{"test-text", "test-binary"},
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMissing(t, td("request", "2", delivery.RequestFile), req)
+
+	ack, err := json.Marshal(delivery.Ack{Format: 2, Binding: fixtureBind, Nonce: fixtureNonce})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMissing(t, td("ack", "2", delivery.AckFile), ack)
+
+	if !exists(t, td("payload", "2", "payload.age")) {
+		sealed, err := delivery.Seal(delivery.Payload{
+			Binding:    fixtureBind,
+			Secrets:    map[string][]byte{"test-text": textSecret, "test-binary": binarySecret},
+			Repository: fixtureRepo,
+			Nonce:      fixtureNonce,
+		}, id.Age.Recipient().String(), 2, &vault.Signer{Login: fixtureLogin, Key: id.Signing})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeMissing(t, td("payload", "2", "payload.age"), sealed)
+	}
 
 	vdir := td("vault", "2", "vault")
 	v := vault.New(vdir)
@@ -278,8 +314,11 @@ func TestFixtures(t *testing.T) {
 	t.Run("delivery/1", checkDeliveryV1)
 	t.Run("vaults/1", checkLocalVaultsV1)
 	t.Run("request/1", checkRequestV1)
+	t.Run("request/2", checkRequestV2)
 	t.Run("ack/1", checkAckV1)
+	t.Run("ack/2", checkAckV2)
 	t.Run("payload/1", checkPayloadV1)
+	t.Run("payload/2", checkPayloadV2)
 }
 
 func checkIdentityV1(t *testing.T) {
@@ -507,11 +546,70 @@ func checkPayloadV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := delivery.Open(data, fixtureIdentity(t, "1").Age, fixtureBind)
+	p, err := delivery.Open(data, fixtureIdentity(t, "1").Age, delivery.Expect{Binding: fixtureBind})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(p.Secrets["test-text"], textSecret) || !bytes.Equal(p.Secrets["test-binary"], binarySecret) {
 		t.Fatal("payload values changed")
+	}
+}
+
+func checkRequestV2(t *testing.T) {
+	data, err := os.ReadFile(td("request", "2", delivery.RequestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := delivery.ParseRequest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Format != 2 || delivery.PayloadFormatFor(req.Format) != 2 ||
+		req.Recipient != fixtureIdentity(t, "2").Age.Recipient().String() || strings.Join(req.Secrets, ",") != "test-text,test-binary" {
+		t.Fatalf("%+v", req)
+	}
+}
+
+func checkAckV2(t *testing.T) {
+	data, err := os.ReadFile(td("ack", "2", delivery.AckFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack, err := delivery.ParseAck(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ack.Binding != fixtureBind || ack.Nonce != fixtureNonce {
+		t.Fatalf("%+v", ack)
+	}
+}
+
+func checkPayloadV2(t *testing.T) {
+	data, err := os.ReadFile(td("payload", "2", "payload.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(td("maintainers", "2", "maintainers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	list, err := maintainers.Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fixtureIdentity(t, "2")
+	p, err := delivery.Open(data, id.Age, delivery.Expect{
+		Binding:     fixtureBind,
+		Maintainers: list,
+		Repository:  fixtureRepo,
+		Recipient:   id.Age.Recipient().String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(p.Secrets["test-text"], textSecret) || !bytes.Equal(p.Secrets["test-binary"], binarySecret) ||
+		p.Signer != fixtureLogin || p.Nonce != fixtureNonce {
+		t.Fatal("payload changed")
 	}
 }
