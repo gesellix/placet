@@ -306,14 +306,13 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			repo = r.String()
 			gh, err := env.github()
 			if err != nil {
 				return err
 			}
 			failed := 0
 			for _, m := range l.Entries() {
-				role, err := gh.Role(repo, m.Login)
+				role, err := gh.Role(r, m.Login)
 				switch {
 				case err != nil:
 					failed++
@@ -326,7 +325,7 @@ func newMaintainersCheckCommand(env *Env) *cobra.Command {
 				}
 			}
 			if failed > 0 {
-				return fmt.Errorf("%d maintainer(s) without the maintain or admin role on %s", failed, repo)
+				return fmt.Errorf("%d maintainer(s) without the maintain or admin role on %s", failed, r)
 			}
 			return nil
 		},

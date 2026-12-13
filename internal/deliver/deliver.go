@@ -76,6 +76,7 @@ type deliverer struct {
 	opts     Options
 	identity age.Identity
 	skipped  map[int64]bool // request artifacts that did not parse
+	keys     oidc.KeySet    // the issuer's keys, once fetched
 }
 
 func (d *deliverer) logf(format string, args ...any) {
@@ -404,10 +405,11 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 
 func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) error {
 	req := p.req
-	claims, job, profile, err := d.checkRequest(ctx, run, p)
+	v, err := d.checkRequest(ctx, run, p)
 	if err != nil {
 		return err
 	}
+	claims, job, profile := v.claims, v.job, v.profile
 	var denied []string
 	for _, s := range req.Secrets {
 		if !profile.Allows(s) {
@@ -488,56 +490,76 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 // checkRequest verifies the token, finds the job it belongs to through the
 // API, picks the profile for that job's real name, and checks the token
 // against the profile.
-func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending) (*oidc.Claims, *github.Job, *profiles.Profile, error) {
+// verified is a request that passed checkRequest.
+type verified struct {
+	claims  *oidc.Claims
+	job     *github.Job
+	profile *profiles.Profile
+}
+
+// verifyToken checks the token's signature with the issuer's keys. The
+// keys are fetched once per deliver, and again once when a token does not
+// verify with them, in case GitHub rotated its keys meanwhile.
+func (d *deliverer) verifyToken(ctx context.Context, token string) (*oidc.Claims, error) {
+	if d.keys != nil {
+		if claims, err := oidc.Verify(token, d.keys); err == nil {
+			return claims, nil
+		}
+	}
 	keys, err := d.KeySet(ctx)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	claims, err := oidc.Verify(p.req.IDToken, keys)
+	d.keys = keys
+	return oidc.Verify(token, keys)
+}
+
+func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending) (*verified, error) {
+	claims, err := d.verifyToken(ctx, p.req.IDToken)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	if claims.CheckRunID != p.checkRunID {
-		return nil, nil, nil, fmt.Errorf("the token is for check run %q, the artifact for %q", claims.CheckRunID, p.checkRunID)
+		return nil, fmt.Errorf("the token is for check run %q, the artifact for %q", claims.CheckRunID, p.checkRunID)
 	}
 	jobID, err := strconv.ParseInt(p.checkRunID, 10, 64)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	job, err := d.GitHub.Job(jobID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("look up the job: %w", err)
+		return nil, fmt.Errorf("look up the job: %w", err)
 	}
 	// Fresh state: whether the run is still active decides about an expired
 	// token, and its current attempt must be the token's.
 	current, err := d.GitHub.Run(run.ID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read run %d: %w", run.ID, err)
+		return nil, fmt.Errorf("read run %d: %w", run.ID, err)
 	}
 	if job.RunID != current.ID || job.RunAttempt != current.Attempt {
-		return nil, nil, nil, fmt.Errorf("job %d belongs to run %d attempt %d, not run %d attempt %d", job.ID, job.RunID, job.RunAttempt, current.ID, current.Attempt)
+		return nil, fmt.Errorf("job %d belongs to run %d attempt %d, not run %d attempt %d", job.ID, job.RunID, job.RunAttempt, current.ID, current.Attempt)
 	}
 	if job.Status != "in_progress" {
-		return nil, nil, nil, fmt.Errorf("job %q is %s, not in progress", job.Name, job.Status)
+		return nil, fmt.Errorf("job %q is %s, not in progress", job.Name, job.Status)
 	}
 
 	matches := d.Profiles.Match(current.Workflow(), job.Name)
 	switch len(matches) {
 	case 0:
-		return nil, nil, nil, fmt.Errorf("no profile in .placet/delivery for job %q of %s", job.Name, current.Workflow())
+		return nil, fmt.Errorf("no profile in .placet/delivery for job %q of %s", job.Name, current.Workflow())
 	case 1:
 	default:
 		var names []string
 		for _, m := range matches {
 			names = append(names, "["+m.Name+"]")
 		}
-		return nil, nil, nil, fmt.Errorf("job %q of %s fits several profiles: %s", job.Name, current.Workflow(), strings.Join(names, ", "))
+		return nil, fmt.Errorf("job %q of %s fits several profiles: %s", job.Name, current.Workflow(), strings.Join(names, ", "))
 	}
 	profile := matches[0]
 
 	repoID, err := d.GitHub.RepoID()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read the repository: %w", err)
+		return nil, fmt.Errorf("read the repository: %w", err)
 	}
 	want := oidc.Expect{
 		Recipient:           p.req.Recipient,
@@ -551,9 +573,9 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 		RequireProtectedRef: profile.RequireProtectedRef,
 	}
 	if err := oidc.Check(claims, want, d.now(), current.Active()); err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	return claims, job, profile, nil
+	return &verified{claims: claims, job: job, profile: profile}, nil
 }
 
 // plan decides where each requested secret comes from, before anything is

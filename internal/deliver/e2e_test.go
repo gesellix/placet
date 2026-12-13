@@ -965,10 +965,17 @@ func TestDeliverMatrixLegs(t *testing.T) {
 			}
 		}()
 	}
-	if err := deliver.Deliver(context.Background(), s.deps(t), opts); err != nil {
+	deps := s.deps(t)
+	fetched := 0
+	keySet := deps.KeySet
+	deps.KeySet = func(ctx context.Context) (oidc.KeySet, error) { fetched++; return keySet(ctx) }
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
 		t.Fatal(err)
 	}
 	wg.Wait()
+	if fetched != 1 {
+		t.Errorf("fetched the key set %d times for two legs", fetched)
+	}
 	for i, err := range errs {
 		if err != nil {
 			t.Fatalf("leg %d: %v", i, err)
