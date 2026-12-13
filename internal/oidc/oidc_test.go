@@ -132,21 +132,22 @@ func TestVerifyRejects(t *testing.T) {
 	wrongIssuer := goodClaims()
 	wrongIssuer["iss"] = "https://evil.example"
 
-	cases := map[string]string{
-		"not a jwt":         "abc",
-		"other signer":      other.sign(t, header, goodClaims()),
-		"tampered claims":   tampered,
-		"alg none":          s.sign(t, map[string]any{"alg": "none", "kid": "test-key"}, goodClaims()),
-		"alg HS256":         s.sign(t, map[string]any{"alg": "HS256", "kid": "test-key"}, goodClaims()),
-		"unknown kid":       s.sign(t, map[string]any{"alg": "RS256", "kid": "nope"}, goodClaims()),
-		"wrong issuer":      s.sign(t, header, wrongIssuer),
-		"empty signature":   parts[0] + "." + parts[1] + ".",
-		"garbage signature": parts[0] + "." + parts[1] + ".!!!",
+	cases := map[string]struct{ tok, want string }{
+		"not a jwt":         {"abc", "not a JWT"},
+		"other signer":      {other.sign(t, header, goodClaims()), "signature does not verify"},
+		"tampered claims":   {tampered, "signature does not verify"},
+		"alg none":          {s.sign(t, map[string]any{"alg": "none", "kid": "test-key"}, goodClaims()), `algorithm "none"`},
+		"alg HS256":         {s.sign(t, map[string]any{"alg": "HS256", "kid": "test-key"}, goodClaims()), `algorithm "HS256"`},
+		"unknown kid":       {s.sign(t, map[string]any{"alg": "RS256", "kid": "nope"}, goodClaims()), `unknown key "nope"`},
+		"wrong issuer":      {s.sign(t, header, wrongIssuer), `issuer "https://evil.example"`},
+		"empty signature":   {parts[0] + "." + parts[1] + ".", "signature does not verify"},
+		"garbage signature": {parts[0] + "." + parts[1] + ".!!!", "token signature: illegal base64"},
 	}
-	for name, tok := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Verify(tok, keys); err == nil {
-				t.Fatal("accepted")
+			_, err := Verify(tc.tok, keys)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error about %q", err, tc.want)
 			}
 		})
 	}
@@ -164,42 +165,49 @@ func mustJSON(t *testing.T, v any) []byte {
 func TestCheckRejects(t *testing.T) {
 	s := newSigner(t)
 	keys, _ := ParseJWKS(s.jwks(t))
-	cases := map[string]func(c map[string]any, e *Expect){
-		"other recipient":   func(_ map[string]any, e *Expect) { e.Recipient = "age1pq1other" },
-		"other repository":  func(c map[string]any, _ *Expect) { c["repository_id"] = "3" },
-		"other run":         func(c map[string]any, _ *Expect) { c["run_id"] = "101" },
-		"other attempt":     func(c map[string]any, _ *Expect) { c["run_attempt"] = "2" },
-		"other environment": func(c map[string]any, _ *Expect) { c["environment"] = "staging" },
-		"no environment":    func(c map[string]any, _ *Expect) { delete(c, "environment") },
-		"other workflow": func(c map[string]any, _ *Expect) {
+	type mutation = func(c map[string]any, e *Expect)
+	cases := map[string]struct {
+		mutate mutation
+		want   string
+	}{
+		"other recipient":   {func(_ map[string]any, e *Expect) { e.Recipient = "age1pq1other" }, "audience does not match"},
+		"other repository":  {func(c map[string]any, _ *Expect) { c["repository_id"] = "3" }, `repository_id "3", want "2"`},
+		"other run":         {func(c map[string]any, _ *Expect) { c["run_id"] = "101" }, `run_id "101", want "100"`},
+		"other attempt":     {func(c map[string]any, _ *Expect) { c["run_attempt"] = "2" }, `run_attempt "2", want "1"`},
+		"other environment": {func(c map[string]any, _ *Expect) { c["environment"] = "staging" }, `environment "staging", want "release"`},
+		"no environment":    {func(c map[string]any, _ *Expect) { delete(c, "environment") }, `environment "", want "release"`},
+		"other workflow": {func(c map[string]any, _ *Expect) {
 			c["workflow_ref"] = "owner/repo/.github/workflows/ci.yml@refs/tags/v1"
 			c["job_workflow_ref"] = c["workflow_ref"]
-		},
-		"branch ref":          func(c map[string]any, _ *Expect) { c["ref"] = "refs/heads/main"; c["ref_type"] = "branch" },
-		"ref type mismatch":   func(c map[string]any, _ *Expect) { c["ref_type"] = "branch" },
-		"pull request ref":    func(c map[string]any, _ *Expect) { c["ref"] = "refs/pull/1/merge"; delete(c, "ref_type") },
-		"expired, run ended":  func(c map[string]any, _ *Expect) { c["exp"] = now.Unix() - 3600 },
-		"issued in future":    func(c map[string]any, _ *Expect) { c["iat"] = now.Unix() + 3600 },
-		"not yet valid":       func(c map[string]any, _ *Expect) { c["nbf"] = now.Unix() + 3600 },
-		"no expiry":           func(c map[string]any, _ *Expect) { delete(c, "exp") },
-		"empty expectation":   func(_ map[string]any, e *Expect) { e.Environment = "" },
-		"audience list wrong": func(c map[string]any, _ *Expect) { c["aud"] = []string{"x", "y"} },
-		"other check run":     func(c map[string]any, _ *Expect) { c["check_run_id"] = "556" },
-		"no check run":        func(c map[string]any, _ *Expect) { delete(c, "check_run_id") },
-		"empty check run":     func(c map[string]any, e *Expect) { c["check_run_id"] = ""; e.CheckRunID = "" },
-		"unprotected ref":     func(c map[string]any, _ *Expect) { c["ref_protected"] = "false" },
-		"no ref_protected":    func(c map[string]any, _ *Expect) { delete(c, "ref_protected") },
+		}, `workflow ".github/workflows/ci.yml"`},
+		"branch ref": {func(c map[string]any, _ *Expect) { c["ref"] = "refs/heads/main"; c["ref_type"] = "branch" },
+			`ref "refs/heads/main" does not match`},
+		"ref type mismatch": {func(c map[string]any, _ *Expect) { c["ref_type"] = "branch" }, `ref_type "branch" does not fit`},
+		"pull request ref": {func(c map[string]any, _ *Expect) { c["ref"] = "refs/pull/1/merge"; delete(c, "ref_type") },
+			`ref "refs/pull/1/merge" does not match`},
+		"expired, run ended":  {func(c map[string]any, _ *Expect) { c["exp"] = now.Unix() - 3600 }, "token expired and the run is no longer in progress"},
+		"issued in future":    {func(c map[string]any, _ *Expect) { c["iat"] = now.Unix() + 3600 }, "issued in the future"},
+		"not yet valid":       {func(c map[string]any, _ *Expect) { c["nbf"] = now.Unix() + 3600 }, "not valid yet"},
+		"no expiry":           {func(c map[string]any, _ *Expect) { delete(c, "exp") }, "no expiry"},
+		"empty expectation":   {func(_ map[string]any, e *Expect) { e.Environment = "" }, `environment "release", want ""`},
+		"audience list wrong": {func(c map[string]any, _ *Expect) { c["aud"] = []string{"x", "y"} }, "audience does not match"},
+		"other check run":     {func(c map[string]any, _ *Expect) { c["check_run_id"] = "556" }, `check_run_id "556", want "555"`},
+		"no check run":        {func(c map[string]any, _ *Expect) { delete(c, "check_run_id") }, `check_run_id "", want "555"`},
+		"empty check run":     {func(c map[string]any, e *Expect) { c["check_run_id"] = ""; e.CheckRunID = "" }, `check_run_id "", want ""`},
+		"unprotected ref":     {func(c map[string]any, _ *Expect) { c["ref_protected"] = "false" }, `is not protected (ref_protected "false")`},
+		"no ref_protected":    {func(c map[string]any, _ *Expect) { delete(c, "ref_protected") }, `is not protected (ref_protected "")`},
 	}
-	for name, mutate := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			claims, want := goodClaims(), goodExpect()
-			mutate(claims, &want)
+			tc.mutate(claims, &want)
 			c, err := Verify(s.sign(t, header, claims), keys)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := Check(c, want, now, false); err == nil {
-				t.Fatal("accepted")
+			err = Check(c, want, now, false)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error about %q", err, tc.want)
 			}
 		})
 	}
