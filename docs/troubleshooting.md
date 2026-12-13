@@ -92,6 +92,15 @@ deliver again.
 The job received nothing or failed while writing the secrets. Look at the
 `receive` step's log. deliver removed the payload ref; rerun the job.
 
+### deliver: `GitHub API error, retrying: ...`, receive: `::warning::reading refs/placet/... failed, retrying: ...`
+
+GitHub answered with a server error or a rate limit, or the network failed.
+Both sides retry single calls a few times and keep polling until their
+timeout, waiting longer after each failure (and as long as GitHub asks with
+`Retry-After`). If the timeout passes during an outage, its message ends
+with `(last error: ...)`. Other errors, such as a missing permission, end
+the command at once.
+
 ### deliver: `GitHub authentication (run gh auth login): ...`
 
 Placet uses your `gh` login (or `GITHUB_TOKEN`) for the API. Log in with

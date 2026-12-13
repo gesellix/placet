@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/gesellix/placet/internal/deliver"
 	"github.com/gesellix/placet/internal/delivery"
@@ -50,6 +51,19 @@ type fakeGitHub struct {
 	approved  []int64
 	jobs      map[int64]github.Job
 	files     map[string][]byte // "<commit>:<path>"
+	// fail makes the next calls of a method ("Artifacts", "RefBlob") fail
+	// with the given errors, in order.
+	fail map[string][]error
+}
+
+// failing returns the next planned error of a method; f.mu must be held.
+func (f *fakeGitHub) failing(method string) error {
+	errs := f.fail[method]
+	if len(errs) == 0 {
+		return nil
+	}
+	f.fail[method] = errs[1:]
+	return errs[0]
 }
 
 type fakeArtifact struct {
@@ -119,6 +133,9 @@ func (f *fakeGitHub) ActiveRuns() ([]github.Run, error) {
 func (f *fakeGitHub) Artifacts(_ int64, name string) ([]github.Artifact, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.failing("Artifacts"); err != nil {
+		return nil, err
+	}
 	var out []github.Artifact
 	for _, a := range f.artifacts {
 		if name == "" || a.name == name {
@@ -182,6 +199,9 @@ func (f *fakeGitHub) FileAt(path, ref string) ([]byte, error) {
 func (f *fakeGitHub) RefBlob(ref string) ([]byte, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.failing("RefBlob"); err != nil {
+		return nil, false, err
+	}
 	sha, ok := f.refs[ref]
 	if !ok {
 		return nil, false, nil
@@ -976,5 +996,81 @@ func TestDeliverRefusesUnsignedSecret(t *testing.T) {
 	}
 	if len(s.gh.refsEver) != 0 {
 		t.Fatal("published a payload with an unsigned secret")
+	}
+}
+
+func apiError(status int) error {
+	return &api.HTTPError{StatusCode: status, Headers: http.Header{}}
+}
+
+// Server errors and rate limits while polling slow both sides down but do
+// not end the delivery.
+func TestDeliveryPollsThroughTransientErrors(t *testing.T) {
+	s := newSetup(t)
+	s.gh.fail = map[string][]error{
+		"Artifacts": {apiError(502), apiError(429), apiError(503)},
+		"RefBlob":   {apiError(500), apiError(502)},
+	}
+	prep := s.prepare(t, "keystore")
+	var wg sync.WaitGroup
+	var waitErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
+		waitErr = err
+		if err == nil {
+			ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
+			s.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
+		}
+	}()
+	deps := s.deps(t)
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+	if !strings.Contains(out.String(), "GitHub API error, retrying: list the run's artifacts: HTTP 502") {
+		t.Fatalf("retry not reported:\n%s", out.String())
+	}
+	if !strings.Contains(s.out.String(), "::warning::reading refs/placet/100-1-555 failed, retrying") {
+		t.Fatalf("runner retry not reported:\n%s", s.out.String())
+	}
+}
+
+func TestDeliveryStopsOnFinalErrors(t *testing.T) {
+	s := newSetup(t)
+	s.gh.fail = map[string][]error{"Artifacts": {apiError(404)}}
+	s.prepare(t, "keystore")
+	err := deliver.Deliver(context.Background(), s.deps(t), opts)
+	if err == nil || !strings.Contains(err.Error(), "list the run's artifacts: HTTP 404") {
+		t.Fatalf("got %v", err)
+	}
+
+	s = newSetup(t)
+	s.gh.fail = map[string][]error{"RefBlob": {apiError(403)}}
+	prep := s.prepare(t, "keystore")
+	_, err = runner.Wait(context.Background(), s.renv, wait(prep.Dir, time.Second))
+	if err == nil || !strings.Contains(err.Error(), "read refs/placet/100-1-555: HTTP 403") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// When the deadline passes during an outage, the message says so.
+func TestRunnerTimeoutNamesLastError(t *testing.T) {
+	s := newSetup(t)
+	var errs []error
+	for range 1000 {
+		errs = append(errs, apiError(502))
+	}
+	s.gh.fail = map[string][]error{"RefBlob": errs}
+	prep := s.prepare(t, "keystore")
+	_, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 50*time.Millisecond))
+	if err == nil || !strings.Contains(err.Error(), "no delivery within 50ms (last error: HTTP 502") {
+		t.Fatalf("got %v", err)
 	}
 }
