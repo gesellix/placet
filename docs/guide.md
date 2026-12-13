@@ -383,4 +383,12 @@ The `vault` commands take `--repo owner/name` to find your local vaults file
 when the checkout has no origin remote; `PLACET_VAULTS` names that file
 directly.
 
+placet exits with 0 on success, 2 for a mistake on the command line
+(unknown command or flag, wrong number of arguments), 130 when stopped
+with Ctrl-C, and 1 for every other failure. In GitHub Actions a failure is
+also reported as an error annotation, so the run's summary shows the
+reason. After a delivery, the receiving job's step summary records who
+delivered and signed which secrets (names only); it stays with the run
+after the logs and artifacts have expired.
+
 Problems? See [troubleshooting.md](troubleshooting.md).

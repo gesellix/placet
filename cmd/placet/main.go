@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/gesellix/placet/internal/cli"
@@ -20,8 +19,5 @@ func main() {
 		Stderr:   os.Stderr,
 		Prompter: cli.TerminalPrompter{},
 	}
-	if err := cli.NewRootCommand(env).Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "placet:", err)
-		os.Exit(1)
-	}
+	os.Exit(cli.Execute(env, os.Args[1:], os.Getenv))
 }
