@@ -179,7 +179,15 @@ func TestCheckRejects(t *testing.T) {
 		"other workflow": {func(c map[string]any, _ *Expect) {
 			c["workflow_ref"] = "owner/repo/.github/workflows/ci.yml@refs/tags/v1"
 			c["job_workflow_ref"] = c["workflow_ref"]
-		}, `workflow ".github/workflows/ci.yml"`},
+		}, `workflow "owner/repo/.github/workflows/ci.yml@refs/tags/v1", want ".github/workflows/release.yml" in owner/repo`},
+		"reusable workflow of another repository": {func(c map[string]any, _ *Expect) {
+			c["workflow_ref"] = "owner/repo/.github/workflows/ci.yml@refs/tags/v1.2.3"
+			c["job_workflow_ref"] = "evil/fork/.github/workflows/release.yml@refs/tags/v1.2.3"
+		}, `workflow "evil/fork/.github/workflows/release.yml@refs/tags/v1.2.3"`},
+		"no repository claim": {func(c map[string]any, _ *Expect) { delete(c, "repository") }, "workflow"},
+		"exp beyond leeway":   {func(c map[string]any, _ *Expect) { c["exp"] = now.Add(-Leeway - time.Second).Unix() }, "token expired"},
+		"iat beyond leeway":   {func(c map[string]any, _ *Expect) { c["iat"] = now.Add(Leeway + time.Second).Unix() }, "issued in the future"},
+		"nbf beyond leeway":   {func(c map[string]any, _ *Expect) { c["nbf"] = now.Add(Leeway + time.Second).Unix() }, "not valid yet"},
 		"branch ref": {func(c map[string]any, _ *Expect) { c["ref"] = "refs/heads/main"; c["ref_type"] = "branch" },
 			`ref "refs/heads/main" does not match`},
 		"ref type mismatch": {func(c map[string]any, _ *Expect) { c["ref_type"] = "branch" }, `ref_type "branch" does not fit`},
@@ -298,5 +306,34 @@ func TestReadUnverified(t *testing.T) {
 	}
 	if _, err := ReadUnverified("a.b"); err == nil {
 		t.Fatal("accepted a non-JWT")
+	}
+}
+
+func TestCheckAcceptsWithinLeewayAndOwnReusableWorkflow(t *testing.T) {
+	s := newSigner(t)
+	keys, _ := ParseJWKS(s.jwks(t))
+	for name, mutate := range map[string]func(c map[string]any){
+		"exp at leeway": func(c map[string]any) { c["exp"] = now.Add(-Leeway).Unix() },
+		"iat at leeway": func(c map[string]any) { c["iat"] = now.Add(Leeway).Unix() },
+		"nbf at leeway": func(c map[string]any) { c["nbf"] = now.Add(Leeway).Unix() },
+		"reusable workflow of this repository": func(c map[string]any) {
+			c["workflow_ref"] = "owner/repo/.github/workflows/ci.yml@refs/tags/v1.2.3"
+			c["job_workflow_ref"] = "Owner/Repo/.github/workflows/release.yml@refs/tags/v1.2.3"
+		},
+		"caller in this repository, reusable elsewhere": func(c map[string]any) {
+			c["job_workflow_ref"] = "other/shared/.github/workflows/sign.yml@refs/heads/main"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			claims := goodClaims()
+			mutate(claims)
+			c, err := Verify(s.sign(t, header, claims), keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Check(c, goodExpect(), now, false); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

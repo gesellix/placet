@@ -57,8 +57,9 @@ difference:
   to be unprotected.
 - `environment "<a>", want "<b>"`: the job's `environment:` differs from the
   profile's.
-- `workflow "<a>", want "<b>"`: the job runs in another workflow file than the
-  profile names.
+- `workflow "<job workflow ref>", want "<b>" in <owner/repo>`: the job runs
+  in another workflow file than the profile names, or in a reusable
+  workflow of another repository at the same path.
 - `check_run_id`, `run_id`, `run_attempt`, `repository_id` or `audience`
   differences: the request does not belong to this job or run. This should
   not happen in normal use; treat it as a possible attack and do not
