@@ -348,6 +348,65 @@ func completeSecretNames(env *Env) cobra.CompletionFunc {
 	}
 }
 
+// verifyRepository decrypts the repository vault's entries that are not
+// in a local vault as well, and returns how many failed.
+func verifyRepository(env *Env, p project, names []string, local *localvault.Set, out io.Writer) (int, error) {
+	var repoOnly []string
+	for _, n := range names {
+		if len(local.Find(n)) == 0 {
+			repoOnly = append(repoOnly, n)
+		}
+	}
+	if len(repoOnly) == 0 {
+		return 0, nil
+	}
+	l, err := p.maintainers()
+	if err != nil {
+		return 0, err
+	}
+	id, err := env.loadIdentity()
+	if err != nil {
+		return 0, err
+	}
+	failed := 0
+	for _, n := range repoOnly {
+		e, err := p.vault().Get(n, id.Age, l)
+		if err != nil {
+			failed++
+			fmt.Fprintf(out, "%s: %v\n", n, err)
+			continue
+		}
+		fmt.Fprintf(out, "%s: ok (%d bytes, signed by %s)\n", n, len(e.Value), e.Signer)
+		clear(e.Value)
+	}
+	return failed, nil
+}
+
+// verifyLocal runs the command of every local vault entry and returns how
+// many failed; a name in several vaults counts as failed.
+func verifyLocal(cmd *cobra.Command, env *Env, names []string, local *localvault.Set, out io.Writer) int {
+	runner := env.localRunner(cmd)
+	defer runner.Close()
+	failed := 0
+	for _, n := range local.Names() {
+		if sources := sourcesOf(n, names, local); len(sources) > 1 {
+			failed++
+			fmt.Fprintf(out, "%s: conflict, it is in %s (deliver refuses it)\n", n, strings.Join(sources, ", "))
+			continue
+		}
+		e := local.Find(n)[0]
+		value, err := runner.Get(cmd.Context(), e.Vault, e.Secret)
+		if err != nil {
+			failed++
+			fmt.Fprintf(out, "%s: %v\n", n, err)
+			continue
+		}
+		fmt.Fprintf(out, "%s: ok (%d bytes, local vault %s)\n", n, len(value), e.Vault.Name)
+		clear(value)
+	}
+	return failed
+}
+
 func newVaultVerifyCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify",
@@ -377,52 +436,11 @@ that has a passphrase asks for it once.`,
 				return nil
 			}
 			out := cmd.OutOrStdout()
-			failed := 0
-			var repoOnly []string // not in a local vault as well
-			for _, n := range names {
-				if len(local.Find(n)) == 0 {
-					repoOnly = append(repoOnly, n)
-				}
+			failed, err := verifyRepository(env, p, names, local, out)
+			if err != nil {
+				return err
 			}
-			if len(repoOnly) > 0 {
-				l, err := p.maintainers()
-				if err != nil {
-					return err
-				}
-				id, err := env.loadIdentity()
-				if err != nil {
-					return err
-				}
-				for _, n := range repoOnly {
-					e, err := p.vault().Get(n, id.Age, l)
-					if err != nil {
-						failed++
-						fmt.Fprintf(out, "%s: %v\n", n, err)
-						continue
-					}
-					fmt.Fprintf(out, "%s: ok (%d bytes, signed by %s)\n", n, len(e.Value), e.Signer)
-					clear(e.Value)
-				}
-			}
-			runner := env.localRunner(cmd)
-			defer runner.Close()
-			for _, n := range local.Names() {
-				entries := local.Find(n)
-				if sources := sourcesOf(n, names, local); len(sources) > 1 {
-					failed++
-					fmt.Fprintf(out, "%s: conflict, it is in %s (deliver refuses it)\n", n, strings.Join(sources, ", "))
-					continue
-				}
-				e := entries[0]
-				value, err := runner.Get(cmd.Context(), e.Vault, e.Secret)
-				if err != nil {
-					failed++
-					fmt.Fprintf(out, "%s: %v\n", n, err)
-					continue
-				}
-				fmt.Fprintf(out, "%s: ok (%d bytes, local vault %s)\n", n, len(value), e.Vault.Name)
-				clear(value)
-			}
+			failed += verifyLocal(cmd, env, names, local, out)
 			if failed > 0 {
 				return fmt.Errorf("%d secret(s) could not be read, decrypted or verified", failed)
 			}
