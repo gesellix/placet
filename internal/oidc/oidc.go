@@ -322,10 +322,11 @@ func workflowPath(ref string) string {
 // ("owner/name", compared case-insensitively like GitHub does), else "".
 func workflowIn(ref, repo string) string {
 	p := workflowPath(ref)
-	if p == "" || repo == "" {
+	at := strings.Index(ref, "@refs/")
+	if p == "" || repo == "" || at < 0 {
 		return ""
 	}
-	if !strings.EqualFold(strings.TrimSuffix(ref[:strings.Index(ref, "@refs/")], "/"+p), repo) {
+	if !strings.EqualFold(strings.TrimSuffix(ref[:at], "/"+p), repo) {
 		return ""
 	}
 	return p
