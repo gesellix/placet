@@ -91,11 +91,32 @@ secrets. Add a profile (guide, section 5) and commit it.
 The run was re-run after the job asked for secrets, so the request belongs
 to an older attempt. Deliver to the current attempt once its job asks.
 
-### deliver: `publish refs/placet/... (left over from an earlier attempt? delete it and retry)`
+### deliver: `refs/placet/... exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?`
 
-A payload ref from an interrupted delivery still exists. Delete that ref
-(`git push origin :refs/placet/<name>`, or in the GitHub UI) and
-deliver again.
+A payload ref for this job exists. Answer `y` if no other maintainer is
+delivering to the same job right now; deliver replaces it. A ref nobody
+wrote is harmless: the job accepts only payloads a maintainer signed.
+
+### deliver: `job "<name>" is <status> and did not confirm receipt; see its receive step's log`
+
+The job ended (failed, cancelled, or timed out) while deliver waited for its
+confirmation. The `receive` step's log says why. deliver removed the
+payload ref; rerun the job.
+
+### deliver: `run <id> ended (<status>) without asking for secrets`
+
+The run finished before its receiving job asked for secrets, for example
+because an earlier job failed.
+
+### deliver: `Ignoring artifact placet-request-<id>: ...`
+
+An artifact with a request's name could not be read. deliver serves the
+other jobs; the job behind it gets nothing.
+
+### deliver: `stopped (Ctrl-C), ...`
+
+You stopped deliver. The message says what was left: nothing delivered, or
+the payload ref removed. Run deliver again while the job still waits.
 
 ### deliver: `Could not delete refs/placet/...: ... (delete it by hand)`
 
@@ -104,10 +125,11 @@ only ciphertext for a job that has its key already, but delete it
 (`git push origin :refs/placet/<name>`, or in the GitHub UI) so the next
 attempt does not run into it.
 
-### deliver: `the run did not confirm within <timeout>`
+### deliver: `the run did not confirm within <timeout> ...`
 
-The job received nothing or failed while writing the secrets. Look at the
-`receive` step's log. deliver removed the payload ref; rerun the job.
+The job received nothing, failed while writing the secrets, or got them but
+could not upload its acknowledgement. Look at the `receive` step's log.
+deliver removed the payload ref; rerun the job if it did not continue.
 
 ### deliver: `GitHub API error, retrying: ...`, receive: `::warning::reading refs/placet/... failed, retrying: ...`
 
