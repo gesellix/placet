@@ -16,9 +16,11 @@ import (
 
 	"github.com/gesellix/placet/internal/deliver"
 	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/runner"
+	"github.com/gesellix/placet/internal/vault"
 )
 
 func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "delivery") }
@@ -39,8 +41,10 @@ workflow, ref) and that .placet/delivery allows them for that job.
 
 Without --run, deliver takes the one waiting or running run of a workflow
 listed in .placet/delivery. It approves a pending deployment if the
-Environment requires reviewers, asks before delivering, and removes the
-payload ref when done.
+Environment requires reviewers, asks before delivering, signs the payload
+with your signing key, and removes the payload ref when done. The job
+accepts the payload only if you are in .placet/maintainers at the commit
+the run started from.
 
 deliver writes to the repository with your gh login: it creates and deletes
 refs/placet/<run>-<attempt>-<check run>, which holds only the encrypted
@@ -75,6 +79,20 @@ payload.`,
 				return err
 			}
 
+			// The identity is unlocked once, when first needed: for a secret
+			// from the repository vault, or to sign the payload.
+			var unlocked *identity.Identity
+			unlock := func() (*identity.Identity, error) {
+				if unlocked == nil {
+					id, err := env.loadIdentity()
+					if err != nil {
+						return nil, err
+					}
+					unlocked = id
+				}
+				return unlocked, nil
+			}
+
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
 			httpClient := &http.Client{Timeout: 30 * time.Second}
@@ -86,11 +104,18 @@ payload.`,
 				Commands:    env.localRunner(cmd),
 				Maintainers: l,
 				Identity: func() (age.Identity, error) {
-					id, err := env.loadIdentity()
+					id, err := unlock()
 					if err != nil {
 						return nil, err
 					}
 					return id.Age, nil
+				},
+				Signer: func() (vault.Signer, error) {
+					id, err := unlock()
+					if err != nil {
+						return vault.Signer{}, err
+					}
+					return signerFor(l, id)
 				},
 				KeySet:  func(ctx context.Context) (oidc.KeySet, error) { return oidc.FetchKeySet(ctx, httpClient) },
 				Confirm: env.Prompter.Confirm,
@@ -120,6 +145,9 @@ func (b boundGitHub) CreateRef(ref, sha string) error        { return b.c.Create
 func (b boundGitHub) DeleteRef(ref string) error             { return b.c.DeleteRef(b.repo, ref) }
 func (b boundGitHub) RefBlob(ref string) ([]byte, bool, error) {
 	return b.c.RefBlob(b.repo, ref)
+}
+func (b boundGitHub) FileAt(path, ref string) ([]byte, error) {
+	return b.c.FileAt(b.repo, path, ref)
 }
 func (b boundGitHub) Artifacts(runID int64, name string) ([]github.Artifact, error) {
 	return b.c.Artifacts(b.repo, runID, name)
@@ -215,16 +243,19 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 	}
 
 	var (
-		dir      string
-		timeout  time.Duration
-		interval time.Duration
+		dir       string
+		timeout   time.Duration
+		interval  time.Duration
+		configDir string
 	)
 	wait := &cobra.Command{
 		Use:   "wait",
 		Short: "Wait for the payload, write the secrets and the acknowledgement",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			res, err := runner.Wait(cmd.Context(), runnerEnv(cmd), dir, timeout, interval)
+			res, err := runner.Wait(cmd.Context(), runnerEnv(cmd), runner.WaitOptions{
+				Dir: dir, Timeout: timeout, Interval: interval, ConfigDir: configDir,
+			})
 			if err != nil {
 				return err
 			}
@@ -234,6 +265,7 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 	wait.Flags().StringVar(&dir, "work-dir", "", "the work directory from prepare")
 	wait.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for a maintainer")
 	wait.Flags().DurationVar(&interval, "interval", 5*time.Second, "how often to look for the payload")
+	wait.Flags().StringVar(&configDir, "config-dir", "", "the placet directory in the repository, whose maintainers list at the run's commit decides whose signature the payload may carry (default: $"+runner.EnvConfigDir+", or "+runner.DefaultConfigDir+")")
 
 	cmd.AddCommand(prepare, wait)
 	return cmd

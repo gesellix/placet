@@ -12,6 +12,13 @@ inputs:
     description: How long to wait for a maintainer, as a Go duration (for example 15m).
     required: false
     default: 15m
+  config-dir:
+    description: >-
+      The placet directory in the repository. The runner accepts only a
+      payload signed by a maintainer listed in its maintainers file at the
+      run's commit.
+    required: false
+    default: .placet
   version:
     description: >-
       The release of placet to run, such as v0.1.0. Empty means the
@@ -72,6 +79,9 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         DIR: ${{ steps.prepare.outputs.dir }}
         TIMEOUT: ${{ inputs.timeout }}
+        # An environment variable, not a flag: older releases chosen with
+        # "version" do not know it and ignore it.
+        PLACET_CONFIG_DIR: ${{ inputs.config-dir }}
       run: '"$RUNNER_TEMP/placet-bin/placet" receive wait --work-dir "$DIR" --timeout "$TIMEOUT"'
     - name: Confirm receipt
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

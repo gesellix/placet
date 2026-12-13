@@ -153,6 +153,52 @@ The runner (macOS, Windows, some containers) has no `/dev/shm`. The secrets
 are written to `RUNNER_TEMP`, which may be on disk. Keep `cleanup` with `if:
 always()`.
 
+### receive: `the payload is unsigned (format 1); this runner accepts only payloads signed by a maintainer`
+
+The ref held a payload without a signature. Either the maintainer ran a
+placet older than the receive action (update placet on the maintainer's
+machine and deliver again), or someone other than a maintainer created the
+ref: check who did in the repository's audit log before going on.
+
+### receive: `the payload is signed by <login>, who is not a maintainer with a signing key in the maintainers list of this commit`
+
+The job checks the signature against `.placet/maintainers` at the commit the
+run started from (`GITHUB_SHA`). The maintainer is missing there, or has no
+signing key in that version of the file: they were added after the release
+commit, or have not run `placet keygen --upgrade` and `maintainers add
+--replace` yet. Start the release from a commit with the updated list. If
+`<login>` is nobody you know, someone else created the ref.
+
+### receive: `the payload's signature by <login>: the signature does not verify`
+
+The payload names a maintainer but was not signed with their key, or was
+changed. Treat it as an attempt to plant values: nothing was written. Check
+who created the `refs/placet/...` ref.
+
+### receive: `no .placet/maintainers at commit <sha>: ...`
+
+The job could not read the maintainers list at its own commit. Set the
+receive action's `config-dir` input if the placet directory is not
+`.placet` at the repository root, and make sure the job has
+`permissions: contents: read`.
+
+### receive: `the payload holds [...], the request asked for [...]`
+
+The payload does not contain exactly the requested secrets. A current
+`deliver` never sends that; nothing was written.
+
+### deliver: `warning   this job runs an older receive action (request format 1) ...`
+
+The job's pinned `receive` action predates signed payloads and cannot check
+who delivered. deliver still sends the secrets, unsigned. Update the pin to
+a current release of the action.
+
+### deliver: `Ignoring acknowledgement artifact <id>: ...`
+
+An artifact with the acknowledgement's name did not carry the value only
+the receiving job can know, so another job of the run (or an older
+`receive`) uploaded it. deliver keeps waiting for the real one.
+
 ## Maintainers and vault
 
 ### `your identity has no signing key: run placet keygen --upgrade ...`

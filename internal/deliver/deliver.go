@@ -52,11 +52,15 @@ type Deps struct {
 	// Identity decrypts the maintainer's identity; called once, when the
 	// first secret is needed (it asks for the passphrase).
 	Identity func() (age.Identity, error)
-	KeySet   func(context.Context) (oidc.KeySet, error)
-	Confirm  func(question string) (bool, error)
-	Out      io.Writer
-	Now      func() time.Time
-	Sleep    func(context.Context, time.Duration) error
+	// Signer returns the maintainer's login and signing key, which sign the
+	// payload for runners that check it (request format 2). It may share
+	// the unlocked identity with Identity.
+	Signer  func() (vault.Signer, error)
+	KeySet  func(context.Context) (oidc.KeySet, error)
+	Confirm func(question string) (bool, error)
+	Out     io.Writer
+	Now     func() time.Time
+	Sleep   func(context.Context, time.Duration) error
 }
 
 // Options control one delivery.
@@ -301,6 +305,11 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 			d.logf("  local     %s from local vault %s (its command runs after you confirm)", name, e.Vault.Name)
 		}
 	}
+	format := delivery.PayloadFormatFor(req.Format)
+	if format < 2 {
+		d.logf("  warning   this job runs an older receive action (request format %d), which does not check\n"+
+			"            who delivered; update gesellix/placet/receive in the workflow", req.Format)
+	}
 	if err := d.confirm("Deliver these secrets to this job?"); err != nil {
 		return err
 	}
@@ -308,6 +317,21 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	payload := delivery.Payload{
 		Binding: delivery.Binding{RunID: claims.RunID, RunAttempt: claims.RunAttempt, CheckRunID: claims.CheckRunID},
 		Secrets: map[string][]byte{},
+	}
+	var signer *vault.Signer
+	if format >= 2 {
+		if d.Signer == nil {
+			return errors.New("signing the payload needs the maintainer's signing key")
+		}
+		s, err := d.Signer()
+		if err != nil {
+			return err
+		}
+		signer = &s
+		payload.Repository = claims.Repository
+		if payload.Nonce, err = delivery.NewNonce(); err != nil {
+			return err
+		}
 	}
 	// Wipe every value once it is sealed, or when something fails.
 	defer func() {
@@ -322,11 +346,11 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 		}
 		payload.Secrets[name] = value
 	}
-	sealed, err := delivery.Seal(payload, req.Recipient)
+	sealed, err := delivery.Seal(payload, req.Recipient, format, signer)
 	if err != nil {
 		return err
 	}
-	return d.publish(ctx, run, payload.Binding, sealed)
+	return d.publish(ctx, run, payload.Binding, payload.Nonce, sealed)
 }
 
 // checkRequest verifies the token, finds the job it belongs to through the
@@ -458,7 +482,7 @@ func (d *deliverer) secret(ctx context.Context, name string, local *localvault.E
 
 // publish writes the payload ref, waits for the acknowledgement, and deletes
 // the ref in every case.
-func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Binding, sealed []byte) (err error) {
+func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Binding, nonce string, sealed []byte) (err error) {
 	sha, err := d.GitHub.CreateBlob(sealed)
 	if err != nil {
 		return err
@@ -478,18 +502,26 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Bin
 	d.logf("Published the encrypted payload, waiting for the run to confirm...")
 
 	deadline := d.now().Add(d.opts.Timeout)
+	rejected := map[int64]bool{}
 	for {
 		artifacts, err := d.GitHub.Artifacts(run.ID, delivery.AckArtifact(b.CheckRunID))
 		if err != nil {
 			return err
 		}
 		for _, a := range artifacts {
+			if rejected[a.ID] {
+				continue
+			}
 			data, err := d.GitHub.ArtifactFile(a.ID, delivery.AckFile)
 			if err != nil {
 				return err
 			}
-			if err := checkAck(data, b); err != nil {
-				return err
+			// Any job of the run can upload an artifact by this name: one
+			// that does not fit is ignored, not taken as an answer.
+			if err := checkAck(data, b, nonce); err != nil {
+				rejected[a.ID] = true
+				d.logf("Ignoring acknowledgement artifact %d: %v", a.ID, err)
+				continue
 			}
 			d.logf("Delivered: the run confirmed receipt.")
 			return nil

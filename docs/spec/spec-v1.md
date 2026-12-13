@@ -222,7 +222,10 @@ add repository vault entries when a second maintainer joins (section 10).
      sources,
    - encrypts them into one payload to the runner's recipient,
    - publishes the payload on the exchange channel.
-5. **Use.** The runner decrypts the payload, masks every value in the log,
+   - signs the payload with the maintainer's hybrid signing key, inside
+     the encryption (from request format 2, see section 7),
+5. **Use.** The runner decrypts the payload, checks the signature against
+   `.placet/maintainers` at the run's commit, masks every value in the log,
    writes the secrets to a memory-backed location with owner-only permissions,
    and exports their paths. The following steps sign and upload.
 6. **Cleanup.** `placet cleanup` in an `if: always()` step deletes the
@@ -407,6 +410,28 @@ Everything exchanged is either public by nature (recipient, ID token) or
 encrypted to the runner's ephemeral post-quantum key. The payload ref is
 visible to everyone who can read the repository until it is deleted.
 
+**Authenticating the payload (request, payload and acknowledgement format
+2, decided 2026-12-13).** Encryption alone does not show who wrote the
+payload: the recipient and the binding are public in the request, and
+anyone who can create refs (a collaborator, or another job with
+`contents: write`) could publish a payload of their own before the
+maintainer does. So:
+
+- The payload carries the repository, the runner's recipient, a random
+  nonce and the signer's login, and a hybrid signature (section 6.1) of its
+  header and body, inside the encryption.
+- The runner verifies it against `<config-dir>/maintainers` at `GITHUB_SHA`,
+  read through the contents API with the job's `contents: read`, and from
+  request format 2 accepts no unsigned payload.
+- The acknowledgement echoes the nonce, which only the runner can read, so
+  an acknowledgement uploaded by another job does not count; deliver
+  ignores it and keeps waiting.
+- Each of the three formats has its own version. The runner states its
+  request format; the maintainer answers with the highest payload format
+  both understand, so a maintainer with a newer placet still serves a job
+  pinned to an older `receive` (unsigned, with a warning). A runner never
+  answers below its own request format.
+
 ### 7.1 Releases and the actions
 
 A pinned action should run a fixed, verifiable binary, without a Go
@@ -536,6 +561,10 @@ a name in both vaults is refused (section 5.2).
 
 - **Removed maintainers keep what they decrypted.** Revoking access means
   rotating the secrets, not only re-encrypting the vault.
+- **The payload is signed by a maintainer of the run's commit.** The
+  runner trusts `.placet/maintainers` as of `GITHUB_SHA`, so the protection
+  of release refs (rulesets, `protected-ref`) also protects which signers a
+  release job accepts.
 - **Vault entries are signed, the maintainer list is not.** age encrypts to
   public keys and does not prove who encrypted, so each vault entry carries
   the signer's login and signature inside the encryption, and reading checks

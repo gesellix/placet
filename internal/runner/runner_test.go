@@ -51,10 +51,10 @@ func TestWaitRefusesForeignDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := &Env{Getenv: func(string) string { return "" }, Out: &bytes.Buffer{}}
-	if _, err := Wait(context.Background(), env, dir, 0, 0); err == nil {
+	if _, err := Wait(context.Background(), env, WaitOptions{Dir: dir}); err == nil {
 		t.Fatal("accepted a directory without the marker")
 	}
-	if _, err := Wait(context.Background(), env, t.TempDir(), 0, 0); err == nil {
+	if _, err := Wait(context.Background(), env, WaitOptions{Dir: t.TempDir()}); err == nil {
 		t.Fatal("accepted a directory without the prefix")
 	}
 }
