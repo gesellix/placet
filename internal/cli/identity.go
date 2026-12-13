@@ -48,6 +48,11 @@ keeping its age key, and keeps the old files with the suffix ".v1".`,
 				fmt.Fprintln(out, "Update your entry: placet maintainers add --replace <login> $(placet recipient)")
 				return nil
 			}
+			// Before asking anything: an existing identity is never
+			// overwritten.
+			if err := paths.CheckFree(); err != nil {
+				return err
+			}
 			pass, err := env.Prompter.ReadSecret(fmt.Sprintf("New passphrase (at least %d characters): ", identity.MinPassphraseLen))
 			if err != nil {
 				return err
@@ -105,13 +110,28 @@ func newRecipientCommand(env *Env) *cobra.Command {
 	}
 }
 
-// loadIdentity asks for the passphrase and decrypts the identity.
+// passphraseAttempts is how often loadIdentity asks for the passphrase.
+const passphraseAttempts = 3
+
+// loadIdentity asks for the passphrase and decrypts the identity; a wrong
+// passphrase is asked for again, up to passphraseAttempts times.
 func (e *Env) loadIdentity() (*identity.Identity, error) {
 	paths, err := e.identityPaths()
 	if err != nil {
 		return nil, err
 	}
-	pass, err := e.Prompter.ReadSecret("Passphrase for " + paths.Identity + ": ")
+	prompt := "Passphrase for " + paths.Identity + ": "
+	for attempt := 1; ; attempt++ {
+		id, err := e.tryIdentity(paths, prompt)
+		if !errors.Is(err, identity.ErrWrongPassphrase) || attempt == passphraseAttempts {
+			return id, err
+		}
+		prompt = "Wrong passphrase, try again: "
+	}
+}
+
+func (e *Env) tryIdentity(paths identity.Paths, prompt string) (*identity.Identity, error) {
+	pass, err := e.Prompter.ReadSecret(prompt)
 	if err != nil {
 		return nil, err
 	}

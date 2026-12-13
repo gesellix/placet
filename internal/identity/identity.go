@@ -95,6 +95,23 @@ func (id *Identity) Public() *Public {
 	return p
 }
 
+// CheckFree returns ErrExists if an identity or public key file exists at
+// the paths.
+func (p Paths) CheckFree() error {
+	for _, f := range []string{p.Identity, p.Recipient} {
+		if _, err := os.Stat(f); err == nil {
+			return fmt.Errorf("%w: %s", ErrExists, f)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// ErrWrongPassphrase is returned when the passphrase does not decrypt the
+// identity.
+var ErrWrongPassphrase = errors.New("wrong passphrase")
+
 // Generate creates a new identity (hybrid post-quantum age key and signing
 // key), writes it encrypted with passphrase, and writes its public keys. It
 // never overwrites an existing identity.
@@ -102,12 +119,8 @@ func Generate(p Paths, passphrase string) (*Identity, error) {
 	if len(passphrase) < MinPassphraseLen {
 		return nil, fmt.Errorf("the passphrase must have at least %d characters", MinPassphraseLen)
 	}
-	for _, f := range []string{p.Identity, p.Recipient} {
-		if _, err := os.Stat(f); err == nil {
-			return nil, fmt.Errorf("%w: %s", ErrExists, f)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
+	if err := p.CheckFree(); err != nil {
+		return nil, err
 	}
 	a, err := age.GenerateHybridIdentity()
 	if err != nil {
@@ -242,8 +255,12 @@ func Load(p Paths, passphrase string) (*Identity, error) {
 		return nil, err
 	}
 	r, err := age.Decrypt(f, si)
+	var noMatch *age.NoIdentityMatchError
+	if errors.As(err, &noMatch) {
+		return nil, fmt.Errorf("decrypt the identity %s: %w", p.Identity, ErrWrongPassphrase)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("decrypt the identity %s (wrong passphrase?): %w", p.Identity, err)
+		return nil, fmt.Errorf("decrypt the identity %s: %w", p.Identity, err)
 	}
 	return parseIdentity(r)
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,10 @@ import (
 )
 
 type fixedPrompter struct {
-	answers  []string
-	confirms []bool
-	asked    []string
+	answers    []string
+	confirms   []bool
+	asked      []string
+	noTerminal bool
 }
 
 func (p *fixedPrompter) ReadSecret(string) ([]byte, error) {
@@ -30,6 +32,9 @@ func (p *fixedPrompter) ReadSecret(string) ([]byte, error) {
 }
 
 func (p *fixedPrompter) Confirm(q string) (bool, error) {
+	if p.noTerminal {
+		return false, fmt.Errorf("a confirmation is needed, but there is %w", ErrNoTerminal)
+	}
 	if len(p.confirms) == 0 {
 		return false, errors.New("unexpected confirmation")
 	}
@@ -175,8 +180,13 @@ func TestMaintainerLifecycle(t *testing.T) {
 		t.Fatalf("verify: %s", out)
 	}
 
-	// Bob removes alice.
+	// Bob removes alice; declining changes nothing.
+	bob.prompter.confirms = []bool{false}
+	if _, err := bob.run("", "maintainers", "remove", "alice"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("got %v", err)
+	}
 	bob.answer(pass)
+	bob.prompter.confirms = []bool{true}
 	out = bob.mustRun("", "maintainers", "remove", "alice")
 	if !strings.Contains(out, "rotate") {
 		t.Fatalf("remove output lacks the rotation warning: %s", out)
@@ -350,6 +360,110 @@ func TestVaultAddByMaintainerWithoutSigningKeyInList(t *testing.T) {
 	alice.addMaintainer("bob", bob.keys()[:1])
 	bob.answer(pass)
 	if _, err := bob.run("x", "vault", "add", "s"); err == nil || !strings.Contains(err.Error(), "--replace bob") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestWrongPassphraseIsAskedAgain(t *testing.T) {
+	repo := t.TempDir()
+	alice := newUser(t, "alice", repo)
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	alice.mustRun("", "init")
+
+	// Two typos, then the right passphrase: the value read from stdin is
+	// not lost.
+	alice.answer("typo one, not it", "typo two, not it", pass)
+	alice.mustRun("token-value", "vault", "add", "t")
+	alice.answer(pass)
+	if out := alice.mustRun("", "vault", "verify"); !strings.Contains(out, "t: ok (11 bytes") {
+		t.Fatalf("verify: %s", out)
+	}
+
+	// Three wrong answers end it.
+	alice.answer("wrong 1 wrong 1", "wrong 2 wrong 2", "wrong 3 wrong 3")
+	_, err := alice.run("other", "vault", "add", "u")
+	if err == nil || !strings.Contains(err.Error(), "wrong passphrase") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestKeygenRefusesBeforeAsking(t *testing.T) {
+	alice := newUser(t, "alice", t.TempDir())
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	// No answers queued: asking would fail with "unexpected prompt".
+	_, err := alice.run("", "keygen")
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestVaultRemoveAsks(t *testing.T) {
+	alice := newUser(t, "alice", t.TempDir())
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	alice.mustRun("", "init")
+	alice.answer(pass)
+	alice.mustRun("v", "vault", "add", "t")
+
+	if _, err := alice.run("", "vault", "remove", "missing"); err == nil || !strings.Contains(err.Error(), `no secret "missing"`) {
+		t.Fatalf("got %v", err)
+	}
+	alice.prompter.confirms = []bool{false}
+	if _, err := alice.run("", "vault", "remove", "t"); err == nil {
+		t.Fatal("removed without confirmation")
+	}
+	if out := alice.mustRun("", "vault", "list"); !strings.Contains(out, "t") {
+		t.Fatalf("list: %s", out)
+	}
+	if out := alice.mustRun("", "vault", "remove", "--yes", "t"); !strings.Contains(out, "Removed t") {
+		t.Fatalf("remove: %s", out)
+	}
+}
+
+func TestRemovingYourselfExplains(t *testing.T) {
+	repo := t.TempDir()
+	alice := newUser(t, "alice", repo)
+	bob := newUser(t, "bob", repo)
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	bob.answer(pass, pass)
+	bob.mustRun("", "keygen")
+	alice.mustRun("", "init")
+	alice.answer(pass)
+	alice.mustRun("v", "vault", "add", "t")
+	alice.answer(pass)
+	alice.addMaintainer("bob", bob.keys())
+
+	alice.answer(pass)
+	_, err := alice.run("", "maintainers", "remove", "--yes", "alice")
+	if err == nil || !strings.Contains(err.Error(), "ask another maintainer to run the removal") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestConfirmWithoutTerminalSuggestsYes(t *testing.T) {
+	alice := newUser(t, "alice", t.TempDir())
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	alice.mustRun("", "init")
+	alice.answer(pass)
+	alice.mustRun("v", "vault", "add", "t")
+	alice.prompter.noTerminal = true
+	_, err := alice.run("", "vault", "remove", "t")
+	if err == nil || !strings.Contains(err.Error(), "no terminal to ask on (pass --yes)") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReadTypedSecretAsksTwice(t *testing.T) {
+	p := &fixedPrompter{answers: []string{"value", "value"}}
+	if v, err := readTypedSecret(p); err != nil || string(v) != "value" {
+		t.Fatalf("%q %v", v, err)
+	}
+	p = &fixedPrompter{answers: []string{"value", "vaule"}}
+	if _, err := readTypedSecret(p); err == nil || !strings.Contains(err.Error(), "differ") {
 		t.Fatalf("got %v", err)
 	}
 }
