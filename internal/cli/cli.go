@@ -34,11 +34,11 @@ type Prompter interface {
 // GitHub is the part of the GitHub API the commands use.
 type GitHub interface {
 	CurrentLogin() (string, error)
-	Role(repo, login string) (string, error)
+	Role(repo github.Repo, login string) (string, error)
 	// FileAt reads a file on the default branch; github.ErrNotFound if
 	// it does not exist.
-	FileAt(repo, path string) ([]byte, error)
-	EnvironmentExists(repo, name string) (bool, error)
+	FileAt(repo github.Repo, path string) ([]byte, error)
+	EnvironmentExists(repo github.Repo, name string) (bool, error)
 }
 
 // Env carries everything the commands touch outside of their arguments, so
@@ -180,8 +180,6 @@ func (p project) maintainers() (*maintainers.List, error) {
 	return l, err
 }
 
-// findProject uses --dir, or walks up from the working directory to the
-// first directory that holds .placet.
 // repo returns the GitHub repository: the override if given, else the
 // one the project's checkout has as its "origin" remote.
 func (p project) repo(override string) (github.Repo, error) {
@@ -234,6 +232,8 @@ func (e *Env) localRunner(cmd *cobra.Command) *localvault.Runner {
 	}
 }
 
+// findProject uses --dir, or walks up from the working directory to the
+// first directory that holds .placet.
 func findProject(cmd *cobra.Command, env *Env) (project, error) {
 	if dir, _ := cmd.Flags().GetString("dir"); dir != "" {
 		abs, err := filepath.Abs(dir)

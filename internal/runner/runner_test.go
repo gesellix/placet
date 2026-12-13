@@ -12,14 +12,19 @@ import (
 )
 
 func TestPrepareNeedsIDTokenPermission(t *testing.T) {
+	shm := t.TempDir()
 	env := &Env{
 		Getenv: func(k string) string { return map[string]string{"GITHUB_JOB": "sign"}[k] },
 		Out:    &bytes.Buffer{},
-		ShmDir: t.TempDir(),
+		ShmDir: shm,
 	}
 	_, err := Prepare(context.Background(), env, []string{"k"})
 	if err == nil || !strings.Contains(err.Error(), "id-token: write") {
 		t.Fatalf("got %v", err)
+	}
+	// The ephemeral key written before the failure is gone.
+	if entries, _ := os.ReadDir(shm); len(entries) != 0 {
+		t.Fatalf("left behind: %v", entries)
 	}
 }
 

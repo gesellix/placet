@@ -82,7 +82,7 @@ workflow file alone; those are reported as warnings.`,
 			if err != nil {
 				return err
 			}
-			c := &profileChecker{out: cmd.OutOrStdout(), gh: gh, repo: r.String(), vault: vaultNames, local: local, workflows: map[string]*workflowFile{}}
+			c := &profileChecker{out: cmd.OutOrStdout(), gh: gh, repo: r, vault: vaultNames, local: local, workflows: map[string]*workflowFile{}}
 			for _, prof := range set.Profiles() {
 				c.check(prof)
 			}
@@ -104,7 +104,7 @@ workflow file alone; those are reported as warnings.`,
 type profileChecker struct {
 	out              io.Writer
 	gh               GitHub
-	repo             string
+	repo             github.Repo
 	vault            []string
 	local            *localvault.Set
 	workflows        map[string]*workflowFile // nil: missing or unreadable

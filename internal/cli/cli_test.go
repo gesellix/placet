@@ -53,17 +53,19 @@ type fakeGitHub struct {
 	envs  map[string]bool
 }
 
-func (f fakeGitHub) FileAt(_, path string) ([]byte, error) {
+func (f fakeGitHub) FileAt(_ github.Repo, path string) ([]byte, error) {
 	if s, ok := f.files[path]; ok {
 		return []byte(s), nil
 	}
 	return nil, github.ErrNotFound
 }
 
-func (f fakeGitHub) EnvironmentExists(_, name string) (bool, error) { return f.envs[name], nil }
+func (f fakeGitHub) EnvironmentExists(_ github.Repo, name string) (bool, error) {
+	return f.envs[name], nil
+}
 
 func (f fakeGitHub) CurrentLogin() (string, error) { return f.login, nil }
-func (f fakeGitHub) Role(_, login string) (string, error) {
+func (f fakeGitHub) Role(_ github.Repo, login string) (string, error) {
 	if r, ok := f.roles[login]; ok {
 		return r, nil
 	}

@@ -9,13 +9,13 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"testing"
 	"time"
 
 	"filippo.io/age"
@@ -205,7 +205,9 @@ const FastWorkFactor = 10
 // placet build always encrypts identities with age's default work factor.
 // Call it from TestMain, before any test runs.
 func UseFastKDFForTests() {
-	if !testing.Testing() {
+	// The test binary registers -test.v (testing.Init, before TestMain);
+	// checking for it keeps the testing package out of the placet binary.
+	if flag.Lookup("test.v") == nil {
 		panic("identity: UseFastKDFForTests called outside a test")
 	}
 	workFactor = FastWorkFactor

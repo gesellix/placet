@@ -136,7 +136,7 @@ type PrepareResult struct {
 
 // Prepare creates the ephemeral key, requests the OIDC token bound to it,
 // and writes the request.
-func Prepare(ctx context.Context, env *Env, secrets []string) (*PrepareResult, error) {
+func Prepare(ctx context.Context, env *Env, secrets []string) (res *PrepareResult, err error) {
 	base, err := env.baseDir()
 	if err != nil {
 		return nil, err
@@ -145,6 +145,13 @@ func Prepare(ctx context.Context, env *Env, secrets []string) (*PrepareResult, e
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		// A failed prepare leaves no key behind; cleanup only knows the
+		// directory from prepare's outputs.
+		if err != nil {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	if err := os.WriteFile(filepath.Join(dir, marker), nil, 0o600); err != nil {
 		return nil, err
 	}
