@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -107,6 +108,14 @@ func NewRootCommand(env *Env) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       env.Version,
+		Long: `placet delivers release secrets (signing keys, registry and store
+credentials) into approved GitHub Actions runs, without storing them in
+GitHub. The secrets live encrypted in the repository (.placet/vault/) or on
+a maintainer's machine; a maintainer runs placet deliver while the release
+job waits.
+
+Getting started: placet keygen, then placet init in the repository.
+The guide: https://github.com/gesellix/placet/blob/main/docs/guide.md`,
 	}
 	if root.Version == "" {
 		root.Version = "dev"
@@ -114,18 +123,39 @@ func NewRootCommand(env *Env) *cobra.Command {
 	root.SetIn(env.Stdin)
 	root.SetOut(env.Stdout)
 	root.SetErr(env.Stderr)
-	root.PersistentFlags().String("dir", "", "repository directory (default: the nearest directory with "+ConfigDir+")")
 
-	root.AddCommand(
-		newKeygenCommand(env),
-		newRecipientCommand(env),
-		newInitCommand(env),
-		newMaintainersCommand(env),
-		newVaultCommand(env),
-		newDeliverCommand(env),
-		newReceiveCommand(env),
-		newCleanupCommand(env),
+	root.AddGroup(
+		&cobra.Group{ID: "setup", Title: "Setting up (each maintainer, once):"},
+		&cobra.Group{ID: "repo", Title: "The repository's maintainers and secrets:"},
+		&cobra.Group{ID: "release", Title: "Releasing:"},
+		&cobra.Group{ID: "runner", Title: "Runner side (used by the receive and cleanup actions):"},
 	)
+	add := func(group string, cmds ...*cobra.Command) {
+		for _, c := range cmds {
+			c.GroupID = group
+			root.AddCommand(c)
+		}
+	}
+	initCmd, maintainersCmd, vaultCmd, deliverCmd := newInitCommand(env), newMaintainersCommand(env), newVaultCommand(env), newDeliverCommand(env)
+	// --dir only where a repository is used: not for the identity or the
+	// runner commands.
+	for _, c := range []*cobra.Command{initCmd, maintainersCmd, vaultCmd, deliverCmd} {
+		c.PersistentFlags().String("dir", "", "repository directory (default: the nearest directory with "+ConfigDir+")")
+	}
+	add("setup", newKeygenCommand(env), newRecipientCommand(env), initCmd)
+	add("repo", maintainersCmd, vaultCmd)
+	add("release", deliverCmd)
+	add("runner", newReceiveCommand(env), newCleanupCommand(env))
+	root.AddGroup(&cobra.Group{ID: "other", Title: "Other:"})
+	root.SetHelpCommandGroupID("other")
+	root.SetCompletionCommandGroupID("other")
+	// pflag v1.1.0 shows every bool flag as "--yes[=true|false]"; the
+	// flags work as switches, so show them as such (spaces keep the
+	// columns aligned).
+	cobra.AddTemplateFunc("plainBools", func(s string) string {
+		return strings.ReplaceAll(s, "[=true|false]", strings.Repeat(" ", len("[=true|false]")))
+	})
+	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages | trimTrailingWhitespaces", "FlagUsages | plainBools | trimTrailingWhitespaces"))
 	return root
 }
 

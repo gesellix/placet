@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -469,5 +470,57 @@ func TestReadTypedSecretAsksTwice(t *testing.T) {
 	p = &fixedPrompter{answers: []string{"value", "vaule"}}
 	if _, err := readTypedSecret(p); err == nil || !strings.Contains(err.Error(), "differ") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestHelpGroupsAndPlainBoolFlags(t *testing.T) {
+	alice := newUser(t, "alice", t.TempDir())
+	out := alice.mustRun("", "--help")
+	for _, want := range []string{"Setting up (each maintainer, once):", "Runner side", "docs/guide.md"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help lacks %q", want)
+		}
+	}
+	if out = alice.mustRun("", "vault", "remove", "--help"); strings.Contains(out, "[=true|false]") || !strings.Contains(out, "--yes ") {
+		t.Fatalf("help: %s", out)
+	}
+	// --dir belongs to the repository commands only.
+	if _, err := alice.run("", "receive", "wait", "--dir", "x"); err == nil || !strings.Contains(err.Error(), "unknown flag: --dir") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := alice.run("", "vault", "remove", "--repo", "o/r", "x"); err == nil || !strings.Contains(err.Error(), "unknown flag: --repo") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestListJSONAndCompletion(t *testing.T) {
+	repo := t.TempDir()
+	alice := newUser(t, "alice", repo)
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	alice.mustRun("", "init")
+	alice.answer(pass)
+	alice.mustRun("v", "vault", "add", "token")
+
+	var secrets []listedSecret
+	if err := json.Unmarshal([]byte(alice.mustRun("", "vault", "list", "--json")), &secrets); err != nil {
+		t.Fatal(err)
+	}
+	if len(secrets) != 1 || secrets[0].Name != "token" || fmt.Sprint(secrets[0].Sources) != "[repository]" {
+		t.Fatalf("%+v", secrets)
+	}
+	var ms []listedMaintainer
+	if err := json.Unmarshal([]byte(alice.mustRun("", "maintainers", "list", "--json")), &ms); err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 1 || ms[0].Login != "alice" || !strings.HasPrefix(ms[0].Recipient, "age1pq1") || !strings.HasPrefix(ms[0].Signing, "placet-sig1") {
+		t.Fatalf("%+v", ms)
+	}
+
+	if out := alice.mustRun("", "__complete", "vault", "remove", ""); !strings.HasPrefix(out, "token\n") {
+		t.Fatalf("completion: %q", out)
+	}
+	if out := alice.mustRun("", "__complete", "maintainers", "remove", ""); !strings.HasPrefix(out, "alice\n") {
+		t.Fatalf("completion: %q", out)
 	}
 }

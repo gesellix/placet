@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -24,14 +26,19 @@ func newVaultCommand(env *Env) *cobra.Command {
 		Use:   "vault",
 		Short: "Manage the repository vault of encrypted secrets (and show local vaults)",
 	}
-	cmd.PersistentFlags().String("repo", "", "GitHub repository as owner/name, to find the local vaults file (default: the origin remote of the checkout)")
+	list, add, verify := newVaultListCommand(env), newVaultAddCommand(env), newVaultVerifyCommand(env)
+	// --repo only where local vaults are looked up.
+	for _, c := range []*cobra.Command{list, add, verify} {
+		c.Flags().String("repo", "", "GitHub repository as owner/name, to find the local vaults file (default: the origin remote of the checkout)")
+	}
 	cmd.AddCommand(
-		newVaultListCommand(env),
-		newVaultAddCommand(env),
+		list,
+		add,
 		withYes(&cobra.Command{
-			Use:   "remove <name>",
-			Short: "Remove a secret from the vault (it stays in the git history)",
-			Args:  cobra.ExactArgs(1),
+			Use:               "remove <name>",
+			Short:             "Remove a secret from the vault (it stays in the git history)",
+			Args:              cobra.ExactArgs(1),
+			ValidArgsFunction: completeSecretNames(env),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				p, err := findProject(cmd, env)
 				if err != nil {
@@ -53,7 +60,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 				return nil
 			},
 		}),
-		newVaultVerifyCommand(env),
+		verify,
 		&cobra.Command{
 			Use:   "rekey",
 			Short: "Re-encrypt and re-sign every secret for the current maintainers",
@@ -249,11 +256,20 @@ func sourcesOf(name string, repoNames []string, local *localvault.Set) []string 
 	return out
 }
 
+// listedSecret is one line of vault list --json.
+type listedSecret struct {
+	Name    string   `json:"name"`
+	Sources []string `json:"sources"` // "repository", or "local:<vault>"
+}
+
 func newVaultListCommand(env *Env) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the secrets and where they come from (names only, nothing is decrypted or run)",
-		Args:  cobra.NoArgs,
+		Example: `  placet vault list
+  placet vault list --json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := findProject(cmd, env)
 			if err != nil {
@@ -268,6 +284,20 @@ func newVaultListCommand(env *Env) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if asJSON {
+				list := []listedSecret{}
+				for _, n := range sortedNames(names, local) {
+					e := listedSecret{Name: n}
+					if slices.Contains(names, n) {
+						e.Sources = append(e.Sources, "repository")
+					}
+					for _, f := range local.Find(n) {
+						e.Sources = append(e.Sources, "local:"+f.Vault.Name)
+					}
+					list = append(list, e)
+				}
+				return writeJSON(out, list)
+			}
 			if len(local.Vaults()) == 0 {
 				for _, n := range names {
 					fmt.Fprintln(out, n)
@@ -286,6 +316,29 @@ func newVaultListCommand(env *Env) *cobra.Command {
 			}
 			return nil
 		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print a JSON array of {name, sources}, a stable format for scripts")
+	return cmd
+}
+
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// completeSecretNames completes the names in the repository vault.
+func completeSecretNames(env *Env) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		p, err := findProject(cmd, env)
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		names, _ := p.vault().List()
+		return names, cobra.ShellCompDirectiveNoFileComp
 	}
 }
 
