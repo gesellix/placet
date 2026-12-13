@@ -5,6 +5,7 @@ package github
 import (
 	"fmt"
 	"net/url"
+	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 	"github.com/cli/go-gh/v2/pkg/repository"
@@ -12,12 +13,15 @@ import (
 
 // Client calls the GitHub REST API.
 type Client struct {
-	rest *api.RESTClient
+	rest    *api.RESTClient
+	sleepFn func(time.Duration) // tests replace the waits between retries
 }
 
 // NewClient uses the gh CLI's authentication (gh auth login, or GH_TOKEN).
 func NewClient() (*Client, error) {
-	rest, err := api.DefaultRESTClient()
+	// The options are completed from the gh configuration, as with
+	// api.DefaultRESTClient, which sets no timeout.
+	rest, err := api.NewRESTClient(api.ClientOptions{Timeout: apiTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("GitHub authentication (run gh auth login): %w", err)
 	}
@@ -29,7 +33,7 @@ func (c *Client) CurrentLogin() (string, error) {
 	var user struct {
 		Login string `json:"login"`
 	}
-	if err := c.rest.Get("user", &user); err != nil {
+	if err := c.get("user", &user); err != nil {
 		return "", err
 	}
 	return user.Login, nil
@@ -61,7 +65,7 @@ func (c *Client) Role(repo Repo, login string) (string, error) {
 	}
 	path := fmt.Sprintf("repos/%s/%s/collaborators/%s/permission",
 		url.PathEscape(repo.Owner), url.PathEscape(repo.Name), url.PathEscape(login))
-	if err := c.rest.Get(path, &perm); err != nil {
+	if err := c.get(path, &perm); err != nil {
 		return "", err
 	}
 	if perm.RoleName != "" {

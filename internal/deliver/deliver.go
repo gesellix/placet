@@ -147,7 +147,7 @@ func (d *deliverer) pickRun() (*github.Run, error) {
 	if d.opts.RunID != 0 {
 		run, err := d.GitHub.Run(d.opts.RunID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read run %d: %w", d.opts.RunID, err)
 		}
 		if !run.Active() {
 			return nil, fmt.Errorf("run %d is %s, not waiting or in progress", run.ID, run.Status)
@@ -156,7 +156,7 @@ func (d *deliverer) pickRun() (*github.Run, error) {
 	}
 	runs, err := d.GitHub.ActiveRuns()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list active runs: %w", err)
 	}
 	workflows := map[string]bool{}
 	for _, w := range d.Profiles.Workflows() {
@@ -190,7 +190,7 @@ func (d *deliverer) pickRun() (*github.Run, error) {
 func (d *deliverer) approve(run *github.Run) error {
 	pending, err := d.GitHub.PendingDeployments(run.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf("list pending deployments: %w", err)
 	}
 	for _, p := range pending {
 		if !p.CanApprove {
@@ -201,7 +201,7 @@ func (d *deliverer) approve(run *github.Run) error {
 			return err
 		}
 		if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, "approved with placet deliver"); err != nil {
-			return err
+			return fmt.Errorf("approve environment %s: %w", p.EnvironmentName, err)
 		}
 		d.logf("Approved environment %s.", p.EnvironmentName)
 	}
@@ -219,8 +219,10 @@ type pending struct {
 func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pending, error) {
 	deadline := d.now().Add(d.opts.Timeout)
 	announced := false
+	poll := d.poller()
 	for {
 		reqs, err := d.openRequests(run)
+		wait, err := poll.next(err)
 		if err != nil {
 			return nil, err
 		}
@@ -232,18 +234,56 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 			announced = true
 		}
 		if d.now().After(deadline) {
-			return nil, fmt.Errorf("the run asked for no secrets within %s", d.opts.Timeout)
+			return nil, poll.timeout(fmt.Errorf("the run asked for no secrets within %s", d.opts.Timeout))
 		}
-		if err := d.sleep(ctx, d.opts.Interval); err != nil {
+		if err := d.sleep(ctx, wait); err != nil {
 			return nil, err
 		}
 	}
 }
 
+// poller keeps a polling loop going through transient API errors, with a
+// growing delay, and remembers the last one for the timeout message.
+type poller struct {
+	d       *deliverer
+	backoff github.Backoff
+	lastErr error
+}
+
+func (d *deliverer) poller() *poller {
+	return &poller{d: d, backoff: github.Backoff{Base: d.opts.Interval, Max: time.Minute}}
+}
+
+// next returns how long to wait before the next attempt; a non-transient
+// error is returned as is.
+func (p *poller) next(err error) (time.Duration, error) {
+	if err == nil {
+		p.backoff.Reset()
+		p.lastErr = nil
+		return p.d.opts.Interval, nil
+	}
+	wait, transient := p.backoff.Next(err)
+	if !transient {
+		return 0, err
+	}
+	if p.lastErr == nil {
+		p.d.logf("GitHub API error, retrying: %v", err)
+	}
+	p.lastErr = err
+	return wait, nil
+}
+
+func (p *poller) timeout(err error) error {
+	if p.lastErr != nil {
+		return fmt.Errorf("%w (last error: %w)", err, p.lastErr)
+	}
+	return err
+}
+
 func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 	artifacts, err := d.GitHub.Artifacts(run.ID, "")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list the run's artifacts: %w", err)
 	}
 	acked := map[string]bool{}
 	for _, a := range artifacts {
@@ -259,7 +299,7 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		}
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.RequestFile)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("download artifact %s: %w", a.Name, err)
 		}
 		req, err := delivery.ParseRequest(data)
 		if err != nil {
@@ -380,7 +420,7 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 	// token, and its current attempt must be the token's.
 	current, err := d.GitHub.Run(run.ID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("read run %d: %w", run.ID, err)
 	}
 	if job.RunID != current.ID || job.RunAttempt != current.Attempt {
 		return nil, nil, nil, fmt.Errorf("job %d belongs to run %d attempt %d, not run %d attempt %d", job.ID, job.RunID, job.RunAttempt, current.ID, current.Attempt)
@@ -405,7 +445,7 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 
 	repoID, err := d.GitHub.RepoID()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("read the repository: %w", err)
 	}
 	want := oidc.Expect{
 		Recipient:           p.req.Recipient,
@@ -485,7 +525,7 @@ func (d *deliverer) secret(ctx context.Context, name string, local *localvault.E
 func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Binding, nonce string, sealed []byte) (err error) {
 	sha, err := d.GitHub.CreateBlob(sealed)
 	if err != nil {
-		return err
+		return fmt.Errorf("upload the payload: %w", err)
 	}
 	ref := delivery.PayloadRef(b)
 	if err := d.GitHub.CreateRef(ref, sha); err != nil {
@@ -503,34 +543,49 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, b delivery.Bin
 
 	deadline := d.now().Add(d.opts.Timeout)
 	rejected := map[int64]bool{}
+	poll := d.poller()
 	for {
-		artifacts, err := d.GitHub.Artifacts(run.ID, delivery.AckArtifact(b.CheckRunID))
+		ack, err := d.findAck(run, b, nonce, rejected)
+		wait, err := poll.next(err)
 		if err != nil {
 			return err
 		}
-		for _, a := range artifacts {
-			if rejected[a.ID] {
-				continue
-			}
-			data, err := d.GitHub.ArtifactFile(a.ID, delivery.AckFile)
-			if err != nil {
-				return err
-			}
-			// Any job of the run can upload an artifact by this name: one
-			// that does not fit is ignored, not taken as an answer.
-			if err := checkAck(data, b, nonce); err != nil {
-				rejected[a.ID] = true
-				d.logf("Ignoring acknowledgement artifact %d: %v", a.ID, err)
-				continue
-			}
+		if ack {
 			d.logf("Delivered: the run confirmed receipt.")
 			return nil
 		}
 		if d.now().After(deadline) {
-			return fmt.Errorf("the run did not confirm within %s", d.opts.Timeout)
+			return poll.timeout(fmt.Errorf("the run did not confirm within %s", d.opts.Timeout))
 		}
-		if err := d.sleep(ctx, d.opts.Interval); err != nil {
+		if err := d.sleep(ctx, wait); err != nil {
 			return err
 		}
 	}
+}
+
+// findAck looks for the job's acknowledgement. Artifacts that do not fit
+// are remembered in rejected and reported once.
+func (d *deliverer) findAck(run *github.Run, b delivery.Binding, nonce string, rejected map[int64]bool) (bool, error) {
+	artifacts, err := d.GitHub.Artifacts(run.ID, delivery.AckArtifact(b.CheckRunID))
+	if err != nil {
+		return false, fmt.Errorf("list the run's artifacts: %w", err)
+	}
+	for _, a := range artifacts {
+		if rejected[a.ID] {
+			continue
+		}
+		data, err := d.GitHub.ArtifactFile(a.ID, delivery.AckFile)
+		if err != nil {
+			return false, fmt.Errorf("download artifact %s: %w", a.Name, err)
+		}
+		// Any job of the run can upload an artifact by this name: one that
+		// does not fit is ignored, not taken as an answer.
+		if err := checkAck(data, b, nonce); err != nil {
+			rejected[a.ID] = true
+			d.logf("Ignoring acknowledgement artifact %d: %v", a.ID, err)
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }

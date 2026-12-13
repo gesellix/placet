@@ -25,7 +25,7 @@ func NewClientWithToken(token string) (*Client, error) {
 	if token == "" {
 		return nil, errors.New("no GitHub token (is GITHUB_TOKEN passed to the step?)")
 	}
-	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: "github.com"})
+	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: "github.com", Timeout: apiTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func (c *Client) RepoID(repo Repo) (string, error) {
 	var r struct {
 		ID int64 `json:"id"`
 	}
-	if err := c.rest.Get(repoPath(repo, ""), &r); err != nil {
+	if err := c.get(repoPath(repo, ""), &r); err != nil {
 		return "", err
 	}
 	return strconv.FormatInt(r.ID, 10), nil
@@ -87,7 +87,7 @@ func (r *Run) Workflow() string {
 // Run returns one workflow run.
 func (c *Client) Run(repo Repo, id int64) (*Run, error) {
 	var r Run
-	if err := c.rest.Get(repoPath(repo, "actions/runs/%d", id), &r); err != nil {
+	if err := c.get(repoPath(repo, "actions/runs/%d", id), &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -100,7 +100,7 @@ func (c *Client) ActiveRuns(repo Repo) ([]Run, error) {
 		var page struct {
 			Runs []Run `json:"workflow_runs"`
 		}
-		if err := c.rest.Get(repoPath(repo, "actions/runs?status=%s&per_page=50", status), &page); err != nil {
+		if err := c.get(repoPath(repo, "actions/runs?status=%s&per_page=50", status), &page); err != nil {
 			return nil, err
 		}
 		out = append(out, page.Runs...)
@@ -123,7 +123,7 @@ type Job struct {
 // Job returns a job by its ID, which is the check run ID in its OIDC token.
 func (c *Client) Job(repo Repo, id int64) (*Job, error) {
 	var j Job
-	if err := c.rest.Get(repoPath(repo, "actions/jobs/%d", id), &j); err != nil {
+	if err := c.get(repoPath(repo, "actions/jobs/%d", id), &j); err != nil {
 		return nil, err
 	}
 	return &j, nil
@@ -145,7 +145,7 @@ func (c *Client) Artifacts(repo Repo, runID int64, name string) ([]Artifact, err
 	var page struct {
 		Artifacts []Artifact `json:"artifacts"`
 	}
-	if err := c.rest.Get(path, &page); err != nil {
+	if err := c.get(path, &page); err != nil {
 		return nil, err
 	}
 	return page.Artifacts, nil
@@ -153,14 +153,18 @@ func (c *Client) Artifacts(repo Repo, runID int64, name string) ([]Artifact, err
 
 // ArtifactFile downloads an artifact and returns one file from its ZIP.
 func (c *Client) ArtifactFile(repo Repo, artifactID int64, file string) ([]byte, error) {
-	resp, err := c.rest.Request(http.MethodGet, repoPath(repo, "actions/artifacts/%d/zip", artifactID), http.NoBody)
+	var data []byte
+	err := c.retry(func() error {
+		resp, err := c.rest.Request(http.MethodGet, repoPath(repo, "actions/artifacts/%d/zip", artifactID), http.NoBody)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		data, err = io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
 	}
 	if len(data) > maxDownload {
 		return nil, errors.New("artifact too large")
@@ -206,7 +210,7 @@ func (c *Client) PendingDeployments(repo Repo, runID int64) ([]PendingDeployment
 		} `json:"environment"`
 		CanApprove bool `json:"current_user_can_approve"`
 	}
-	if err := c.rest.Get(repoPath(repo, "actions/runs/%d/pending_deployments", runID), &raw); err != nil {
+	if err := c.get(repoPath(repo, "actions/runs/%d/pending_deployments", runID), &raw); err != nil {
 		return nil, err
 	}
 	out := make([]PendingDeployment, 0, len(raw))
@@ -242,7 +246,8 @@ func (c *Client) CreateBlob(repo Repo, data []byte) (string, error) {
 	var r struct {
 		SHA string `json:"sha"`
 	}
-	if err := c.rest.Post(repoPath(repo, "git/blobs"), bytes.NewReader(body), &r); err != nil {
+	// Creating the same blob twice is harmless: it has the same SHA.
+	if err := c.retry(func() error { return c.rest.Post(repoPath(repo, "git/blobs"), bytes.NewReader(body), &r) }); err != nil {
 		return "", err
 	}
 	return r.SHA, nil
@@ -272,7 +277,7 @@ func (c *Client) RefBlob(repo Repo, ref string) (data []byte, found bool, err er
 			SHA  string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := c.rest.Get(repoPath(repo, "git/ref/%s", ref), &r); err != nil {
+	if err := c.get(repoPath(repo, "git/ref/%s", ref), &r); err != nil {
 		var httpErr *api.HTTPError
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
 			return nil, false, nil
@@ -287,7 +292,7 @@ func (c *Client) RefBlob(repo Repo, ref string) (data []byte, found bool, err er
 		Encoding string `json:"encoding"`
 		Size     int64  `json:"size"`
 	}
-	if err := c.rest.Get(repoPath(repo, "git/blobs/%s", r.Object.SHA), &blob); err != nil {
+	if err := c.get(repoPath(repo, "git/blobs/%s", r.Object.SHA), &blob); err != nil {
 		return nil, true, err
 	}
 	if blob.Encoding != "base64" {
@@ -324,7 +329,7 @@ func (c *Client) FileAt(repo Repo, path, ref string) ([]byte, error) {
 		Content  string `json:"content"`
 		Size     int64  `json:"size"`
 	}
-	if err := c.rest.Get(repoPath(repo, "contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), &r); err != nil {
+	if err := c.get(repoPath(repo, "contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), &r); err != nil {
 		var httpErr *api.HTTPError
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
 			return nil, ErrNotFound

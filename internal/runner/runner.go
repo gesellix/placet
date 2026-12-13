@@ -390,20 +390,39 @@ func loadMaintainers(gh GitHub, configDir, sha string) (*maintainers.List, error
 	return list, nil
 }
 
+// pollRef polls for the payload ref until the deadline. Transient API
+// errors (server errors, rate limits, network failures) do not end the
+// wait; they slow it down.
 func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, interval time.Duration) ([]byte, error) {
 	deadline := env.now().Add(timeout)
+	backoff := github.Backoff{Base: interval, Max: time.Minute}
+	var lastErr error
 	for {
 		data, found, err := gh.RefBlob(ref)
-		if err != nil {
-			return nil, err
-		}
-		if found {
+		wait := interval
+		switch {
+		case err == nil && found:
 			return data, nil
+		case err == nil:
+			backoff.Reset()
+			lastErr = nil
+		default:
+			d, transient := backoff.Next(err)
+			if !transient {
+				return nil, fmt.Errorf("read refs/%s: %w", ref, err)
+			}
+			if lastErr == nil {
+				env.logf("::warning::reading refs/%s failed, retrying: %v", ref, err)
+			}
+			lastErr, wait = err, d
 		}
 		if env.now().After(deadline) {
+			if lastErr != nil {
+				return nil, fmt.Errorf("no delivery within %s (last error: %w)", timeout, lastErr)
+			}
 			return nil, fmt.Errorf("no delivery within %s", timeout)
 		}
-		if err := env.sleep(ctx, interval); err != nil {
+		if err := env.sleep(ctx, wait); err != nil {
 			return nil, err
 		}
 	}
