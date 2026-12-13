@@ -34,7 +34,10 @@ func newDeliverCommand(env *Env) *cobra.Command {
 		interval time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "deliver",
+		Use: "deliver",
+		Example: `  placet deliver                      # the one waiting run of a profiled workflow
+  placet deliver --run 1234567890     # a run chosen by its ID (from its URL)
+  placet deliver --repo owner/name    # when the checkout's origin is elsewhere`,
 		Short: "Deliver secrets to a waiting workflow run",
 		Long: `Deliver the secrets a workflow run asks for, after checking that the run's key
 really belongs to it (OIDC token: repository, run, attempt, job, environment,

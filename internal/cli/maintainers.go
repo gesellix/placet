@@ -135,7 +135,9 @@ rotate those secrets (new keys, new tokens) and update the vault.`,
 func newMaintainersAddCommand(env *Env) *cobra.Command {
 	var replace bool
 	cmd := &cobra.Command{
-		Use:   "add <login> <age-key> [<signing-key>]",
+		Use: "add <login> <age-key> [<signing-key>]",
+		Example: `  placet maintainers add octocat age1pq1... placet-sig1:...
+  placet maintainers add --replace octocat $(placet recipient)   # your own new keys`,
 		Short: "Add a maintainer and re-encrypt the vault to include them",
 		Long: `Add a maintainer with the public keys "placet recipient" prints, and
 re-encrypt the vault to include them:
