@@ -435,12 +435,13 @@ func loadMaintainers(gh GitHub, configDir, sha string) (*maintainers.List, error
 // errors (server errors, rate limits, network failures) do not end the
 // wait; they slow it down.
 func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, interval time.Duration) ([]byte, error) {
-	deadline := env.now().Add(timeout)
+	start := env.now()
+	deadline := start.Add(timeout)
 	backoff := github.Backoff{Base: interval, Max: time.Minute}
 	var lastErr error
 	for {
 		data, found, err := gh.RefBlob(ref)
-		wait := interval
+		wait := pollInterval(interval, env.now().Sub(start))
 		switch {
 		case err == nil && found:
 			return data, nil
@@ -467,6 +468,22 @@ func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, inte
 		if err := env.sleep(ctx, wait); err != nil {
 			return nil, err
 		}
+	}
+}
+
+// pollInterval slows the polling down the longer a job waits: every poll
+// is an API request on the job's GITHUB_TOKEN, whose rate limit the whole
+// repository shares (1,000 requests per hour), and several matrix legs may
+// wait at once. A maintainer who delivers early is noticed within base;
+// later, within 15 and then 30 seconds, which deliver waits for anyway.
+func pollInterval(base, waited time.Duration) time.Duration {
+	switch {
+	case waited < time.Minute:
+		return base
+	case waited < 5*time.Minute:
+		return max(base, 15*time.Second)
+	default:
+		return max(base, 30*time.Second)
 	}
 }
 

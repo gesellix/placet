@@ -260,6 +260,11 @@ jobs:
   run's commit through the API (`contents: read` is enough) and accepts only
   a payload signed by a maintainer listed there. If your placet directory is
   not `.placet` at the repository root, set the `config-dir` input.
+- **Waiting costs API requests.** The job looks for the delivery every 5
+  seconds (`interval`) during the first minute, then every 15, after 5
+  minutes every 30. Each look is a request on the job's `GITHUB_TOKEN`,
+  whose rate limit (1,000 requests per hour) the whole repository shares;
+  a 15 minute wait takes about 50.
 - **Keep the job small.** Every step in it can read the secrets. Install
   tools and dependencies before `receive`, and use as few third-party
   actions as possible after it.
@@ -376,7 +381,7 @@ directory with `.placet`).
 | `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
-| `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
+| `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 
 The `vault` commands take `--repo owner/name` to find your local vaults file

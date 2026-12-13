@@ -27,10 +27,11 @@ func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "de
 
 func newDeliverCommand(env *Env) *cobra.Command {
 	var (
-		runID   int64
-		yes     bool
-		repo    string
-		timeout time.Duration
+		runID    int64
+		yes      bool
+		repo     string
+		timeout  time.Duration
+		interval time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "deliver",
@@ -127,13 +128,14 @@ payload.`,
 					return ok, err
 				},
 				Out: cmd.OutOrStdout(),
-			}, deliver.Options{RunID: runID, Yes: yes, Timeout: timeout, Interval: 3 * time.Second})
+			}, deliver.Options{RunID: runID, Yes: yes, Timeout: timeout, Interval: interval})
 		},
 	}
 	cmd.Flags().Int64Var(&runID, "run", 0, "the workflow run ID (default: the one waiting run)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before approving and delivering")
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request, and again for each job's confirmation")
+	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "how often to look for the request and the confirmation")
 	return cmd
 }
 
@@ -275,7 +277,7 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 	}
 	wait.Flags().StringVar(&dir, "work-dir", "", "the work directory from prepare")
 	wait.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for a maintainer")
-	wait.Flags().DurationVar(&interval, "interval", 5*time.Second, "how often to look for the payload")
+	wait.Flags().DurationVar(&interval, "interval", 5*time.Second, "how often to look for the payload during the first minute (then every 15s, after 5 minutes every 30s, to spare the token's rate limit)")
 	wait.Flags().StringVar(&configDir, "config-dir", "", "the placet directory in the repository, whose maintainers list at the run's commit decides whose signature the payload may carry (default: $"+runner.EnvConfigDir+", or "+runner.DefaultConfigDir+")")
 
 	cmd.AddCommand(prepare, wait)

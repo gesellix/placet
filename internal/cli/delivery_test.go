@@ -161,8 +161,8 @@ func TestDeliverWiring(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 
-	run("deliver", "--repo", "o/r", "--run", "42", "--yes", "--timeout", "2m")
-	if opts.RunID != 42 || !opts.Yes || opts.Timeout != 2*time.Minute {
+	run("deliver", "--repo", "o/r", "--run", "42", "--yes", "--timeout", "2m", "--interval", "7s")
+	if opts.RunID != 42 || !opts.Yes || opts.Timeout != 2*time.Minute || opts.Interval != 7*time.Second {
 		t.Fatalf("options %+v", opts)
 	}
 }
