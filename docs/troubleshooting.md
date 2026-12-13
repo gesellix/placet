@@ -91,6 +91,15 @@ secrets. Add a profile (guide, section 5) and commit it.
 The run was re-run after the job asked for secrets, so the request belongs
 to an older attempt. Deliver to the current attempt once its job asks.
 
+### deliver: `not approving environment <env>: ... (approve it in GitHub if you mean to)`
+
+The run waits for an Environment, but no profile in `.placet/delivery`
+names this workflow with this Environment and a ref pattern that fits the
+run's branch or tag; pull request runs never fit. Approving would release
+the Environment's secrets to a run that cannot get placet's anyway. Check
+the profile, or approve in GitHub if the run needs the Environment for
+something else.
+
 ### deliver: `refs/placet/... exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?`
 
 A payload ref for this job exists. Answer `y` if no other maintainer is

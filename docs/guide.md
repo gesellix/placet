@@ -280,10 +280,12 @@ placet deliver
 
 deliver finds the waiting run of a workflow listed in `.placet/delivery`
 (or takes `--run <id>`), approves a pending deployment if the Environment
-requires reviewers, verifies the job's key, and shows what it found:
+requires reviewers (only when a profile names that workflow, Environment
+and the run's branch or tag), verifies the job's key, and shows what it
+found:
 
 ```
-Verified: the key belongs to job "sign" of run 123 attempt 1 (profile [android]).
+Verified: the key belongs to job "sign" (check run 456) of run 123 attempt 1 (profile [android]).
   workflow  owner/repo/.github/workflows/release.yml@refs/tags/v1.2.0 at <sha>
   ref       refs/tags/v1.2.0 (tag, protected), event push, by someone
   env       release

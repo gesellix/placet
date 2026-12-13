@@ -72,6 +72,17 @@ func (p *Profile) MatchesJob(name string) bool {
 	return glob(p.Job, name)
 }
 
+// MatchesRef reports whether a full ref (refs/heads/... or refs/tags/...)
+// fits one of the profile's ref patterns.
+func (p *Profile) MatchesRef(ref string) bool {
+	for _, r := range p.Refs {
+		if ok, err := path.Match(r, ref); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
 // glob matches '*' (any text, also empty) and '?' (one character); every
 // other character stands for itself.
 func glob(pattern, name string) bool {
