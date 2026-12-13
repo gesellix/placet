@@ -118,9 +118,15 @@ payload.`,
 					}
 					return signerFor(l, id)
 				},
-				KeySet:  func(ctx context.Context) (oidc.KeySet, error) { return oidc.FetchKeySet(ctx, httpClient) },
-				Confirm: env.Prompter.Confirm,
-				Out:     cmd.OutOrStdout(),
+				KeySet: func(ctx context.Context) (oidc.KeySet, error) { return oidc.FetchKeySet(ctx, httpClient) },
+				Confirm: func(q string) (bool, error) {
+					ok, err := env.Prompter.Confirm(q)
+					if errors.Is(err, ErrNoTerminal) {
+						return false, fmt.Errorf("%w (pass --yes)", err)
+					}
+					return ok, err
+				},
+				Out: cmd.OutOrStdout(),
 			}, deliver.Options{RunID: runID, Yes: yes, Timeout: timeout, Interval: 3 * time.Second})
 		},
 	}

@@ -365,13 +365,13 @@ directory with `.placet`).
 | `recipient` | Print your public keys, for `maintainers add`. |
 | `init [--login <login>]` | Create `.placet/` with you as the first maintainer (login from your gh login by default). |
 | `maintainers add <login> <age-key> [<signing-key>] [--replace]` | Add a maintainer, or change their keys, and re-encrypt the vault. |
-| `maintainers remove <login>` | Remove a maintainer and re-encrypt the vault without them. |
+| `maintainers remove <login> [--yes]` | Remove a maintainer and re-encrypt the vault without them (asks first). Another maintainer must remove you. |
 | `maintainers list` | Show the maintainers and their keys. |
 | `maintainers check [--repo owner/name]` | Compare the list with the GitHub roles of each login. |
 | `vault add <name> [--file <path> \| --from <local vault>] [--replace]` | Sign and encrypt a secret into the repository vault (from stdin without `--file`). |
 | `vault list` | Names and where each secret comes from; nothing is decrypted. |
 | `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
-| `vault remove <name>` | Remove a secret (it stays in the git history). |
+| `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
 | `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |

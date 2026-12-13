@@ -116,7 +116,7 @@ func newMaintainersCommand(env *Env) *cobra.Command {
 			},
 		},
 		newMaintainersAddCommand(env),
-		&cobra.Command{
+		withYes(&cobra.Command{
 			Use:   "remove <login>",
 			Short: "Remove a maintainer and re-encrypt the vault without them",
 			Long: `Remove a maintainer and re-encrypt the vault without them.
@@ -137,10 +137,17 @@ rotate those secrets (new keys, new tokens) and update the vault.`,
 				if err := l.Remove(args[0]); err != nil {
 					return err
 				}
+				if err := env.confirm(cmd, fmt.Sprintf("Remove maintainer %s and re-encrypt the vault without them?", args[0])); err != nil {
+					return err
+				}
 				msg := fmt.Sprintf("Removed %s. They may still hold earlier copies of the secrets: rotate them to revoke access.", args[0])
-				return saveAndRekey(cmd, env, p, l, msg)
+				err = saveAndRekey(cmd, env, p, l, msg)
+				if errors.Is(err, errNotMaintainer) {
+					return fmt.Errorf("%w: to remove yourself, ask another maintainer to run the removal (the vault is re-signed by a remaining maintainer)", err)
+				}
+				return err
 			},
-		},
+		}),
 		newMaintainersCheckCommand(env),
 	)
 	return cmd
@@ -255,13 +262,15 @@ func sameRecipients(a, b *maintainers.List) bool {
 	return keys(a) == keys(b)
 }
 
+var errNotMaintainer = errors.New("your key is not in the maintainers list")
+
 // signerFor finds the maintainer running the command, by their age key,
 // and checks that their identity and their entry carry the same signing
 // key.
 func signerFor(l *maintainers.List, id *identity.Identity) (vault.Signer, error) {
 	m, ok := l.FindByRecipient(id.Age.Recipient())
 	if !ok {
-		return vault.Signer{}, errors.New("your key is not in the maintainers list")
+		return vault.Signer{}, errNotMaintainer
 	}
 	fix := fmt.Sprintf("placet maintainers add --replace %s $(placet recipient)", m.Login)
 	if id.Signing == nil {

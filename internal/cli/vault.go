@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -27,7 +28,7 @@ func newVaultCommand(env *Env) *cobra.Command {
 	cmd.AddCommand(
 		newVaultListCommand(env),
 		newVaultAddCommand(env),
-		&cobra.Command{
+		withYes(&cobra.Command{
 			Use:   "remove <name>",
 			Short: "Remove a secret from the vault (it stays in the git history)",
 			Args:  cobra.ExactArgs(1),
@@ -36,13 +37,22 @@ func newVaultCommand(env *Env) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if has, err := p.vault().Has(args[0]); err != nil || !has {
+					if err == nil {
+						err = fmt.Errorf("no secret %q in the repository vault", args[0])
+					}
+					return err
+				}
+				if err := env.confirm(cmd, fmt.Sprintf("Remove secret %s from the repository vault?", args[0])); err != nil {
+					return err
+				}
 				if err := p.vault().Remove(args[0]); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. Earlier versions stay in the git history.\n", args[0])
 				return nil
 			},
-		},
+		}),
 		newVaultVerifyCommand(env),
 		&cobra.Command{
 			Use:   "rekey",
@@ -187,7 +197,7 @@ func readSecretValue(env *Env, file string) ([]byte, error) {
 		return readLimited(file)
 	}
 	if f, ok := env.Stdin.(*os.File); ok && isTerminal(f) {
-		return env.Prompter.ReadSecret("Secret value: ")
+		return readTypedSecret(env.Prompter)
 	}
 	b, err := io.ReadAll(io.LimitReader(env.Stdin, maxSecretSize+1))
 	if err != nil {
@@ -360,4 +370,24 @@ that has a passphrase asks for it once.`,
 			return nil
 		},
 	}
+}
+
+// readTypedSecret reads a secret typed on the terminal twice, since a typo
+// would otherwise be stored, signed, and found only at release time.
+func readTypedSecret(p Prompter) ([]byte, error) {
+	value, err := p.ReadSecret("Secret value: ")
+	if err != nil {
+		return nil, err
+	}
+	again, err := p.ReadSecret("Repeat the secret value: ")
+	if err != nil {
+		clear(value)
+		return nil, err
+	}
+	defer clear(again)
+	if !bytes.Equal(value, again) {
+		clear(value)
+		return nil, errors.New("the values differ, nothing was stored")
+	}
+	return value, nil
 }
