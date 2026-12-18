@@ -2,6 +2,7 @@
 {{ define "main" }}
 <article>
 <h1>Non placet: page not found</h1>
+<img src="{{ "404.webp" | relURL }}" width="1200" height="630" alt="A Latin form on parchment asks: Ubi est pagina? The box Non placet is ticked, and a red stamp says: Non placet, error CDIV.">
 <p>There is no page at this address. It may have moved, or the link is wrong.</p>
 <p>Go to the <a href="{{ site.Home.RelPermalink }}">start page</a>{{ with site.GetPage "/guide" }}, the <a href="{{ .RelPermalink }}">guide</a>{{ end }}{{ with site.GetPage "/troubleshooting" }} or <a href="{{ .RelPermalink }}">troubleshooting</a>{{ end }}.</p>
 </article>

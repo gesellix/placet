@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="840" viewBox="0 0 1600 840">
+<!-- Source of static/404.webp: rendered at 1600x840 with headless Chrome on macOS (uses the Copperplate font). -->
+<defs>
+ <linearGradient id="p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6ecd2"/><stop offset="1" stop-color="#e6d3a6"/></linearGradient>
+ <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b99a5f"/><stop offset=".4" stop-color="#f3e5c0"/><stop offset="1" stop-color="#a98a50"/></linearGradient>
+ <filter id="edge" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".03" numOctaves="3" seed="4"/><feDisplacementMap in="SourceGraphic" scale="9"/></filter>
+ <filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-opacity=".45"/></filter>
+ <filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
+  <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="4" seed="11" result="n"/>
+  <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -9 6.6" result="m"/>
+  <feDisplacementMap in="SourceGraphic" in2="n" scale="5" result="d"/><feComposite in="d" in2="m" operator="in"/></filter>
+ <!-- Marble: soft clouds, and two layers of veins where the noise crosses its middle value. -->
+ <filter id="cloud" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".0025 .004" numOctaves="5" seed="21"/>
+  <feColorMatrix type="matrix" values="0 0 0 0 .62  0 0 0 0 .68  0 0 0 0 .76  1.9 0 0 0 -.72"/></filter>
+ <filter id="vein" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".0012 .0034" numOctaves="7" seed="8"/>
+  <feColorMatrix type="matrix" values="0 0 0 0 .93  0 0 0 0 .95  0 0 0 0 .98  1 0 0 0 0"/><feComponentTransfer><feFuncA type="table" tableValues="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .08 .25 .9 .15 .05 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/></feComponentTransfer><feGaussianBlur stdDeviation="1.3"/></filter>
+ <filter id="vein2" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".0025 .006" numOctaves="7" seed="33"/>
+  <feColorMatrix type="matrix" values="0 0 0 0 .8  0 0 0 0 .84  0 0 0 0 .9  0 1 0 0 0"/><feComponentTransfer><feFuncA type="table" tableValues="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .05 .45 .05 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/></feComponentTransfer><feGaussianBlur stdDeviation="1.3"/></filter>
+</defs>
+<rect width="1600" height="840" fill="#2b3442"/>
+<g transform="rotate(-24 800 420) translate(-200 -420)"><rect width="2000" height="1680" filter="url(#cloud)" opacity=".38"/><rect width="2000" height="1680" filter="url(#vein)" opacity=".6"/><rect width="2000" height="1680" filter="url(#vein2)" opacity=".4"/></g>
+<g filter="url(#sh)">
+ <rect x="250" y="90" width="1100" height="660" fill="url(#p)" filter="url(#edge)"/>
+ <rect x="215" y="58" width="1170" height="54" rx="27" fill="url(#r)"/><rect x="215" y="728" width="1170" height="54" rx="27" fill="url(#r)"/>
+</g>
+<g fill="#4a3519" font-family="Copperplate, 'Baskerville', serif">
+ <text x="800" y="225" text-anchor="middle" font-size="76">Ubi est pagina?</text>
+ <path d="M420 268H1180" stroke="#4a3519" stroke-width="3"/>
+ <g font-size="46">
+  <text x="370" y="375" opacity=".7">Petis</text><text x="660" y="375">Paginam</text>
+  <text x="370" y="465" opacity=".7">Locus</text><text x="660" y="465">Ignotus</text>
+  <text x="370" y="555" opacity=".7">Numerus</text><text x="660" y="555">CDIV</text>
+ </g>
+ <g font-size="36"><rect x="372" y="628" width="30" height="30" fill="none" stroke="#4a3519" stroke-width="3"/><text x="420" y="655">Placet</text>
+ <rect x="662" y="628" width="30" height="30" fill="none" stroke="#4a3519" stroke-width="3"/><text x="710" y="655">Non placet</text></g>
+ <path d="M658 640l16 16 34-46" fill="none" stroke="#a51d1d" stroke-width="8" stroke-linecap="round"/>
+</g>
+<g transform="translate(1120 455) rotate(-12) scale(.82)" filter="url(#ink)" fill="#b01c1c" stroke="none" font-family="Copperplate, serif" text-anchor="middle" font-weight="bold">
+ <rect x="-262" y="-112" width="524" height="224" rx="20" fill="none" stroke="#b01c1c" stroke-width="13"/>
+ <rect x="-240" y="-90" width="480" height="180" rx="10" fill="none" stroke="#b01c1c" stroke-width="4"/>
+ <text y="14" font-size="84" textLength="440" lengthAdjust="spacingAndGlyphs">NON PLACET</text>
+ <text y="64" font-size="38" letter-spacing="5">Error CDIV</text>
+</g>
+</svg>
