@@ -53,13 +53,15 @@ lint-actions:
 	docker run --rm -v "$(CURDIR)":/repo -w /repo $(call tool_image,zizmor) --offline .github/workflows receive cleanup setup
 
 # Findings fail the target (--error). SEMGREP_ARGS adds options, for example
-# --sarif-output=semgrep.sarif in CI.
+# --sarif-output=semgrep.sarif in CI. site/layouts is left out: the rules for
+# HTML templates are made for Flask, Django and Mustache, and report every
+# Hugo template variable, which Go's html/template escapes by context.
 SEMGREP_ARGS ?=
 .PHONY: semgrep
 semgrep:
 	docker run --rm -v "$(CURDIR)":/src -w /src $(call tool_image,semgrep) \
 		semgrep scan --config p/security-audit --config p/secrets --config p/golang \
-		--metrics=off --error --exclude=bin --exclude=dist $(SEMGREP_ARGS)
+		--metrics=off --error --exclude=bin --exclude=dist --exclude=site/layouts $(SEMGREP_ARGS)
 
 .PHONY: vuln
 vuln:
@@ -84,6 +86,17 @@ release-record:
 release-check:
 	@test -n "$(VERSION)" || { echo "usage: make release-check VERSION=v0.1.0"; exit 1; }
 	$(release_build)
+
+# The website (site/ and docs/), built into dist/site, then checked: every
+# internal link and anchor must exist. The path under dist/site is the one of
+# the base URL, so that absolute links resolve.
+.PHONY: site
+site:
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)":/project -w /project/site \
+		-e HUGO_CACHEDIR=/tmp/hugo $(call tool_image,hugo) \
+		build --noBuildLock --cleanDestinationDir --panicOnWarning -d /project/dist/site/placet
+	docker run --rm -v "$(CURDIR)/dist/site":/site:ro $(call tool_image,lychee) \
+		--offline --include-fragments --no-progress --root-dir /site --index-files index.html /site/placet
 
 .PHONY: check
 check: fmt-check vet lint test test-js

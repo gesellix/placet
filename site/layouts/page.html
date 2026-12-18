@@ -1,0 +1,9 @@
+{{ define "main" }}
+{{ with .TableOfContents }}
+<details class="toc"><summary>On this page</summary>{{ . }}</details>
+{{ end }}
+<article>{{ .Content }}</article>
+{{ with .File }}
+<p class="edit"><a href="{{ site.Params.repo }}/blob/main/docs/{{ path.Join .Path }}">This page on GitHub</a></p>
+{{ end }}
+{{ end }}

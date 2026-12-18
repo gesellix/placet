@@ -1,0 +1,55 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfaf7, #17191c);
+  --fg: light-dark(#22262b, #e2e4e6);
+  --muted: light-dark(#5d646c, #a0a7ae);
+  --line: light-dark(#dcd9d0, #363b41);
+  --code: light-dark(#f0eee7, #22262a);
+  --link: light-dark(#14603f, #7fcfa4);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  max-width: 50rem;
+  padding: 0 1.25rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: 1.0625rem/1.65 system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+a { color: var(--link); text-underline-offset: .15em; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+.skip { position: absolute; left: -999rem; }
+.skip:focus { left: 1rem; top: 1rem; background: var(--bg); padding: .5rem; }
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem 2rem;
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-size: 1.35rem; font-weight: 700; color: var(--fg); text-decoration: none; }
+nav { display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; font-size: .95rem; }
+nav a { text-decoration: none; }
+nav a:hover, nav a[aria-current] { text-decoration: underline; }
+main { padding: 1.5rem 0 3rem; }
+h1, h2, h3, h4 { line-height: 1.25; text-wrap: balance; }
+h1 { font-size: 2rem; margin: 1rem 0; }
+h2 { font-size: 1.4rem; margin: 2.5rem 0 .75rem; }
+h3 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+.home h1 { font-size: clamp(2rem, 7vw, 3rem); margin: 2rem 0 1rem; }
+.home h1 + p { font-size: 1.2rem; }
+li { margin: .3rem 0; }
+code { font-family: var(--mono); font-size: .9em; background: var(--code); padding: .1em .3em; border-radius: 3px; }
+pre { overflow-x: auto; background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 1rem; line-height: 1.5; font-size: .9rem; }
+pre code { background: none; padding: 0; font-size: 1em; }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); min-width: 8rem; }
+.toc { border: 1px solid var(--line); border-radius: 6px; padding: .6rem 1rem; font-size: .95rem; }
+.toc summary { cursor: pointer; }
+footer, .edit { color: var(--muted); font-size: .875rem; }
+footer { border-top: 1px solid var(--line); padding: 1rem 0 2rem; }

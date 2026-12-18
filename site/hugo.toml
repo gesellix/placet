@@ -1,0 +1,47 @@
+# The website: a landing page (content/_index.md) and the files in docs/,
+# which stay the only source of the documentation. Build it with "make site".
+baseURL = "https://gesellix.github.io/placet/"
+locale = "en"
+title = "Placet"
+disableKinds = ["taxonomy", "term", "rss", "section"]
+enableRobotsTXT = false
+
+[params]
+description = "Deliver release secrets into approved GitHub Actions runs, without storing them in GitHub."
+repo = "https://github.com/gesellix/placet"
+
+[[module.mounts]]
+source = "content"
+target = "content"
+
+[[module.mounts]]
+source = "../docs"
+target = "content"
+
+[markup.highlight]
+codeFences = false
+
+[[menus.main]]
+name = "When to use"
+pageRef = "/when-to-use"
+weight = 1
+
+[[menus.main]]
+name = "Guide"
+pageRef = "/guide"
+weight = 2
+
+[[menus.main]]
+name = "Security"
+pageRef = "/security"
+weight = 3
+
+[[menus.main]]
+name = "Troubleshooting"
+pageRef = "/troubleshooting"
+weight = 4
+
+[[menus.main]]
+name = "GitHub"
+url = "https://github.com/gesellix/placet"
+weight = 5

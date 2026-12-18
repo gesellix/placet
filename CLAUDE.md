@@ -30,6 +30,7 @@ make lint-actions   # actionlint and zizmor on .github/workflows
 make semgrep        # Semgrep security rules
 make build          # bin/placet
 make test-js        # tests of the setup action (Node)
+make site           # build the website into dist/site and check its links (Docker)
 make release-check VERSION=vX.Y.Z   # reproduce a recorded release
 ```
 
@@ -68,6 +69,8 @@ CI uses the same ones. Keep both places in step when changing a version.
   checksums.
 - `docs/`: the user guide, the security model and troubleshooting (quotes
   the real messages); keep them in step with the behaviour.
+- `site/`: the website (Hugo): landing page and layout. It mounts `docs/`,
+  which stays the only source; `.github/workflows/pages.yml` publishes it.
 - `docs/spec/`: the specification (`spec-v1.md`, current) and the first
   draft (`spec-v0.md`, kept unchanged).
 
