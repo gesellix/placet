@@ -13,7 +13,9 @@ unencrypted, and there is no server to run.
 ## How it works
 
 1. **The secrets are in your repository, encrypted** to the post-quantum key
-   of every maintainer, and signed by the maintainer who added them.
+   of every maintainer, and signed by the maintainer who added them. Or they
+   stay out of it: placet can read them from a maintainer's
+   [password manager](guide.md#local-vaults-secrets-from-a-command) instead.
 2. **The release job asks, and waits.** It creates a key for this run only, and
    GitHub's OIDC token proves which job the key belongs to.
 3. **A maintainer runs `placet deliver`**, which checks the job against the

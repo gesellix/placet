@@ -6,10 +6,14 @@ and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## What placet protects
 
-- **Release secrets are not stored in GitHub.** They live in the repository
-  as ciphertext (`.placet/vault/`), encrypted to every maintainer, or on
-  a maintainer's machine. A leaked repository, a leaked `GITHUB_TOKEN` or a
-  compromised workflow outside the release job does not expose them.
+- **Release secrets are not stored in GitHub unencrypted.** You choose where
+  each one lives: in the repository, as ciphertext encrypted to every
+  maintainer (`.placet/vault/`), or only on a maintainer's machine, where a
+  command such as a password manager's CLI provides it at delivery time (see
+  [local vaults](#local-vaults)). In both cases a delivery passes through
+  GitHub for a short time, encrypted to the job's key. A leaked repository, a
+  leaked `GITHUB_TOKEN` or a compromised workflow outside the release job does
+  not expose them.
 - **Only the approved job receives them, only during its run.** deliver
   sends a secret only to a job whose ephemeral key is bound to it by a
   GitHub OIDC token, and only if a delivery profile allows that job, ref,

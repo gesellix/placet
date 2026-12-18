@@ -10,7 +10,10 @@ repository settings that make it safe. The reasoning behind each part is in
 
 Secrets live in `.placet/vault/`, one file per secret, encrypted to the
 post-quantum keys of every maintainer and signed by the maintainer who wrote
-it. GitHub never stores them.
+it. GitHub never stores them unencrypted. Secrets that should not be in the
+repository at all, for example because it is public, can stay on a
+maintainer's machine instead
+([local vaults](#local-vaults-secrets-from-a-command)).
 
 When a release job needs secrets, it runs the `receive` action. The action
 creates an ephemeral key on the runner, binds it to the job with a GitHub
@@ -25,9 +28,6 @@ files, uses them, and the `cleanup` action removes them.
 
 A maintainer must be online while the job waits; that interactive delivery
 is the approval.
-
-Besides the repository vault, a maintainer can keep secrets in local vaults
-on their own machine ([section 3](#local-vaults-secrets-from-a-command)).
 
 Placet works with repositories on github.com. GitHub Enterprise Server is
 not supported yet: the API host and the OIDC issuer are github.com's.
