@@ -14,8 +14,27 @@ Status: early development (0.x). Formats are versioned and newer versions
 read older ones, but details may still change. The design is in
 [docs/spec/spec-v1.md](docs/spec/spec-v1.md).
 
+## Where placet fits
+
+Placet is for maintainers and teams without their own secret
+infrastructure, also when they are spread around the world. Each maintainer
+has their own key, and there is no server and no shared password.
+
+- Where a registry offers trusted publishing (OIDC), use that. Placet covers
+  what remains: signing keys, and credentials for targets such as Maven
+  Central, the Apple stores or the Microsoft Store.
+- Sigstore (cosign) and build attestations complement placet: they show where
+  an artifact was built, but do not replace the signatures stores require.
+- A maintainer confirms each delivery, so placet does not suit releases that
+  must run unattended.
+
+[When to use placet](docs/when-to-use.md) compares it with other tools and
+describes how a distributed team can trust it.
+
 ## Documentation
 
+- [When to use placet](docs/when-to-use.md): who it is for, how it fits with
+  other tools, trust in a distributed team.
 - [Guide](docs/guide.md): identities, the vault, delivery profiles, the
   workflow, delivering, repository settings.
 - [Security model](docs/security.md): what placet protects, what it relies
