@@ -1,0 +1,39 @@
+{{- /* The files in docs/ have no front matter: the title is their first heading. */ -}}
+{{- $title := .Title -}}
+{{- with findRESubmatch `(?m)^# (.+)$` .RawContent 1 }}{{ $title = index . 0 1 }}{{ end -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ if .IsHome }}Placet: {{ $title }}{{ else }}{{ $title }} · Placet{{ end }}</title>
+<meta name="description" content="{{ site.Params.description }}">
+<meta property="og:title" content="{{ $title }}">
+<meta property="og:description" content="{{ site.Params.description }}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ .Permalink }}">
+<link rel="canonical" href="{{ .Permalink }}">
+<link rel="stylesheet" href="{{ "style.css" | relURL }}">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header>
+  <a class="brand" href="{{ site.Home.RelPermalink }}">placet</a>
+  <nav aria-label="Main">
+    {{- $page := . }}
+    {{- range site.Menus.main }}
+    <a href="{{ .URL }}"{{ if $page.IsMenuCurrent "main" . }} aria-current="page"{{ end }}>{{ .Name }}</a>
+    {{- end }}
+  </nav>
+</header>
+<main id="content">
+{{ block "main" . }}{{ end }}
+</main>
+<footer>
+  <p>Product and project names are trademarks or names of their owners,
+  mentioned only to identify them; placet is not affiliated with or endorsed
+  by any of them.</p>
+  <p><a href="{{ site.Params.repo }}">Source code</a>, MIT License</p>
+</footer>
+</body>
+</html>

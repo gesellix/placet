@@ -18,6 +18,7 @@ make test-race      # tests with the race detector, as in CI
 make vuln           # govulncheck
 make lint-actions   # actionlint and zizmor on the workflows
 make semgrep        # Semgrep security rules
+make site           # website from site/ and docs/, with a link check
 ```
 
 ## Changes

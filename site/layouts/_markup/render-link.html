@@ -1,0 +1,23 @@
+{{- /*
+The links in docs/ are written for GitHub. Links to other pages in docs/
+become links on this site; links to files outside docs/ point to GitHub. A
+link to a page that does not exist fails the build.
+*/ -}}
+{{- $u := urls.Parse .Destination -}}
+{{- $href := .Destination -}}
+{{- if and (not $u.IsAbs) $u.Path -}}
+  {{- $dir := "docs" -}}
+  {{- with .Page.File }}{{ $dir = path.Join "docs" (path.Dir .Path) }}{{ end -}}
+  {{- $target := path.Join $dir $u.Path -}}
+  {{- if strings.HasPrefix $target "docs/" -}}
+    {{- $p := site.GetPage (printf "/%s" (strings.TrimPrefix "docs/" $target)) -}}
+    {{- if not $p }}{{ errorf "%s: link to %q: no such page" .Page.Path .Destination }}{{ else -}}
+      {{- $href = $p.RelPermalink -}}
+      {{- with $u.Fragment }}{{ $href = printf "%s#%s" $href . }}{{ end -}}
+    {{- end -}}
+  {{- else -}}
+    {{- $href = printf "%s/blob/main/%s" site.Params.repo $target -}}
+  {{- end -}}
+{{- end -}}
+<a href="{{ $href }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text }}</a>
+{{- /**/ -}}
