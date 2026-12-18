@@ -1,0 +1,8 @@
+{{- /* GitHub Pages serves this page for every unknown address of the site. */ -}}
+{{ define "main" }}
+<article>
+<h1>Non placet: page not found</h1>
+<p>There is no page at this address. It may have moved, or the link is wrong.</p>
+<p>Go to the <a href="{{ site.Home.RelPermalink }}">start page</a>{{ with site.GetPage "/guide" }}, the <a href="{{ .RelPermalink }}">guide</a>{{ end }}{{ with site.GetPage "/troubleshooting" }} or <a href="{{ .RelPermalink }}">troubleshooting</a>{{ end }}.</p>
+</article>
+{{ end }}
