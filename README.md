@@ -5,6 +5,9 @@ credentials into approved CI runs, without storing them in GitHub.
 
 Secrets live in the repository vault (`.placet/vault/`), encrypted to every
 maintainer's post-quantum key and signed by the maintainer who wrote them.
+If you do not want them in the repository, not even encrypted, a maintainer
+can keep them locally instead, for example in a password manager that placet
+reads through its command line.
 When a release job needs them, it waits; a maintainer runs `placet
 deliver`, which checks that the job is the one its delivery profile allows
 (bound through GitHub's OIDC token) and sends the secrets encrypted to that
