@@ -1,5 +1,6 @@
 {{- /* The files in docs/ have no front matter: the title is their first heading. */ -}}
 {{- $title := .Title -}}
+{{- if eq .Kind "404" }}{{ $title = "Page not found" }}{{ end -}}
 {{- with findRESubmatch `(?m)^# (.+)$` .RawContent 1 }}{{ $title = index . 0 1 }}{{ end -}}
 <!doctype html>
 <html lang="en">
@@ -12,7 +13,7 @@
 <meta property="og:description" content="{{ site.Params.description }}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{ .Permalink }}">
-<link rel="canonical" href="{{ .Permalink }}">
+{{ if eq .Kind "404" }}<meta name="robots" content="noindex">{{ else }}<link rel="canonical" href="{{ .Permalink }}">{{ end }}
 <link rel="stylesheet" href="{{ "style.css" | relURL }}">
 </head>
 <body>

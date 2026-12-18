@@ -88,7 +88,7 @@ These findings changed the design:
 2. **SSH keys are not post-quantum.** age v1.4.0 deprecates SSH recipients,
    because SSH keys are not post-quantum, and announces that later versions
    will refuse to encrypt to non-PQ keys
-   ([age README](https://github.com/FiloSottile/age#readme)). OpenSSH has
+   ([age README](https://github.com/FiloSottile/age)). OpenSSH has
    post-quantum key exchange for transport only, no post-quantum key types yet
    ([openssh.org/pq.html](https://www.openssh.org/pq.html)). A vault committed
    to a public repository is exactly what a "harvest now, decrypt later"
