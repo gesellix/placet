@@ -363,6 +363,23 @@ ends when every run it follows has ended and every delivery is done, or
 after `--follow-timeout` (default 2 hours); Ctrl-C stops it and removes
 any payload that is still published.
 
+**What stays unlocked.** To serve jobs that ask later, deliver keeps your
+identity and the passphrases of your local vaults in its memory, and says
+so before it asks. They are kept on a best-effort basis out of reach:
+encrypted, with the key in locked memory where the system allows it
+(otherwise deliver warns that they are in plain memory). A program that can
+read deliver's memory (running as you, or as an administrator) could still
+get them, and with a vault's passphrase every entry of that vault. So:
+
+- **Use a vault for this project's release secrets only**, for example a
+  separate database of your password manager, with its own passphrase.
+  Then even in the worst case nothing else leaks.
+- **Keep the unlocked time short.** deliver forgets the passphrases
+  `--keep-unlocked` after you entered them (default 30 minutes). A job that
+  asks later makes deliver ask for them again, and the time starts anew.
+  Set it to about as long as your release normally takes, for example
+  `--keep-unlocked 20m`.
+
 ### Keeping the computer awake
 
 While deliver waits, it asks the system not to sleep: macOS through the
@@ -442,7 +459,7 @@ directory (default: the nearest directory with `.placet`).
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
 | `profiles check [--repo owner/name]` | Check `.placet/delivery` against the workflow files, the Environments and the vaults ([section 5](#5-describe-which-job-gets-which-secrets)). |
-| `deliver [--run <id> \| --tag <tag>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--follow-timeout 2h] [--yes]` | Deliver to a waiting run, or with `--tag` to every job of a release with one approval; `--timeout` applies to the wait for a run to start, for the request and again to each confirmation; `--yes` skips the questions. |
+| `deliver [--run <id> \| --tag <tag>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--follow-timeout 2h] [--keep-unlocked 30m] [--yes]` | Deliver to a waiting run, or with `--tag` to every job of a release with one approval; `--timeout` applies to the wait for a run to start, for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 | `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |
 

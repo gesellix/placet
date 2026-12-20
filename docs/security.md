@@ -119,12 +119,19 @@ The two kinds are protected differently:
   standard error is shown.
 - A vault's passphrase is asked for once per run, passed on the commands'
   standard input and wiped from placet's memory at the end of the run, or
-  as soon as one of the vault's commands fails. Passphrases and command
-  output are held as bytes and wiped after use; the buffer that collects
-  a command's output wipes its old arrays when it grows. Some copies cannot
-  be wiped: the Go runtime and the libraries that encrypt the delivery may keep
-  their own, and the identity passphrase passes through one string on its
-  way to the age library. Other
+  as soon as one of the vault's commands fails. Until then it is kept in a
+  memguard enclave: encrypted, with the key in locked memory (not swapped,
+  left out of core dumps where the system allows it), and plain only while
+  a command reads it, through a pipe written straight from a locked buffer.
+  Where memory cannot be locked (a low `RLIMIT_MEMLOCK`), it is kept in
+  plain memory and deliver warns. Command output is held as bytes and wiped
+  after use; the buffer that collects a command's output wipes its old
+  arrays when it grows. The decrypted identity file is kept the same way;
+  its keys are parsed for each use and are then ordinary Go values, and the
+  libraries that encrypt the delivery keep their own copies. Some copies
+  cannot be wiped: the Go runtime may keep its own, and the identity
+  passphrase passes through one string on its way to the age library.
+  `deliver --tag` keeps all this for longer (see below). Other
   processes of the same user may still read a command's arguments, so a
   command must not take the secret as an argument.
 - A secret name present in several vaults is refused, so a local entry cannot
@@ -132,6 +139,12 @@ The two kinds are protected differently:
 - Delivery still checks the OIDC binding and the profile the same way, and
   the value reaches the job the same way. If every requested secret is local,
   the placet identity is not unlocked.
+- `deliver --tag` follows a release for up to `--follow-timeout` and keeps
+  the identity and the passphrases unlocked for up to `--keep-unlocked`
+  (default 30 minutes) after they were entered, then forgets them; a later
+  job asks again. Within that time, a program that can read the process's
+  memory could get them. A passphrase opens the whole vault behind it, so
+  keep a project's release secrets in a vault of their own.
 
 ## What placet relies on
 

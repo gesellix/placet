@@ -170,15 +170,24 @@ func TestFollowWaitsForRunsAndReadsSecretsFirst(t *testing.T) {
 		defer mu.Unlock()
 		order = append(order, what)
 	}
+	runs := func() int { s.gh.mu.Lock(); defer s.gh.mu.Unlock(); return s.gh.commitRunsCalls }
 	identity := deps.Identity
-	deps.Identity = func() (age.Identity, error) { note("identity"); return identity() }
+	deps.Identity = func() (age.Identity, error) {
+		mu.Lock()
+		first := !strings.Contains(strings.Join(order, ","), "identity")
+		mu.Unlock()
+		if first && runs() != 0 {
+			t.Error("first unlocked after listing runs")
+		}
+		note("identity")
+		return identity()
+	}
 	done := s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")
 	go func() {
 		if done() == nil {
 			s.endRun(100)
 		}
 	}()
-	runs := func() int { s.gh.mu.Lock(); defer s.gh.mu.Unlock(); return s.gh.commitRunsCalls }
 	deps.Confirm = func(string) (bool, error) {
 		if runs() != 0 {
 			t.Error("asked after listing runs")
@@ -189,7 +198,9 @@ func TestFollowWaitsForRunsAndReadsSecretsFirst(t *testing.T) {
 	if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if strings.Join(order, ",") != "confirm,identity" {
+	// The question first, then the identity (once per secret read: the CLI
+	// keeps it unlocked), all before any run was listed.
+	if len(order) < 2 || order[0] != "confirm" || strings.Count(strings.Join(order, ","), "confirm") != 1 {
 		t.Fatalf("order %v", order)
 	}
 	if !strings.Contains(out.String(), "Waiting up to 5s for a run of .github/workflows/release.yml to start") ||
@@ -360,5 +371,37 @@ func TestDeliverKeepsAwake(t *testing.T) {
 				t.Fatalf("started %d, stopped %d, warned %v", started, stopped, warned)
 			}
 		})
+	}
+}
+
+// Following a tag says what it keeps in memory, warns when memory cannot be
+// locked, and forgets the passphrases after KeepUnlocked.
+func TestFollowForgetsThePassphrases(t *testing.T) {
+	s := newSetup(t)
+	s.gh.hideRunsUntil = 1 << 30
+	deps := withClock(s.deps(t))
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	forgot := 0
+	deps.Forget = func() { forgot++ }
+	deps.Limited = func() error { return errors.New("memory could not be locked") }
+	o := followOpts
+	o.KeepUnlocked = time.Second
+	err := deliver.Deliver(context.Background(), deps, o)
+	if err == nil || !strings.Contains(err.Error(), "no run") {
+		t.Fatalf("got %v", err)
+	}
+	for _, want := range []string{
+		"deliver keeps your identity and the passphrases\nof local vaults in memory for up to 1s (--keep-unlocked), or until it ends",
+		"Use a vault that holds only this project's release secrets.",
+		"Warning: memory protection is limited (memory could not be locked)",
+		"Forgot the passphrases after 1s (--keep-unlocked)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if forgot != 1 {
+		t.Fatalf("forgot %d times", forgot)
 	}
 }

@@ -129,10 +129,10 @@ func TestDeliverWiring(t *testing.T) {
 
 	run("deliver", "--repo", "o/r")
 	if opts.RunID != 0 || opts.Tag != "" || opts.Yes || opts.Timeout != 15*time.Minute || opts.Interval != 3*time.Second ||
-		opts.FollowTimeout != 2*time.Hour || opts.ScanInterval != 10*time.Second {
+		opts.FollowTimeout != 2*time.Hour || opts.ScanInterval != 10*time.Second || opts.KeepUnlocked != 30*time.Minute {
 		t.Fatalf("default options %+v", opts)
 	}
-	if len(deps.Profiles.Profiles()) != 1 || deps.Maintainers == nil || deps.Vault == nil || deps.Local == nil || deps.Out == nil || deps.KeepAwake == nil {
+	if len(deps.Profiles.Profiles()) != 1 || deps.Maintainers == nil || deps.Vault == nil || deps.Local == nil || deps.Out == nil || deps.KeepAwake == nil || deps.Forget == nil || deps.Limited == nil {
 		t.Fatalf("deps %+v", deps)
 	}
 
@@ -143,6 +143,20 @@ func TestDeliverWiring(t *testing.T) {
 	}
 	if s, err := deps.Signer(); err != nil || s.Login != "alice" {
 		t.Fatalf("signer %+v %v", s, err)
+	}
+	// It stays unlocked (in locked memory) for further uses ...
+	if _, err := deps.Identity(); err != nil {
+		t.Fatal(err)
+	}
+	if err := deps.Limited(); err != nil {
+		t.Logf("memory not locked here: %v", err)
+	}
+	// ... until deliver forgets it: then the passphrase is asked again.
+	deps.Forget()
+	deps.Forget()
+	alice.answer(pass)
+	if _, err := deps.Identity(); err != nil {
+		t.Fatal(err)
 	}
 
 	// The GitHub calls go to the repository from --repo.

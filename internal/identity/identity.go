@@ -246,17 +246,28 @@ func encrypt(id *Identity, passphrase string) ([]byte, error) {
 // Load decrypts the identity file with passphrase. It reads every format
 // version; a version 1 identity has no signing key.
 func Load(p Paths, passphrase string) (*Identity, error) {
-	f, err := os.Open(p.Identity)
+	plain, err := Decrypt(p, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	return Parse(plain)
+}
+
+// Decrypt returns the plain text of the identity file, for a caller that
+// keeps it (in locked memory) and parses it when needed. The caller wipes
+// it. It is read into one buffer of its final size, so no grown copy is
+// left behind.
+func Decrypt(p Paths, passphrase string) ([]byte, error) {
+	data, err := os.ReadFile(p.Identity)
 	if err != nil {
 		return nil, fmt.Errorf("open the identity (create one with placet keygen): %w", err)
 	}
-	defer func() { _ = f.Close() }()
-
 	si, err := age.NewScryptIdentity(passphrase)
 	if err != nil {
 		return nil, err
 	}
-	r, err := age.Decrypt(f, si)
+	r, err := age.Decrypt(bytes.NewReader(data), si)
 	var noMatch *age.NoIdentityMatchError
 	if errors.As(err, &noMatch) {
 		return nil, fmt.Errorf("decrypt the identity %s: %w", p.Identity, ErrWrongPassphrase)
@@ -264,7 +275,30 @@ func Load(p Paths, passphrase string) (*Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decrypt the identity %s: %w", p.Identity, err)
 	}
-	return parseIdentity(r)
+	// The plain text is shorter than the encrypted file.
+	plain := make([]byte, 0, len(data))
+	for {
+		if len(plain) == cap(plain) {
+			clear(plain)
+			return nil, fmt.Errorf("decrypt the identity %s: longer than the file", p.Identity)
+		}
+		n, err := r.Read(plain[len(plain):cap(plain)])
+		plain = plain[:len(plain)+n]
+		if err == io.EOF {
+			return plain, nil
+		}
+		if err != nil {
+			clear(plain[:cap(plain)])
+			return nil, fmt.Errorf("decrypt the identity %s: %w", p.Identity, err)
+		}
+	}
+}
+
+// Parse reads the plain text of an identity file (see Decrypt). The parsed
+// keys are ordinary Go values, which cannot be wiped: keep them only while
+// they are used.
+func Parse(plain []byte) (*Identity, error) {
+	return parseIdentity(bytes.NewReader(plain))
 }
 
 func parseIdentity(r io.Reader) (*Identity, error) {

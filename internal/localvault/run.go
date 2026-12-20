@@ -1,7 +1,6 @@
 package localvault
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gesellix/placet/internal/locked"
 	"github.com/gesellix/placet/internal/secret"
 )
 
@@ -33,18 +33,31 @@ type Runner struct {
 	// MaxSize overrides MaxValueSize.
 	MaxSize int
 
-	passphrases map[string][]byte
+	// passphrases are kept in locked memory (best effort, see
+	// internal/locked), with the line break a command reads after them.
+	passphrases map[string]*locked.Value
 }
 
 // Close wipes the remembered passphrases.
 func (r *Runner) Close() {
 	for k, p := range r.passphrases {
-		clear(p)
+		p.Destroy()
 		delete(r.passphrases, k)
 	}
 }
 
-func (r *Runner) passphrase(v *Vault) ([]byte, error) {
+// Limited returns why a remembered passphrase is in plain memory, nil when
+// all are in locked memory.
+func (r *Runner) Limited() error {
+	for _, p := range r.passphrases {
+		if err := p.Limited(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runner) passphrase(v *Vault) (*locked.Value, error) {
 	if p, ok := r.passphrases[v.Name]; ok {
 		return p, nil
 	}
@@ -62,17 +75,18 @@ func (r *Runner) passphrase(v *Vault) ([]byte, error) {
 	p[len(s)] = '\n'
 	clear(s)
 	if r.passphrases == nil {
-		r.passphrases = map[string][]byte{}
+		r.passphrases = map[string]*locked.Value{}
 	}
-	r.passphrases[v.Name] = p
-	return p, nil
+	kept := locked.New(p) // wipes p
+	r.passphrases[v.Name] = kept
+	return kept, nil
 }
 
 // forget wipes and drops the remembered passphrase of a vault, so that the
 // next command of the vault asks again.
 func (r *Runner) forget(v *Vault) {
 	if p, ok := r.passphrases[v.Name]; ok {
-		clear(p)
+		p.Destroy()
 		delete(r.passphrases, v.Name)
 	}
 }
@@ -132,12 +146,30 @@ func (r *Runner) Get(ctx context.Context, v *Vault, s *Secret) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secret %s of vault %s: %w", s.Name, v.Name, err)
 	}
-	var pass []byte
-	if v.Passphrase != "" {
-		if pass, err = r.passphrase(v); err != nil {
-			return nil, err
-		}
+	if v.Passphrase == "" {
+		return r.run(ctx, v, s, args, nil, false)
 	}
+	pass, err := r.passphrase(v)
+	if err != nil {
+		return nil, err
+	}
+	var value []byte
+	err = pass.Open(func(p []byte) error {
+		var err error
+		value, err = r.run(ctx, v, s, args, p, true)
+		return err
+	})
+	if err != nil {
+		// The passphrase may have been the wrong one: the next secret of
+		// this vault asks again.
+		r.forget(v)
+	}
+	return value, err
+}
+
+// run runs the command; with hasPass, it gets pass on its standard input.
+// pass is only valid during run (it is the plain view of a locked value).
+func (r *Runner) run(ctx context.Context, v *Vault, s *Secret, args []string, pass []byte, hasPass bool) ([]byte, error) {
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -150,9 +182,30 @@ func (r *Runner) Get(ctx context.Context, v *Vault, s *Secret) ([]byte, error) {
 	if cmd.Stderr == nil {
 		cmd.Stderr = os.Stderr
 	}
+	// The passphrase goes through a pipe of our own, written straight from
+	// the locked buffer: with a reader as Stdin, os/exec would copy it
+	// through an internal buffer that cannot be wiped.
+	var passDone chan error
+	var passRead *os.File // our copy of the pipe's read end, closed once the command has its own
+	defer func() {
+		if passRead != nil {
+			_ = passRead.Close()
+		}
+	}()
 	switch {
-	case pass != nil:
-		cmd.Stdin = bytes.NewReader(pass)
+	case hasPass:
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			return nil, fmt.Errorf("secret %s of vault %s: %w", s.Name, v.Name, err)
+		}
+		passRead = pr
+		passDone = make(chan error, 1)
+		go func() {
+			_, err := pw.Write(pass)
+			passDone <- errors.Join(err, pw.Close())
+		}()
+		defer func() { <-passDone }()
+		cmd.Stdin = pr
 	case r.Stdin != nil:
 		cmd.Stdin = r.Stdin
 	default:
@@ -165,7 +218,13 @@ func (r *Runner) Get(ctx context.Context, v *Vault, s *Secret) ([]byte, error) {
 		return nil, fmt.Errorf("secret %s of vault %s: %w", s.Name, v.Name, err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, r.failed(v, pass, fmt.Errorf("secret %s of vault %s: command %q failed: %w", s.Name, v.Name, args[0], err))
+		return nil, fmt.Errorf("secret %s of vault %s: command %q failed: %w", s.Name, v.Name, args[0], err)
+	}
+	// A command that exits without reading makes the write fail instead of
+	// block.
+	if passRead != nil {
+		_ = passRead.Close()
+		passRead = nil
 	}
 	var out secretBuffer
 	over, readErr := out.readFrom(pipe, limit)
@@ -176,27 +235,18 @@ func (r *Runner) Get(ctx context.Context, v *Vault, s *Secret) ([]byte, error) {
 	switch {
 	case over:
 		out.wipe()
-		return nil, r.failed(v, pass, fmt.Errorf("secret %s of vault %s: the command printed more than %d bytes", s.Name, v.Name, limit))
+		return nil, fmt.Errorf("secret %s of vault %s: the command printed more than %d bytes", s.Name, v.Name, limit)
 	case parent.Err() != nil:
 		out.wipe()
-		return nil, r.failed(v, pass, fmt.Errorf("secret %s of vault %s: %w", s.Name, v.Name, parent.Err()))
+		return nil, fmt.Errorf("secret %s of vault %s: %w", s.Name, v.Name, parent.Err())
 	case readErr != nil:
 		out.wipe()
-		return nil, r.failed(v, pass, fmt.Errorf("secret %s of vault %s: read the output: %w", s.Name, v.Name, readErr))
+		return nil, fmt.Errorf("secret %s of vault %s: read the output: %w", s.Name, v.Name, readErr)
 	case waitErr != nil:
 		out.wipe()
-		return nil, r.failed(v, pass, fmt.Errorf("secret %s of vault %s: command %q failed: %w", s.Name, v.Name, args[0], waitErr))
+		return nil, fmt.Errorf("secret %s of vault %s: command %q failed: %w", s.Name, v.Name, args[0], waitErr)
 	}
 	return out.b, nil
-}
-
-// failed forgets the vault's passphrase if one was given to the command
-// that failed (it may have been the wrong one) and returns err.
-func (r *Runner) failed(v *Vault, pass []byte, err error) error {
-	if pass != nil {
-		r.forget(v)
-	}
-	return err
 }
 
 // expand applies the '~' rule: a word starting with an unquoted '~' or

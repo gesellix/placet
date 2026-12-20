@@ -130,6 +130,28 @@ func (e *Env) loadIdentity() (*identity.Identity, error) {
 	}
 }
 
+// decryptIdentity is loadIdentity for a caller that keeps the identity:
+// it returns the decrypted file, for locked memory (deliver).
+func (e *Env) decryptIdentity() ([]byte, error) {
+	paths, err := e.identityPaths()
+	if err != nil {
+		return nil, err
+	}
+	prompt := "Passphrase for " + paths.Identity + ": "
+	for attempt := 1; ; attempt++ {
+		pass, err := e.Prompter.ReadSecret(prompt)
+		if err != nil {
+			return nil, err
+		}
+		plain, err := identity.Decrypt(paths, string(pass))
+		clear(pass)
+		if !errors.Is(err, identity.ErrWrongPassphrase) || attempt == passphraseAttempts {
+			return plain, err
+		}
+		prompt = "Wrong passphrase, try again: "
+	}
+}
+
 func (e *Env) tryIdentity(paths identity.Paths, prompt string) (*identity.Identity, error) {
 	pass, err := e.Prompter.ReadSecret(prompt)
 	if err != nil {
