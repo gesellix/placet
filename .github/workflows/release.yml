@@ -95,7 +95,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+        # A release made by hand for the tag would take the tag, and the
+        # draft below could not be published (an immutable release keeps
+        # its tag): stop before creating anything.
         run: |
+          existing=$(gh api "repos/$GH_REPO/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .html_url")
+          if [[ -n "$existing" ]]; then
+            echo "::error::a release of $TAG exists already ($existing); this workflow creates the release itself, do not create it by hand"
+            exit 1
+          fi
           pre=()
           if [[ "$TAG" == *-* ]]; then pre=(--prerelease); fi
           gh release create "$TAG" --draft --verify-tag --generate-notes \

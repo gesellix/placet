@@ -118,7 +118,10 @@ CI uses the same ones. Keep both places in step when changing a version.
    are never changed or removed, also not by hand.
 2. Commit that ("Release vX.Y.Z"); after it is on main, the maintainer tags
    that commit and pushes the tag. `.github/workflows/release.yml` rebuilds,
-   compares and publishes.
+   compares and publishes. Do not create the GitHub release by hand: the
+   workflow creates it with the binaries, and releases are immutable (a
+   release made first takes the tag and cannot get binaries; v0.5.0 went
+   that way).
 3. The Go version in `go.mod` and the `golang` image in
    `.github/tools/Dockerfile` must match; `tools/release` refuses otherwise.
 
