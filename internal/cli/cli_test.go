@@ -14,6 +14,7 @@ import (
 
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
 )
 
@@ -86,7 +87,27 @@ const pass = "correct horse battery"
 func TestMain(m *testing.M) {
 	fakecmd.Serve()
 	identity.UseFastKDFForTests()
-	os.Exit(m.Run())
+	os.Exit(runIsolated(m))
+}
+
+// runIsolated runs the tests with an empty user configuration directory, so
+// that the developer's own placet setup (local vaults, for example) cannot
+// change what the commands print.
+func runIsolated(m *testing.M) int {
+	home, err := os.MkdirTemp("", "placet-cli-test-home")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(home) }()
+	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		if err := os.Setenv(k, home); err != nil {
+			panic(err)
+		}
+	}
+	if err := os.Unsetenv(localvault.EnvPath); err != nil {
+		panic(err)
+	}
+	return m.Run()
 }
 
 func newUser(t *testing.T, login, repo string) *user {
