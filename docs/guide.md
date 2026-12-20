@@ -299,7 +299,8 @@ placet deliver
 ```
 
 deliver finds the waiting run of a workflow listed in `.placet/delivery`
-(or takes `--run <id>`), approves a pending deployment if the Environment
+(or takes `--run <id>`), and waits up to `--timeout` for it to start if it
+is not there yet. It approves a pending deployment if the Environment
 requires reviewers (only when a profile names that workflow, Environment
 and the run's branch or tag), verifies the job's key, and shows what it
 found:
@@ -325,7 +326,51 @@ If the job runs an older `receive` action, deliver warns that it cannot
 check the signature; update the action's pin. Matrix legs that have
 asked for secrets by then are delivered one after another (a leg that is
 refused or declined does not stop the others); run deliver again for legs
-that ask later. deliver stops waiting early when the run or job ends.
+that ask later, or follow the release with `--tag` (below). deliver stops
+waiting early when the run or job ends.
+
+### Following a release
+
+A release often has several jobs that need secrets, in one run or in
+several, and they ask at different times. Instead of starting deliver for
+each, follow the whole release:
+
+```sh
+placet deliver --tag v1.2.0
+```
+
+deliver reads the tag's commit and lists the profiles that allow the tag,
+with their secrets and where each comes from (secrets that no vault has are
+listed as missing; a job that asks for one is refused). It asks once:
+
+```
+Deliver these secrets to the jobs of these profiles for commit <sha>, each job once, as they ask? [y/N]
+```
+
+Then it asks for your passphrases and reads every secret once, discarding
+the values, so a wrong passphrase or a broken vault command shows now
+rather than while a job waits. From then on it follows every run of those
+workflows for that tag, also runs that start later, and serves each job
+when it asks, side by side: one job waiting for its confirmation does not
+hold up the others. Each job is still verified as above, and the summary is
+printed, followed by `approved  by your approval at the start` instead of
+the question.
+
+The approval covers those profiles, that commit, and the attempt of each
+run that deliver sees first, each job once. A re-run (a new attempt), or a
+job that fits none of those profiles, is asked for job by job. deliver
+ends when every run it follows has ended and every delivery is done, or
+after `--follow-timeout` (default 2 hours); Ctrl-C stops it and removes
+any payload that is still published.
+
+### Keeping the computer awake
+
+While deliver waits, it asks the system not to sleep: macOS through the
+system's `caffeinate` (ending with deliver), Windows through
+`SetThreadExecutionState`, Linux through a sleep inhibitor of logind or
+elogind (D-Bus `org.freedesktop.login1`). Where none is available, deliver
+says so and goes on. A closed laptop lid may still put the computer to
+sleep.
 
 deliver writes to the repository with your GitHub login: it creates and
 deletes a ref under `refs/placet/` that holds only the encrypted payload,
@@ -397,7 +442,7 @@ directory (default: the nearest directory with `.placet`).
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
 | `profiles check [--repo owner/name]` | Check `.placet/delivery` against the workflow files, the Environments and the vaults ([section 5](#5-describe-which-job-gets-which-secrets)). |
-| `deliver [--run <id>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--yes]` | Deliver to a waiting run; `--timeout` applies to the wait for the request and again to each confirmation; `--yes` skips the questions. |
+| `deliver [--run <id> \| --tag <tag>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--follow-timeout 2h] [--yes]` | Deliver to a waiting run, or with `--tag` to every job of a release with one approval; `--timeout` applies to the wait for a run to start, for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 | `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |
 

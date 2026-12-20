@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	filippo.io/age v1.4.0
 	github.com/cli/go-gh/v2 v2.17.1
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/term v0.49.0
 	gopkg.in/yaml.v3 v3.0.1

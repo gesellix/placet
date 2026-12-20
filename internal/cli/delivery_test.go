@@ -63,7 +63,7 @@ type recordingTransport struct {
 
 func (rt *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	rt.mu.Lock()
-	rt.paths = append(rt.paths, r.Method+" "+r.URL.Path)
+	rt.paths = append(rt.paths, r.Method+" "+r.URL.EscapedPath())
 	rt.auth = append(rt.auth, r.Header.Get("Authorization"))
 	rt.mu.Unlock()
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
@@ -128,10 +128,11 @@ func TestDeliverWiring(t *testing.T) {
 	}
 
 	run("deliver", "--repo", "o/r")
-	if opts.RunID != 0 || opts.Yes || opts.Timeout != 15*time.Minute || opts.Interval != 3*time.Second {
+	if opts.RunID != 0 || opts.Tag != "" || opts.Yes || opts.Timeout != 15*time.Minute || opts.Interval != 3*time.Second ||
+		opts.FollowTimeout != 2*time.Hour || opts.ScanInterval != 10*time.Second {
 		t.Fatalf("default options %+v", opts)
 	}
-	if len(deps.Profiles.Profiles()) != 1 || deps.Maintainers == nil || deps.Vault == nil || deps.Local == nil || deps.Out == nil {
+	if len(deps.Profiles.Profiles()) != 1 || deps.Maintainers == nil || deps.Vault == nil || deps.Local == nil || deps.Out == nil || deps.KeepAwake == nil {
 		t.Fatalf("deps %+v", deps)
 	}
 
@@ -164,6 +165,22 @@ func TestDeliverWiring(t *testing.T) {
 	run("deliver", "--repo", "o/r", "--run", "42", "--yes", "--timeout", "2m", "--interval", "7s")
 	if opts.RunID != 42 || !opts.Yes || opts.Timeout != 2*time.Minute || opts.Interval != 7*time.Second {
 		t.Fatalf("options %+v", opts)
+	}
+
+	run("deliver", "--repo", "o/r", "--tag", "v1.2.3", "--follow-timeout", "30m")
+	if opts.Tag != "v1.2.3" || opts.RunID != 0 || opts.FollowTimeout != 30*time.Minute {
+		t.Fatalf("options %+v", opts)
+	}
+	if _, err := alice.run("", "deliver", "--repo", "o/r", "--tag", "v1", "--run", "4"); err == nil || !strings.Contains(err.Error(), "exclude each other") {
+		t.Fatalf("got %v", err)
+	}
+
+	// The commit and its runs are read from the repository from --repo.
+	rt.paths = nil
+	_, _ = deps.GitHub.TagCommit("v1.2.3")
+	_, _ = deps.GitHub.CommitRuns("abc")
+	if len(rt.paths) != 2 || rt.paths[0] != "GET /repos/o/r/commits/refs%2Ftags%2Fv1.2.3" || !strings.HasPrefix(rt.paths[1], "GET /repos/o/r/actions/runs") {
+		t.Fatalf("paths %v", rt.paths)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -54,8 +55,20 @@ type fakeGitHub struct {
 	// fail makes the next calls of a method ("Artifacts", "RefBlob") fail
 	// with the given errors, in order.
 	fail map[string][]error
-	// otherRuns are listed by ActiveRuns besides run.
+	// otherRuns are listed by ActiveRuns and CommitRuns besides run.
 	otherRuns []github.Run
+	// tags maps a tag to its commit.
+	tags map[string]string
+	// commitRunsCalls counts CommitRuns calls; hideRunsUntil lists no run
+	// before that many calls, like a run that starts after deliver.
+	commitRunsCalls, hideRunsUntil int
+	// artifactsByRun lists an artifact only for the run of the job it
+	// names, for tests with several runs; off, every run lists all of
+	// them, so a request can claim a job of another run.
+	artifactsByRun bool
+	// activeRunsCalls counts ActiveRuns calls; it lists nothing before
+	// hideActiveUntil calls.
+	activeRunsCalls, hideActiveUntil int
 }
 
 // failing returns the next planned error of a method; f.mu must be held.
@@ -80,8 +93,9 @@ func newFakeGitHub() *fakeGitHub {
 		repoID: "2",
 		run: github.Run{
 			ID: 100, Attempt: 1, Status: "in_progress",
-			Path: ".github/workflows/release.yml", HeadBranch: "v1.2.3", Event: "push",
+			Path: ".github/workflows/release.yml", HeadBranch: "v1.2.3", HeadSHA: "abc", Event: "push",
 		},
+		tags:  map[string]string{"v1.2.3": "abc"},
 		blobs: map[string][]byte{},
 		refs:  map[string]string{},
 		jobs: map[int64]github.Job{
@@ -122,18 +136,61 @@ func (f *fakeGitHub) RepoID() (string, error) { return f.repoID, nil }
 func (f *fakeGitHub) Run(id int64) (*github.Run, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if id != f.run.ID {
-		return nil, errors.New("no such run")
+	for _, r := range append([]github.Run{f.run}, f.otherRuns...) {
+		if r.ID == id {
+			return &r, nil
+		}
 	}
-	r := f.run
-	return &r, nil
+	return nil, errors.New("no such run")
+}
+func (f *fakeGitHub) CommitRuns(sha string) ([]github.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commitRunsCalls++
+	if err := f.failing("CommitRuns"); err != nil {
+		return nil, err
+	}
+	if f.commitRunsCalls <= f.hideRunsUntil {
+		return nil, nil
+	}
+	var out []github.Run
+	for _, r := range append([]github.Run{f.run}, f.otherRuns...) {
+		if r.HeadSHA == sha {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+func (f *fakeGitHub) TagCommit(tag string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if sha, ok := f.tags[tag]; ok {
+		return sha, nil
+	}
+	return "", errors.New("HTTP 404: Not Found")
+}
+func (f *fakeGitHub) setRun(id int64, change func(r *github.Run)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.run.ID == id {
+		change(&f.run)
+	}
+	for i := range f.otherRuns {
+		if f.otherRuns[i].ID == id {
+			change(&f.otherRuns[i])
+		}
+	}
 }
 func (f *fakeGitHub) ActiveRuns() ([]github.Run, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.activeRunsCalls++
+	if f.activeRunsCalls <= f.hideActiveUntil {
+		return nil, nil
+	}
 	return append([]github.Run{f.run}, f.otherRuns...), nil
 }
-func (f *fakeGitHub) Artifacts(_ int64, name string) ([]github.Artifact, error) {
+func (f *fakeGitHub) Artifacts(runID int64, name string) ([]github.Artifact, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.failing("Artifacts"); err != nil {
@@ -141,6 +198,19 @@ func (f *fakeGitHub) Artifacts(_ int64, name string) ([]github.Artifact, error) 
 	}
 	var out []github.Artifact
 	for _, a := range f.artifacts {
+		// An artifact belongs to the run of the job it names, if that job
+		// is known.
+		id, ok := delivery.RequestCheckRunID(a.name)
+		if !ok {
+			id, ok = delivery.AckCheckRunID(a.name)
+		}
+		if ok && f.artifactsByRun {
+			if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+				if j, known := f.jobs[n]; known && j.RunID != runID {
+					continue
+				}
+			}
+		}
 		if name == "" || a.name == name {
 			out = append(out, github.Artifact{ID: a.id, Name: a.name, Expired: a.expired})
 		}
@@ -385,6 +455,12 @@ func (s *setup) refsEver() []string {
 type syncWriter struct {
 	mu sync.Mutex
 	w  *bytes.Buffer
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.String()
 }
 
 func (s *syncWriter) Write(p []byte) (int, error) {
@@ -1323,8 +1399,8 @@ func TestDeliverPicksTheRun(t *testing.T) {
 	t.Run("no candidate", func(t *testing.T) {
 		s := newSetup(t)
 		s.gh.run.Path = ".github/workflows/ci.yml"
-		err := deliver.Deliver(context.Background(), s.deps(t), opts)
-		if err == nil || !strings.Contains(err.Error(), "no waiting or running run of a workflow in .placet/delivery (pass --run)") {
+		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
+		if err == nil || !strings.Contains(err.Error(), "no run of a workflow in .placet/delivery started within 5s (pass --run, or --tag to follow a release)") {
 			t.Fatalf("got %v", err)
 		}
 	})

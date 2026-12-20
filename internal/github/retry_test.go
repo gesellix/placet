@@ -257,3 +257,17 @@ func TestActiveRunsAsksForEveryActiveState(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitRunsFiltersByCommit(t *testing.T) {
+	pt := &pagedTransport{n: 150, key: "workflow_runs"}
+	runs, err := pagedClient(t, pt).CommitRuns(testRepo, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 150 || len(pt.pages) != 2 {
+		t.Fatalf("%d runs in %d requests", len(runs), len(pt.pages))
+	}
+	if pt.pages[0] != "/repos/o/r/actions/runs?head_sha=abc&page=1&per_page=100" {
+		t.Fatal(pt.pages[0])
+	}
+}

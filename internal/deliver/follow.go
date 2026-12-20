@@ -1,0 +1,312 @@
+package deliver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/localvault"
+	"github.com/gesellix/placet/internal/profiles"
+)
+
+// followed is a run of the tag that deliver follows.
+type followed struct {
+	run github.Run
+	// firstAttempt is the attempt deliver first saw; the approval at the
+	// start covers only that one.
+	firstAttempt int
+	// started holds the check runs whose request was taken up, so that each
+	// job is served once, whatever the outcome.
+	started map[string]bool
+	// approvalFailed: approving its environment was refused once; it is not
+	// tried again every round.
+	approvalFailed bool
+}
+
+// follower follows the runs of one tag (deliver --tag).
+type follower struct {
+	d         *deliverer
+	tag, sha  string
+	workflows map[string]bool
+
+	mu   sync.Mutex // guards runs
+	runs map[int64]*followed
+
+	wg        sync.WaitGroup
+	resMu     sync.Mutex // guards the fields below
+	errs      []error
+	delivered int
+	inFlight  int
+
+	lastErr string // the last request listing error, said once
+}
+
+// follow serves every run of a profiled workflow for the tag's commit,
+// each job once, as it asks: one approval at the start covers the profiles
+// that allow the tag, for this commit and the attempt of each run seen
+// first. A newer attempt (a re-run) and a profile outside that list are
+// asked for job by job. It ends when every run it follows has ended and
+// every delivery is done, or at FollowTimeout.
+func (d *deliverer) follow(ctx context.Context) error {
+	f := &follower{d: d, tag: d.opts.Tag, workflows: map[string]bool{}, runs: map[int64]*followed{}}
+	ref := "refs/tags/" + f.tag
+	sha, err := d.GitHub.TagCommit(f.tag)
+	if err != nil {
+		return fmt.Errorf("read tag %s: %w", f.tag, err)
+	}
+	f.sha = sha
+	var allowed []*profiles.Profile
+	for _, p := range d.Profiles.Profiles() {
+		if p.MatchesRef(ref) {
+			allowed = append(allowed, p)
+		}
+	}
+	if len(allowed) == 0 {
+		return fmt.Errorf("no profile in .placet/delivery allows %s", ref)
+	}
+	if err := d.approveUpFront(ctx, f.tag, sha, allowed); err != nil {
+		return err
+	}
+	f.cover(allowed)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err = f.loop(ctx)
+	cancel()
+	f.wg.Wait()
+	f.resMu.Lock()
+	defer f.resMu.Unlock()
+	d.logf("\nDelivered to %d job(s) of %d run(s) of %s.", f.delivered, len(f.runs), f.tag)
+	return errors.Join(append([]error{err}, f.errs...)...)
+}
+
+// cover sets what the approval at the start covers: the allowed profiles
+// and their environments, for runs of this commit in the attempt seen first.
+func (f *follower) cover(allowed []*profiles.Profile) {
+	profileNames := map[string]bool{}
+	envs := map[string]bool{}
+	for _, p := range allowed {
+		f.workflows[p.Workflow] = true
+		profileNames[p.Name] = true
+		envs[p.Environment] = true
+	}
+	f.d.covered = func(v *verified) bool {
+		return profileNames[v.profile.Name] && f.firstSeen(v.run)
+	}
+	f.d.approvedEnv = func(run *github.Run, env string) bool {
+		return envs[env] && f.firstSeen(run)
+	}
+}
+
+// firstSeen reports whether run is of the tag's commit, in the attempt
+// deliver saw first.
+func (f *follower) firstSeen(run *github.Run) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.runs[run.ID]
+	return r != nil && run.HeadSHA == f.sha && run.Attempt == r.firstAttempt
+}
+
+// loop lists the commit's runs until all have ended and every delivery is
+// done.
+func (f *follower) loop(ctx context.Context) error {
+	d := f.d
+	scan := max(d.opts.ScanInterval, d.opts.Interval)
+	start := d.now()
+	appearBy, deadline := start.Add(d.opts.Timeout), start.Add(d.opts.FollowTimeout)
+	announced := false
+	poll := d.poller()
+	for {
+		list, err := d.GitHub.CommitRuns(f.sha)
+		if err != nil {
+			err = fmt.Errorf("list the runs of commit %s: %w", f.sha, err)
+		}
+		wait, err := poll.next(err)
+		if err != nil {
+			return err
+		}
+		for _, r := range list {
+			if fr := f.track(r); fr != nil && r.Active() {
+				f.serve(ctx, fr, r)
+			}
+		}
+		switch {
+		case f.count() == 0:
+			if !announced {
+				d.logf("Waiting up to %s for a run of %s to start (Ctrl-C to stop)...", d.opts.Timeout, strings.Join(sortedKeys(f.workflows), ", "))
+				announced = true
+			}
+			if d.now().After(appearBy) {
+				return poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started for %s within %s", f.tag, d.opts.Timeout))
+			}
+		case f.done():
+			return nil
+		}
+		if d.now().After(deadline) {
+			return fmt.Errorf("stopped following %s after %s", f.tag, d.opts.FollowTimeout)
+		}
+		if err := d.sleep(ctx, max(wait, scan)); err != nil {
+			return stopped(err, "deliveries in progress were stopped and their payload refs removed")
+		}
+	}
+}
+
+// track records a run of the tag; others (other workflows, runs of the
+// same commit on a branch, pull request runs) give nil.
+func (f *follower) track(r github.Run) *followed {
+	if !f.workflows[r.Workflow()] || r.HeadBranch != f.tag || strings.HasPrefix(r.Event, "pull_request") {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fr := f.runs[r.ID]
+	switch {
+	case fr == nil:
+		fr = &followed{firstAttempt: r.Attempt, started: map[string]bool{}}
+		f.runs[r.ID] = fr
+		f.d.logf("\nFollowing run %d (attempt %d): %s, %s on %s by %s\n  %s", r.ID, r.Attempt, r.Workflow(), r.Event, r.HeadBranch, r.Actor.Login, r.HTMLURL)
+	case r.Attempt != fr.run.Attempt:
+		f.d.logf("\nRun %d started attempt %d; its jobs are asked for one by one.", r.ID, r.Attempt)
+	}
+	fr.run = r
+	return fr
+}
+
+// serve approves the run's environment if it waits for that, and starts a
+// delivery for every job that asks for the first time.
+func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
+	d := f.d
+	if run.Status == "waiting" && !fr.approvalFailed {
+		if err := d.approve(&run); err != nil {
+			d.logf("Run %d: %v", run.ID, err)
+			fr.approvalFailed = true
+		}
+	}
+	requests, err := d.openRequests(&run)
+	if err != nil {
+		// Left to the next round; said once while it lasts.
+		if msg := err.Error(); msg != f.lastErr {
+			d.logf("Run %d: %v (trying again)", run.ID, err)
+			f.lastErr = msg
+		}
+		return
+	}
+	f.lastErr = ""
+	for _, req := range requests {
+		if fr.started[req.checkRunID] {
+			continue
+		}
+		fr.started[req.checkRunID] = true
+		f.resMu.Lock()
+		f.inFlight++
+		f.resMu.Unlock()
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			err := d.deliverOne(ctx, &run, req)
+			f.resMu.Lock()
+			defer f.resMu.Unlock()
+			f.inFlight--
+			if err != nil {
+				err = fmt.Errorf("run %d, check run %s: %w", run.ID, req.checkRunID, stopped(err, "the payload ref was removed"))
+				d.logf("%v", err)
+				f.errs = append(f.errs, err)
+				return
+			}
+			f.delivered++
+		}()
+	}
+}
+
+func (f *follower) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.runs)
+}
+
+// done reports whether every followed run has ended and no delivery is
+// still going.
+func (f *follower) done() bool {
+	f.mu.Lock()
+	for _, r := range f.runs {
+		if r.run.Active() {
+			f.mu.Unlock()
+			return false
+		}
+	}
+	f.mu.Unlock()
+	f.resMu.Lock()
+	defer f.resMu.Unlock()
+	return f.inFlight == 0
+}
+
+func sortedKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// approveUpFront shows what following the tag may deliver, asks once, and
+// then unlocks everything that needs a passphrase and reads each secret once
+// (the values are discarded), so that a wrong passphrase or a broken vault
+// command shows now and not while a job waits.
+func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed []*profiles.Profile) error {
+	d.logf("Tag %s, commit %s. These profiles allow it:", tag, sha)
+	seen := map[string]bool{}
+	var names []string
+	for _, p := range allowed {
+		d.logf("  [%s] %s, job %q, environment %s: %s", p.Name, p.Workflow, p.Job, p.Environment, strings.Join(p.Secrets, ", "))
+		for _, s := range p.Secrets {
+			if !seen[s] {
+				seen[s] = true
+				names = append(names, s)
+			}
+		}
+	}
+	sources := map[string]*localvault.Entry{}
+	var readable []string
+	for _, name := range names {
+		src, err := d.plan([]string{name})
+		if err != nil {
+			// A secret no vault has is reported, not fatal: a profile whose
+			// job does not ask for it (or does not run) needs nothing. One
+			// that is in several vaults stops here.
+			if errors.As(err, new(noVaultError)) {
+				d.logf("  missing   %s is in no vault; a job that asks for it gets nothing", name)
+				continue
+			}
+			return err
+		}
+		if e := src[name]; e != nil {
+			sources[name] = e
+			d.logf("  local     %s from local vault %s", name, e.Vault.Name)
+		}
+		readable = append(readable, name)
+	}
+	if err := d.confirm(fmt.Sprintf("Deliver these secrets to the jobs of these profiles for commit %s, each job once, as they ask?", sha)); err != nil {
+		return err
+	}
+	if d.Signer != nil {
+		if _, err := d.Signer(); err != nil {
+			return err
+		}
+	}
+	for _, name := range readable {
+		value, err := d.secret(ctx, name, sources[name])
+		clear(value)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", name, err)
+		}
+	}
+	if len(readable) > 0 {
+		d.logf("Read %d secret(s) once to check them; the values were discarded.", len(readable))
+	}
+	return nil
+}

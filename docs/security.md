@@ -56,6 +56,17 @@ For each request, `placet deliver`:
 5. checks the signature of every vault entry it sends;
 6. shows the result and asks the maintainer.
 
+With `deliver --tag`, step 6 is one question at the start instead of one
+per job: the maintainer approves the profiles that allow the tag, for the
+tag's commit. Steps 1 to 5 still run for every job. The approval covers
+only jobs whose profile was in that list, of runs of that commit, in the
+attempt deliver saw first, each job once; a re-run (new attempt) or any
+other job is asked for one by one. Approving pending deployments of the
+listed environments is covered the same way. What a maintainer approves up
+front is therefore what the profiles in `.placet/delivery` already allow,
+for one commit: the profiles, protected by review and CODEOWNERS, remain
+the boundary.
+
 The payload is encrypted to the job's ephemeral key and bound to the run,
 attempt and job, so it cannot be replayed into another job.
 
