@@ -14,6 +14,7 @@ import (
 	"filippo.io/age"
 	"github.com/spf13/cobra"
 
+	"github.com/gesellix/placet/internal/awake"
 	"github.com/gesellix/placet/internal/deliver"
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
@@ -27,24 +28,28 @@ func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "de
 
 func newDeliverCommand(env *Env) *cobra.Command {
 	var (
-		runID    int64
-		yes      bool
-		repo     string
-		timeout  time.Duration
-		interval time.Duration
+		runID         int64
+		tag           string
+		yes           bool
+		repo          string
+		timeout       time.Duration
+		interval      time.Duration
+		followTimeout time.Duration
 	)
 	cmd := &cobra.Command{
 		Use: "deliver",
-		Example: `  placet deliver                      # the one waiting run of a profiled workflow
+		Example: `  placet deliver                      # the one run of a profiled workflow (waits for it)
+  placet deliver --tag v1.2.3         # every job of every run of a release, one approval
   placet deliver --run 1234567890     # a run chosen by its ID (from its URL)
   placet deliver --repo owner/name    # when the checkout's origin is elsewhere`,
-		Short: "Deliver secrets to a waiting workflow run",
+		Short: "Deliver secrets to waiting workflow runs",
 		Long: `Deliver the secrets a workflow run asks for, after checking that the run's key
 really belongs to it (OIDC token: repository, run, attempt, job, environment,
 workflow, ref) and that .placet/delivery allows them for that job.
 
 Without --run, deliver takes the one waiting or running run of a workflow
-listed in .placet/delivery. It approves a pending deployment if the
+listed in .placet/delivery, and waits up to --timeout for it to start. It
+serves the jobs that ask at that moment. It approves a pending deployment if the
 Environment requires reviewers, asks before delivering, publishes the
 payload (encrypted to the job's key and signed with your signing key) as a
 ref, and removes that ref when done. The job
@@ -53,12 +58,28 @@ the run started from.
 
 deliver writes to the repository with your gh login: it creates and deletes
 refs/placet/<run>-<attempt>-<check run>, which holds only the encrypted
-payload.`,
+payload.
+
+With --tag, deliver follows a release: every run of a workflow listed in
+.placet/delivery for the tag's commit, also runs that start later, until
+all of them have ended (or --follow-timeout). It shows the profiles that
+allow the tag and asks once; then it asks for the passphrases and reads
+each secret once, so that a mistake shows before any job waits. That one
+approval covers those profiles, that commit, and the attempt of each run
+it sees first, each job once; a re-run and anything else is asked for job
+by job. Jobs are served as they ask, side by side.
+
+While it waits, deliver keeps the computer from sleeping where the system
+allows it (macOS, Windows, Linux with logind or elogind); a closed laptop
+lid may still put it to sleep.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := findProject(cmd, env)
 			if err != nil {
 				return err
+			}
+			if tag != "" && runID != 0 {
+				return errors.New("--tag and --run exclude each other")
 			}
 			set, err := profiles.Load(p.deliveryPath())
 			if errors.Is(err, os.ErrNotExist) {
@@ -130,11 +151,17 @@ payload.`,
 					}
 					return ok, err
 				},
-				Out: cmd.OutOrStdout(),
-			}, deliver.Options{RunID: runID, Yes: yes, Timeout: timeout, Interval: interval})
+				Out:       cmd.OutOrStdout(),
+				KeepAwake: awake.Start,
+			}, deliver.Options{
+				RunID: runID, Tag: tag, Yes: yes, Timeout: timeout, Interval: interval,
+				FollowTimeout: followTimeout, ScanInterval: followScan,
+			})
 		},
 	}
 	cmd.Flags().Int64Var(&runID, "run", 0, "the workflow run ID (default: the one waiting run)")
+	cmd.Flags().StringVar(&tag, "tag", "", "follow every run of this tag's commit, with one approval at the start")
+	cmd.Flags().DurationVar(&followTimeout, "follow-timeout", 2*time.Hour, "with --tag: how long to follow the release as a whole")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before approving and delivering")
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request, and again for each job's confirmation")
@@ -142,16 +169,24 @@ payload.`,
 	return cmd
 }
 
+// followScan is how often deliver --tag lists the runs of the commit; the
+// requests and confirmations of the jobs are polled at --interval.
+const followScan = 10 * time.Second
+
 // boundGitHub binds the client to one repository for deliver.
 type boundGitHub struct {
 	c    *github.Client
 	repo github.Repo
 }
 
-func (b boundGitHub) RepoID() (string, error)                { return b.c.RepoID(b.repo) }
-func (b boundGitHub) Job(id int64) (*github.Job, error)      { return b.c.Job(b.repo, id) }
-func (b boundGitHub) Run(id int64) (*github.Run, error)      { return b.c.Run(b.repo, id) }
-func (b boundGitHub) ActiveRuns() ([]github.Run, error)      { return b.c.ActiveRuns(b.repo) }
+func (b boundGitHub) RepoID() (string, error)           { return b.c.RepoID(b.repo) }
+func (b boundGitHub) Job(id int64) (*github.Job, error) { return b.c.Job(b.repo, id) }
+func (b boundGitHub) Run(id int64) (*github.Run, error) { return b.c.Run(b.repo, id) }
+func (b boundGitHub) ActiveRuns() ([]github.Run, error) { return b.c.ActiveRuns(b.repo) }
+func (b boundGitHub) CommitRuns(sha string) ([]github.Run, error) {
+	return b.c.CommitRuns(b.repo, sha)
+}
+func (b boundGitHub) TagCommit(tag string) (string, error)   { return b.c.TagCommit(b.repo, tag) }
 func (b boundGitHub) CreateBlob(data []byte) (string, error) { return b.c.CreateBlob(b.repo, data) }
 func (b boundGitHub) CreateRef(ref, sha string) error        { return b.c.CreateRef(b.repo, ref, sha) }
 func (b boundGitHub) DeleteRef(ref string) error             { return b.c.DeleteRef(b.repo, ref) }

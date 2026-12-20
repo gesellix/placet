@@ -9,12 +9,32 @@ each poll of the payload ref. Secret values are never logged.
 
 ## Delivery
 
-### deliver: `no waiting or running run of a workflow in .placet/delivery (pass --run)`
+### deliver: `no run of a workflow in .placet/delivery started within <timeout> (pass --run, or --tag to follow a release)`
 
-No run of a workflow named in a profile is queued, waiting or in progress.
-Check that the workflow path in the profile matches the file
-(`.github/workflows/<name>.yml`), that the run has started, and pass `--run
-<id>` (the number in the run's URL) to choose it directly.
+No run of a workflow named in a profile was queued, waiting or in progress
+during the wait. Check that the workflow path in the profile matches the
+file (`.github/workflows/<name>.yml`) and that the run has started, and
+pass `--run <id>` (the number in the run's URL) to choose it directly. Up
+to placet v0.4, deliver did not wait and said `no waiting or running run of
+a workflow in .placet/delivery (pass --run)`: GitHub lists a run that
+started a moment ago only after a short delay, so start deliver again.
+
+### deliver --tag: `no profile in .placet/delivery allows refs/tags/<tag>`
+
+No profile's `ref` pattern fits the tag. Check the tag's name and the
+profiles' `ref` lines.
+
+### deliver --tag: `no run of a workflow in .placet/delivery started for <tag> within <timeout>`
+
+The tag's commit has no run of a profiled workflow for that tag: the
+workflow is not triggered by the tag, or its path in the profile does not
+match the file. Runs of the same commit on a branch do not count.
+
+### deliver --tag: `read <secret>: ...`
+
+Reading the secrets once at the start failed, before any job was served: a
+wrong passphrase, or a local vault command that fails. Fix it and start
+again; nothing was delivered.
 
 ### deliver: `several runs are active, pass --run with one of: ...`
 

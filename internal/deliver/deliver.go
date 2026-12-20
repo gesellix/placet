@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -28,6 +29,8 @@ type GitHub interface {
 	Run(id int64) (*github.Run, error)
 	Job(id int64) (*github.Job, error)
 	ActiveRuns() ([]github.Run, error)
+	CommitRuns(sha string) ([]github.Run, error)
+	TagCommit(tag string) (string, error)
 	Artifacts(runID int64, name string) ([]github.Artifact, error)
 	ArtifactFile(artifactID int64, file string) ([]byte, error)
 	PendingDeployments(runID int64) ([]github.PendingDeployment, error)
@@ -61,14 +64,26 @@ type Deps struct {
 	Out     io.Writer
 	Now     func() time.Time
 	Sleep   func(context.Context, time.Duration) error
+	// KeepAwake asks the computer not to sleep until stop is called; nil:
+	// not asked.
+	KeepAwake func(reason string) (stop func(), err error)
 }
 
 // Options control one delivery.
 type Options struct {
-	RunID    int64 // 0: find the waiting run
-	Yes      bool  // do not ask before approving and delivering
+	RunID int64 // 0: find the waiting run
+	// Tag follows every run of a profiled workflow for the tag's commit,
+	// instead of one run (see follow).
+	Tag string
+	Yes bool // do not ask before approving and delivering
+	// Timeout bounds each wait: for a run to start, for its request, and
+	// for each job's confirmation.
 	Timeout  time.Duration
 	Interval time.Duration
+	// FollowTimeout bounds following a tag as a whole; ScanInterval is how
+	// often its runs are listed (0: Interval).
+	FollowTimeout time.Duration
+	ScanInterval  time.Duration
 }
 
 type deliverer struct {
@@ -77,9 +92,23 @@ type deliverer struct {
 	identity age.Identity
 	skipped  map[int64]bool // request artifacts that did not parse
 	keys     oidc.KeySet    // the issuer's keys, once fetched
+	noted    map[string]bool
+
+	// When following a tag, jobs are served concurrently: outMu keeps
+	// lines from interleaving, askMu keeps one job's summary, question and
+	// secret reading together, keysMu guards keys.
+	outMu, askMu, keysMu sync.Mutex
+	// covered reports whether the approval given at the start of a follow
+	// covers a verified request; nil: every job is asked for.
+	covered func(v *verified) bool
+	// approvedEnv reports whether that approval covers approving the
+	// environment of a run; nil: asked for.
+	approvedEnv func(run *github.Run, env string) bool
 }
 
 func (d *deliverer) logf(format string, args ...any) {
+	d.outMu.Lock()
+	defer d.outMu.Unlock()
 	fmt.Fprintf(d.Out, format+"\n", args...)
 }
 
@@ -120,13 +149,23 @@ func (d *deliverer) confirm(question string) error {
 
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
-	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}}
+	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, noted: map[string]bool{}}
 	if d.Commands != nil {
 		defer d.Commands.Close()
 	}
-	run, err := d.pickRun()
+	if d.KeepAwake != nil {
+		if stop, err := d.KeepAwake("placet deliver waits for workflow runs to ask for secrets"); err != nil {
+			d.logf("Cannot keep the computer awake (%v): if it sleeps, the delivery stops.", err)
+		} else {
+			defer stop()
+		}
+	}
+	if opts.Tag != "" {
+		return d.follow(ctx)
+	}
+	run, err := d.pickRun(ctx)
 	if err != nil {
-		return err
+		return stopped(err, "nothing was delivered")
 	}
 	d.logf("Run %d (attempt %d): %s, %s on %s by %s\n  %s", run.ID, run.Attempt, run.Workflow(), run.Event, run.HeadBranch, run.Actor.Login, run.HTMLURL)
 
@@ -167,7 +206,10 @@ func stopped(err error, state string) error {
 	return err
 }
 
-func (d *deliverer) pickRun() (*github.Run, error) {
+// pickRun takes the run given with --run, or waits up to the timeout for
+// the one active run of a profiled workflow: a run that started a moment
+// ago may not be listed yet.
+func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 	if d.opts.RunID != 0 {
 		run, err := d.GitHub.Run(d.opts.RunID)
 		if err != nil {
@@ -178,10 +220,44 @@ func (d *deliverer) pickRun() (*github.Run, error) {
 		}
 		return run, nil
 	}
-	runs, err := d.GitHub.ActiveRuns()
-	if err != nil {
-		return nil, fmt.Errorf("list active runs: %w", err)
+	deadline := d.now().Add(d.opts.Timeout)
+	announced := false
+	poll := d.poller()
+	for {
+		runs, err := d.GitHub.ActiveRuns()
+		if err != nil {
+			err = fmt.Errorf("list active runs: %w", err)
+		}
+		wait, err := poll.next(err)
+		if err != nil {
+			return nil, err
+		}
+		switch candidates := d.candidates(runs); len(candidates) {
+		case 0:
+		case 1:
+			return &candidates[0], nil
+		default:
+			var lines []string
+			for _, r := range candidates {
+				lines = append(lines, fmt.Sprintf("  %d  %s  %s  %s", r.ID, r.Workflow(), r.HeadBranch, r.Status))
+			}
+			return nil, fmt.Errorf("several runs are active, pass --run with one of:\n%s", strings.Join(lines, "\n"))
+		}
+		if !announced {
+			d.logf("Waiting up to %s for a run of a workflow in .placet/delivery to start (Ctrl-C to stop)...", d.opts.Timeout)
+			announced = true
+		}
+		if d.now().After(deadline) {
+			return nil, poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started within %s (pass --run, or --tag to follow a release)", d.opts.Timeout))
+		}
+		if err := d.sleep(ctx, wait); err != nil {
+			return nil, err
+		}
 	}
+}
+
+// candidates are the runs of profiled workflows, each once.
+func (d *deliverer) candidates(runs []github.Run) []github.Run {
 	workflows := map[string]bool{}
 	for _, w := range d.Profiles.Workflows() {
 		workflows[w] = true
@@ -194,18 +270,7 @@ func (d *deliverer) pickRun() (*github.Run, error) {
 			candidates = append(candidates, r)
 		}
 	}
-	switch len(candidates) {
-	case 0:
-		return nil, errors.New("no waiting or running run of a workflow in .placet/delivery (pass --run)")
-	case 1:
-		return &candidates[0], nil
-	default:
-		var lines []string
-		for _, r := range candidates {
-			lines = append(lines, fmt.Sprintf("  %d  %s  %s  %s", r.ID, r.Workflow(), r.HeadBranch, r.Status))
-		}
-		return nil, fmt.Errorf("several runs are active, pass --run with one of:\n%s", strings.Join(lines, "\n"))
-	}
+	return candidates
 }
 
 // approve approves a pending deployment when the Environment has required
@@ -218,7 +283,12 @@ func (d *deliverer) approve(run *github.Run) error {
 	}
 	for _, p := range pending {
 		if !p.CanApprove {
-			d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
+			// Following a tag asks again every round: say it once per run.
+			key := fmt.Sprintf("%d/%d/%s", run.ID, run.Attempt, p.EnvironmentName)
+			if !d.noted[key] {
+				d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
+				d.noted[key] = true
+			}
 			continue
 		}
 		// The job's request, and with it the OIDC check, only comes after
@@ -226,6 +296,13 @@ func (d *deliverer) approve(run *github.Run) error {
 		// secrets, so check first what can be known about the run.
 		if err := d.approvalFits(run, p.EnvironmentName); err != nil {
 			return fmt.Errorf("not approving environment %s: %w (approve it in GitHub if you mean to)", p.EnvironmentName, err)
+		}
+		if d.approvedEnv != nil && d.approvedEnv(run, p.EnvironmentName) {
+			if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, "approved with placet deliver --tag"); err != nil {
+				return fmt.Errorf("approve environment %s: %w", p.EnvironmentName, err)
+			}
+			d.logf("Approved environment %s of run %d (covered by your approval at the start).", p.EnvironmentName, run.ID)
+			continue
 		}
 		if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
 			return err
@@ -409,6 +486,21 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	if err != nil {
 		return err
 	}
+	job := v.job
+	// One job's summary, question and secret reading stay together; the
+	// wait for its confirmation below runs beside the other jobs'.
+	d.askMu.Lock()
+	sealed, nonce, binding, err := d.prepare(ctx, v, req)
+	d.askMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return d.publish(ctx, run, job, binding, nonce, sealed)
+}
+
+// prepare shows what a verified request gets, asks (unless the approval at
+// the start covers it), reads the secrets and seals the payload.
+func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Request) ([]byte, string, delivery.Binding, error) {
 	claims, job, profile := v.claims, v.job, v.profile
 	var denied []string
 	for _, s := range req.Secrets {
@@ -417,12 +509,12 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 		}
 	}
 	if len(denied) > 0 {
-		return fmt.Errorf("profile [%s] does not allow %s", profile.Name, strings.Join(denied, ", "))
+		return nil, "", delivery.Binding{}, fmt.Errorf("profile [%s] does not allow %s", profile.Name, strings.Join(denied, ", "))
 	}
 
 	sources, err := d.plan(req.Secrets)
 	if err != nil {
-		return err
+		return nil, "", delivery.Binding{}, err
 	}
 
 	protected := "not protected"
@@ -444,8 +536,10 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 		d.logf("  warning   this job runs an older receive action (request format %d), which does not check\n"+
 			"            who delivered; update gesellix/placet/receive in the workflow", req.Format)
 	}
-	if err := d.confirm("Deliver these secrets to this job?"); err != nil {
-		return err
+	if d.covered != nil && d.covered(v) {
+		d.logf("  approved  by your approval at the start")
+	} else if err := d.confirm("Deliver these secrets to this job?"); err != nil {
+		return nil, "", delivery.Binding{}, err
 	}
 
 	payload := delivery.Payload{
@@ -455,16 +549,16 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	var signer *vault.Signer
 	if format >= 2 {
 		if d.Signer == nil {
-			return errors.New("signing the payload needs the maintainer's signing key")
+			return nil, "", delivery.Binding{}, errors.New("signing the payload needs the maintainer's signing key")
 		}
 		s, err := d.Signer()
 		if err != nil {
-			return err
+			return nil, "", delivery.Binding{}, err
 		}
 		signer = &s
 		payload.Repository = claims.Repository
 		if payload.Nonce, err = delivery.NewNonce(); err != nil {
-			return err
+			return nil, "", delivery.Binding{}, err
 		}
 	}
 	// Wipe every value once it is sealed, or when something fails.
@@ -476,15 +570,15 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	for _, name := range req.Secrets {
 		value, err := d.secret(ctx, name, sources[name])
 		if err != nil {
-			return err
+			return nil, "", delivery.Binding{}, err
 		}
 		payload.Secrets[name] = value
 	}
 	sealed, err := delivery.Seal(payload, req.Recipient, format, signer)
 	if err != nil {
-		return err
+		return nil, "", delivery.Binding{}, err
 	}
-	return d.publish(ctx, run, job, payload.Binding, payload.Nonce, sealed)
+	return sealed, payload.Nonce, payload.Binding, nil
 }
 
 // checkRequest verifies the token, finds the job it belongs to through the
@@ -495,12 +589,15 @@ type verified struct {
 	claims  *oidc.Claims
 	job     *github.Job
 	profile *profiles.Profile
+	run     *github.Run // the run as read for the check
 }
 
 // verifyToken checks the token's signature with the issuer's keys. The
 // keys are fetched once per deliver, and again once when a token does not
 // verify with them, in case GitHub rotated its keys meanwhile.
 func (d *deliverer) verifyToken(ctx context.Context, token string) (*oidc.Claims, error) {
+	d.keysMu.Lock()
+	defer d.keysMu.Unlock()
 	if d.keys != nil {
 		if claims, err := oidc.Verify(token, d.keys); err == nil {
 			return claims, nil
@@ -575,7 +672,7 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 	if err := oidc.Check(claims, want, d.now(), current.Active()); err != nil {
 		return nil, err
 	}
-	return &verified{claims: claims, job: job, profile: profile}, nil
+	return &verified{claims: claims, job: job, profile: profile, run: current}, nil
 }
 
 // plan decides where each requested secret comes from, before anything is
@@ -599,7 +696,7 @@ func (d *deliverer) plan(names []string) (map[string]*localvault.Entry, error) {
 		}
 		switch {
 		case len(where) == 0:
-			return nil, fmt.Errorf("secret %q is in no vault (neither the repository vault nor a local vault)", name)
+			return nil, noVaultError{name}
 		case len(where) > 1:
 			return nil, fmt.Errorf("secret %q is in more than one vault: %s (remove it from all but one, nothing was delivered)", name, strings.Join(where, ", "))
 		}
@@ -609,6 +706,14 @@ func (d *deliverer) plan(names []string) (map[string]*localvault.Entry, error) {
 		}
 	}
 	return sources, nil
+}
+
+// noVaultError: a secret that neither the repository vault nor a local
+// vault has.
+type noVaultError struct{ name string }
+
+func (e noVaultError) Error() string {
+	return fmt.Sprintf("secret %q is in no vault (neither the repository vault nor a local vault)", e.name)
 }
 
 // secret returns the value, from the local vault entry if there is one. The

@@ -125,6 +125,33 @@ func (c *Client) ActiveRuns(repo Repo) ([]Run, error) {
 	return out, nil
 }
 
+// CommitRuns returns every run of the commit, whatever its state, newest
+// first. Unlike the status filter of ActiveRuns, the head_sha filter also
+// lists a run that started a moment ago.
+func (c *Client) CommitRuns(repo Repo, sha string) ([]Run, error) {
+	return listPages(c, repoPath(repo, "actions/runs"), url.Values{"head_sha": {sha}}, func(p *struct {
+		Total int   `json:"total_count"`
+		Runs  []Run `json:"workflow_runs"`
+	}) (int, []Run) {
+		return p.Total, p.Runs
+	})
+}
+
+// TagCommit returns the commit a tag points to; an annotated tag is
+// followed to its commit.
+func (c *Client) TagCommit(repo Repo, tag string) (string, error) {
+	var r struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.get(repoPath(repo, "commits/%s", url.PathEscape("refs/tags/"+tag)), &r); err != nil {
+		return "", err
+	}
+	if r.SHA == "" {
+		return "", fmt.Errorf("GitHub named no commit for tag %s", tag)
+	}
+	return r.SHA, nil
+}
+
 // pageSize and maxPages bound a listing: 100 entries per page, at most 2000
 // entries.
 const (

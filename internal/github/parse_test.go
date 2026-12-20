@@ -127,3 +127,17 @@ func TestRolePrefersRoleName(t *testing.T) {
 		}
 	}
 }
+
+func TestTagCommit(t *testing.T) {
+	const path = "/repos/o/r/commits/refs/tags/v1.2.3"
+	sha, err := routedClient(t, jsonRoutes{path: {200, `{"sha": "abc123"}`}}).TagCommit(testRepo, "v1.2.3")
+	if err != nil || sha != "abc123" {
+		t.Fatalf("%q %v", sha, err)
+	}
+	if _, err := routedClient(t, jsonRoutes{path: {200, `{}`}}).TagCommit(testRepo, "v1.2.3"); err == nil || !strings.Contains(err.Error(), "no commit for tag v1.2.3") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := routedClient(t, jsonRoutes{}).TagCommit(testRepo, "v1.2.3"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("got %v", err)
+	}
+}
