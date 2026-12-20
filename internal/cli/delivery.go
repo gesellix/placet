@@ -18,6 +18,7 @@ import (
 	"github.com/gesellix/placet/internal/deliver"
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
+	"github.com/gesellix/placet/internal/locked"
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/runner"
@@ -35,6 +36,7 @@ func newDeliverCommand(env *Env) *cobra.Command {
 		timeout       time.Duration
 		interval      time.Duration
 		followTimeout time.Duration
+		keepUnlocked  time.Duration
 	)
 	cmd := &cobra.Command{
 		Use: "deliver",
@@ -106,18 +108,31 @@ lid may still put it to sleep.`,
 			}
 
 			// The identity is unlocked once, when first needed: for a secret
-			// from the repository vault, or to sign the payload.
-			var unlocked *identity.Identity
+			// from the repository vault, or to sign the payload. The
+			// decrypted file is kept in locked memory and parsed for each
+			// use; deliver may forget it (--keep-unlocked).
+			var kept *locked.Value
 			unlock := func() (*identity.Identity, error) {
-				if unlocked == nil {
-					id, err := env.loadIdentity()
+				if kept == nil {
+					plain, err := env.decryptIdentity()
 					if err != nil {
 						return nil, err
 					}
-					unlocked = id
+					if _, err := identity.Parse(plain); err != nil {
+						clear(plain)
+						return nil, err
+					}
+					kept = locked.New(plain)
 				}
-				return unlocked, nil
+				var id *identity.Identity
+				err := kept.Open(func(p []byte) error {
+					var err error
+					id, err = identity.Parse(p)
+					return err
+				})
+				return id, err
 			}
+			commands := env.localRunner(cmd)
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
@@ -127,7 +142,7 @@ lid may still put it to sleep.`,
 				Profiles:    set,
 				Vault:       p.vault(),
 				Local:       local,
-				Commands:    env.localRunner(cmd),
+				Commands:    commands,
 				Maintainers: l,
 				Identity: func() (age.Identity, error) {
 					id, err := unlock()
@@ -153,15 +168,28 @@ lid may still put it to sleep.`,
 				},
 				Out:       cmd.OutOrStdout(),
 				KeepAwake: awake.Start,
+				Forget: func() {
+					kept.Destroy()
+					kept = nil
+				},
+				Limited: func() error {
+					if kept != nil {
+						if err := kept.Limited(); err != nil {
+							return err
+						}
+					}
+					return commands.Limited()
+				},
 			}, deliver.Options{
 				RunID: runID, Tag: tag, Yes: yes, Timeout: timeout, Interval: interval,
-				FollowTimeout: followTimeout, ScanInterval: followScan,
+				FollowTimeout: followTimeout, ScanInterval: followScan, KeepUnlocked: keepUnlocked,
 			})
 		},
 	}
 	cmd.Flags().Int64Var(&runID, "run", 0, "the workflow run ID (default: the one waiting run)")
 	cmd.Flags().StringVar(&tag, "tag", "", "follow every run of this tag's commit, with one approval at the start")
 	cmd.Flags().DurationVar(&followTimeout, "follow-timeout", 2*time.Hour, "with --tag: how long to follow the release as a whole")
+	cmd.Flags().DurationVar(&keepUnlocked, "keep-unlocked", 30*time.Minute, "with --tag: forget the passphrases this long after they were entered; a job that asks later needs them again (set it to how long your release normally takes)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before approving and delivering")
 	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repository as owner/name (default: the origin remote of the checkout)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Minute, "how long to wait for the run's request, and again for each job's confirmation")

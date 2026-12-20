@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/localvault"
@@ -146,6 +147,7 @@ func (f *follower) loop(ctx context.Context) error {
 		case f.done():
 			return nil
 		}
+		f.forgetWhenDue()
 		if d.now().After(deadline) {
 			return fmt.Errorf("stopped following %s after %s", f.tag, d.opts.FollowTimeout)
 		}
@@ -222,6 +224,23 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 	}
 }
 
+// forgetWhenDue wipes the kept passphrases once they have been kept for
+// KeepUnlocked. A job that is just reading its secrets finishes first.
+func (f *follower) forgetWhenDue() {
+	d := f.d
+	if d.opts.KeepUnlocked <= 0 {
+		return
+	}
+	d.askMu.Lock()
+	defer d.askMu.Unlock()
+	if d.unlockedAt.IsZero() || !d.now().After(d.unlockedAt.Add(d.opts.KeepUnlocked)) {
+		return
+	}
+	d.forget()
+	d.unlockedAt = time.Time{}
+	d.logf("\nForgot the passphrases after %s (--keep-unlocked); a job that asks later needs them again.", d.opts.KeepUnlocked)
+}
+
 func (f *follower) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -290,6 +309,14 @@ func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed
 		}
 		readable = append(readable, name)
 	}
+	keep := "until it ends"
+	if d.opts.KeepUnlocked > 0 {
+		keep = fmt.Sprintf("for up to %s (--keep-unlocked), or until it ends", d.opts.KeepUnlocked)
+	}
+	d.logf("\nNote: to serve jobs that ask later, deliver keeps your identity and the passphrases\n"+
+		"of local vaults in memory %s: encrypted, in locked memory where the system\n"+
+		"allows it. A program that can read this process's memory could still get them.\n"+
+		"Use a vault that holds only this project's release secrets.", keep)
 	if err := d.confirm(fmt.Sprintf("Deliver these secrets to the jobs of these profiles for commit %s, each job once, as they ask?", sha)); err != nil {
 		return err
 	}
@@ -305,8 +332,16 @@ func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed
 			return fmt.Errorf("read %s: %w", name, err)
 		}
 	}
+	d.askMu.Lock()
+	d.unlockedAt = d.now()
+	d.askMu.Unlock()
 	if len(readable) > 0 {
 		d.logf("Read %d secret(s) once to check them; the values were discarded.", len(readable))
+	}
+	if d.Limited != nil {
+		if err := d.Limited(); err != nil {
+			d.logf("Warning: memory protection is limited (%v); the passphrases are kept in plain memory.", err)
+		}
 	}
 	return nil
 }

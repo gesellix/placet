@@ -52,8 +52,9 @@ type Deps struct {
 	Commands *localvault.Runner
 	// Maintainers verifies who signed a vault entry.
 	Maintainers vault.Verifier
-	// Identity decrypts the maintainer's identity; called once, when the
-	// first secret is needed (it asks for the passphrase).
+	// Identity decrypts the maintainer's identity; called for each secret
+	// from the repository vault (it asks for the passphrase the first time,
+	// and keeps what it needs until Forget).
 	Identity func() (age.Identity, error)
 	// Signer returns the maintainer's login and signing key, which sign the
 	// payload for runners that check it (request format 2). It may share
@@ -67,6 +68,11 @@ type Deps struct {
 	// KeepAwake asks the computer not to sleep until stop is called; nil:
 	// not asked.
 	KeepAwake func(reason string) (stop func(), err error)
+	// Forget drops what Identity and Signer keep, so that the next use asks
+	// for the passphrase again; nil: nothing kept. Limited says why kept
+	// passphrases are in plain memory, nil when they are in locked memory.
+	Forget  func()
+	Limited func() error
 }
 
 // Options control one delivery.
@@ -84,15 +90,17 @@ type Options struct {
 	// often its runs are listed (0: Interval).
 	FollowTimeout time.Duration
 	ScanInterval  time.Duration
+	// KeepUnlocked is how long following a tag keeps the passphrases after
+	// they were entered; 0: until deliver ends.
+	KeepUnlocked time.Duration
 }
 
 type deliverer struct {
 	Deps
-	opts     Options
-	identity age.Identity
-	skipped  map[int64]bool // request artifacts that did not parse
-	keys     oidc.KeySet    // the issuer's keys, once fetched
-	noted    map[string]bool
+	opts    Options
+	skipped map[int64]bool // request artifacts that did not parse
+	keys    oidc.KeySet    // the issuer's keys, once fetched
+	noted   map[string]bool
 
 	// When following a tag, jobs are served concurrently: outMu keeps
 	// lines from interleaving, askMu keeps one job's summary, question and
@@ -104,6 +112,33 @@ type deliverer struct {
 	// approvedEnv reports whether that approval covers approving the
 	// environment of a run; nil: asked for.
 	approvedEnv func(run *github.Run, env string) bool
+	// unlockedAt is when the passphrases were entered while following a
+	// tag, zero when they are not kept; guarded by askMu.
+	unlockedAt time.Time
+}
+
+// confirmJob asks whether to deliver to the job, unless the approval at
+// the start covers it. Called under askMu.
+func (d *deliverer) confirmJob(v *verified) error {
+	if d.covered != nil && d.unlockedAt.IsZero() {
+		// Forgotten after --keep-unlocked: this job asks for them again.
+		d.unlockedAt = d.now()
+	}
+	if d.covered != nil && d.covered(v) {
+		d.logf("  approved  by your approval at the start")
+		return nil
+	}
+	return d.confirm("Deliver these secrets to this job?")
+}
+
+// forget wipes the kept passphrases and identity; the next use asks again.
+func (d *deliverer) forget() {
+	if d.Commands != nil {
+		d.Commands.Close()
+	}
+	if d.Forget != nil {
+		d.Forget()
+	}
 }
 
 func (d *deliverer) logf(format string, args ...any) {
@@ -536,9 +571,7 @@ func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Requ
 		d.logf("  warning   this job runs an older receive action (request format %d), which does not check\n"+
 			"            who delivered; update gesellix/placet/receive in the workflow", req.Format)
 	}
-	if d.covered != nil && d.covered(v) {
-		d.logf("  approved  by your approval at the start")
-	} else if err := d.confirm("Deliver these secrets to this job?"); err != nil {
+	if err := d.confirmJob(v); err != nil {
 		return nil, "", delivery.Binding{}, err
 	}
 
@@ -725,14 +758,11 @@ func (d *deliverer) secret(ctx context.Context, name string, local *localvault.E
 		}
 		return d.Commands.Get(ctx, local.Vault, local.Secret)
 	}
-	if d.identity == nil {
-		id, err := d.Identity()
-		if err != nil {
-			return nil, err
-		}
-		d.identity = id
+	id, err := d.Identity()
+	if err != nil {
+		return nil, err
 	}
-	e, err := d.Vault.Get(name, d.identity, d.Maintainers)
+	e, err := d.Vault.Get(name, id, d.Maintainers)
 	if err != nil {
 		return nil, err
 	}

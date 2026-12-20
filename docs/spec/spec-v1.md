@@ -603,7 +603,7 @@ a name in both vaults is refused (section 5.2).
 | `maintainers add [--replace]/remove [--yes]/list [--json]/check [--repo]` | maintainer | Edit the maintainer list, re-encrypt the vault |
 | `profiles check [--repo]` | maintainer | Check the delivery profiles against the workflow files, the Environments and the vaults |
 | `vault add/remove [--yes]/list [--json]/verify/rekey` | maintainer | Edit the repository vault; entries are signed, rekey vouches for unsigned ones. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
-| `deliver [--run <id> \| --tag <tag>] [--yes] [--repo] [--timeout] [--interval] [--follow-timeout]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref; with `--tag`, for every job of every run of the tag's commit after one approval |
+| `deliver [--run <id> \| --tag <tag>] [--yes] [--repo] [--timeout] [--interval] [--follow-timeout] [--keep-unlocked]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref; with `--tag`, for every job of every run of the tag's commit after one approval |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
 | `receive wait [--config-dir] [--interval]` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |
 | `cleanup --work-dir <dir>` | runner | Remove secrets and the ephemeral key |
