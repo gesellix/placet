@@ -46,6 +46,10 @@ describes how a distributed team can trust it.
 
 ## Quick start
 
+Recordings: [the first steps](docs/images/setup.gif) (identity, vault) and
+[a real delivery](docs/images/deliver.gif), also shown in the
+[guide](docs/guide.md).
+
 ```sh
 placet keygen                                # your identity, once
 placet init                                  # .placet/, with you as maintainer
