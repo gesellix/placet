@@ -46,9 +46,16 @@ describes how a distributed team can trust it.
 
 ## Quick start
 
-Recordings: [the first steps](docs/images/setup.gif) (identity, vault) and
-[a real delivery](docs/images/deliver.gif), also shown in the
-[guide](docs/guide.md).
+A real delivery into this repository's delivery test, with test values (two
+of them from a local vault, a KeePass database read with a password
+manager's command line):
+
+https://github.com/user-attachments/assets/6365397f-4de8-4b11-8d27-5d8b0ccd5af8
+
+Recordings in the repository: [the first steps](docs/images/setup.gif)
+(identity, vault) and [a real delivery](docs/images/deliver.gif), also as
+video ([first steps](docs/images/setup.mp4), [delivery](docs/images/deliver.mp4))
+and in the [guide](docs/guide.md).
 
 ```sh
 placet keygen                                # your identity, once
