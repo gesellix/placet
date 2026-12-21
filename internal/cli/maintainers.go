@@ -91,44 +91,45 @@ func newMaintainersCommand(env *Env) *cobra.Command {
 		Use:   "maintainers",
 		Short: "List and change the maintainers who can decrypt the vault",
 	}
-	cmd.AddCommand(
-		newMaintainersListCommand(env),
-		newMaintainersAddCommand(env),
-		withYes(&cobra.Command{
-			Use:               "remove <login>",
-			ValidArgsFunction: completeLogins(env),
-			Short:             "Remove a maintainer and re-encrypt the vault without them",
-			Long: `Remove a maintainer and re-encrypt the vault without them.
+	remove := withYes(&cobra.Command{
+		Use:               "remove <login>",
+		ValidArgsFunction: completeLogins(env),
+		Short:             "Remove a maintainer and re-encrypt the vault without them",
+		Long: `Remove a maintainer and re-encrypt the vault without them.
 
 A removed maintainer may have kept copies of secrets they could decrypt
 before, including from the git history. To revoke their access for real,
 rotate those secrets (new keys, new tokens) and update the vault.`,
-			Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				p, err := findProject(cmd, env)
-				if err != nil {
-					return err
-				}
-				l, err := p.maintainers()
-				if err != nil {
-					return err
-				}
-				if err := l.Remove(args[0]); err != nil {
-					return err
-				}
-				if err := env.confirm(cmd, fmt.Sprintf("Remove maintainer %s and re-encrypt the vault without them?", args[0])); err != nil {
-					return err
-				}
-				msg := fmt.Sprintf("Removed %s. They may still hold earlier copies of the secrets: rotate them to revoke access.", args[0])
-				err = saveAndRekey(cmd, env, p, l, msg)
-				if errors.Is(err, errNotMaintainer) {
-					return fmt.Errorf("%w: to remove yourself, ask another maintainer to run the removal (the vault is re-signed by a remaining maintainer)", err)
-				}
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := findProject(cmd, env)
+			if err != nil {
 				return err
-			},
-		}),
-		newMaintainersCheckCommand(env),
-	)
+			}
+			l, err := p.maintainers()
+			if err != nil {
+				return err
+			}
+			if err := l.Remove(args[0]); err != nil {
+				return err
+			}
+			if err := env.confirm(cmd, fmt.Sprintf("Remove maintainer %s and re-encrypt the vault without them?", args[0])); err != nil {
+				return err
+			}
+			msg := fmt.Sprintf("Removed %s. They may still hold earlier copies of the secrets: rotate them to revoke access.", args[0])
+			err = saveAndRekey(cmd, env, p, l, msg)
+			if errors.Is(err, errNotMaintainer) {
+				return fmt.Errorf("%w: to remove yourself, ask another maintainer to run the removal (the vault is re-signed by a remaining maintainer)", err)
+			}
+			return err
+		},
+	})
+	add := newMaintainersAddCommand(env)
+	// Both re-encrypt the vault, which binds its entries to the repository.
+	for _, c := range []*cobra.Command{add, remove} {
+		c.Flags().String("repo", "", "GitHub repository as owner/name, which re-encrypted entries are bound to (default: the origin remote of the checkout)")
+	}
+	cmd.AddCommand(newMaintainersListCommand(env), add, remove, newMaintainersCheckCommand(env))
 	return cmd
 }
 
@@ -205,6 +206,10 @@ func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, 
 	}
 	rekey := len(names) > 0 && !sameRecipients(old, l)
 	if rekey {
+		v, err := p.boundVault(cmd)
+		if err != nil {
+			return err
+		}
 		id, err := env.loadIdentity()
 		if err != nil {
 			return err
@@ -213,8 +218,8 @@ func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, 
 		if err != nil {
 			return err
 		}
-		if _, err := p.vault().Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
-			Verifier: old, Signer: signer, Vouch: env.vouch(cmd, signer.Login),
+		if _, err := v.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+			Verifier: old, Signer: signer, Vouch: env.vouch(cmd, signer.Login, v.Repo),
 		}); err != nil {
 			return err
 		}
@@ -265,16 +270,26 @@ func signerFor(l *maintainers.List, id *identity.Identity) (vault.Signer, error)
 
 // vouch asks the maintainer to vouch for unsigned secrets before they are
 // signed in their name.
-func (e *Env) vouch(cmd *cobra.Command, login string) func([]string) (bool, error) {
-	return func(unsigned []string) (bool, error) {
+func (e *Env) vouch(cmd *cobra.Command, login, repo string) func([]vault.Unverified) (bool, error) {
+	return func(unverified []vault.Unverified) (bool, error) {
 		out := cmd.OutOrStdout()
-		fmt.Fprintf(out, "These secrets are unsigned: %s\n", strings.Join(unsigned, ", "))
-		fmt.Fprintln(out, "An earlier placet wrote them, or someone who can change the repository")
-		fmt.Fprintln(out, "but is no maintainer. Check in the git history who added them before going on:")
-		for _, name := range unsigned {
-			fmt.Fprintf(out, "  git log --format='%%h %%an %%ad %%s' -- %s/vault/%s.age\n", ConfigDir, name)
+		fmt.Fprintf(out, "These secrets are not signed for %s:\n", repo)
+		for _, u := range unverified {
+			switch {
+			case u.Signer == "":
+				fmt.Fprintf(out, "  %s: unsigned (written by an earlier placet, or by someone who is no maintainer)\n", u.Name)
+			case u.Repo == "":
+				fmt.Fprintf(out, "  %s: signed by %s, but not bound to a repository (written by an earlier placet, or copied from another repository)\n", u.Name, u.Signer)
+			default:
+				fmt.Fprintf(out, "  %s: signed by %s for %s (that was this repository before a rename or transfer, or the file was copied from there)\n", u.Name, u.Signer, u.Repo)
+			}
 		}
-		return e.Prompter.Confirm(fmt.Sprintf("Sign them as %s?", login))
+		fmt.Fprintln(out, "Check in the git history who added them, and that they were written for this")
+		fmt.Fprintln(out, "repository, before going on:")
+		for _, u := range unverified {
+			fmt.Fprintf(out, "  git log --format='%%h %%an %%ad %%s' -- %s/vault/%s.age\n", ConfigDir, u.Name)
+		}
+		return e.Prompter.Confirm(fmt.Sprintf("Sign them as %s for %s?", login, repo))
 	}
 }
 

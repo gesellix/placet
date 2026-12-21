@@ -107,6 +107,25 @@ know who wrote it, do not deliver: check the git history of the entry.
 The entry was written by a placet version before signed vault entries.
 See [Upgrading](guide.md#upgrading-from-an-earlier-placet).
 
+### deliver: `the secret is not bound to a repository (format 2): ...`
+
+The entry was written by a placet version before vault entries were bound
+to their repository. See
+[Vault entries bound to the repository](guide.md#vault-entries-bound-to-the-repository).
+
+### deliver: `secret "<name>": the secret is bound to another repository: <owner/old>, not <owner/name> ...`
+
+The entry was signed for another repository. Either this repository was
+called `<owner/old>` before a rename or transfer (then run `placet vault
+rekey`, which asks about it), or the file was copied from that repository's
+vault. If you do not know which, do not deliver: check who committed the
+file with `git log -- .placet/vault/<name>.age`.
+
+### vault add, vault verify, vault rekey: `find the GitHub repository (or pass --repo owner/name): ...`
+
+Vault entries are bound to the repository, which placet takes from the
+checkout's origin remote. Add the remote, or pass `--repo owner/name`.
+
 ### deliver: `no <dir>/.placet/delivery: add a profile for the job that receives secrets ...`
 
 deliver needs `.placet/delivery` to know which job may receive which

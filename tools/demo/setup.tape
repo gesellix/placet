@@ -14,7 +14,7 @@ Set TypingSpeed 45ms
 Set Theme "Catppuccin Mocha"
 
 Hide
-Type "export HOME=/home/maintainer PS1='$ ' && mkdir -p $HOME/my-app && cd $HOME/my-app && head -c 2600 /dev/urandom > release.jks && clear"
+Type "export HOME=/home/maintainer PS1='$ ' && mkdir -p $HOME/my-app/.git && cd $HOME/my-app && echo '[remote origin]' > .git/config && echo 'url = https://github.com/octocat/my-app.git' >> .git/config && head -c 2600 /dev/urandom > release.jks && clear"
 Enter
 Sleep 500ms
 Show

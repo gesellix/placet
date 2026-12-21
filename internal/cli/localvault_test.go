@@ -165,12 +165,12 @@ func TestUnknownRepositoryHintsOnlyWhenLocalVaultsExist(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("AppData", cfg)
 	t.Setenv(localvault.EnvPath, "")
-	u := newUser(t, "alice", t.TempDir()) // no origin remote
+	u := newUserWithoutOrigin(t, "alice", t.TempDir())
 	u.answer(pass, pass)
 	u.mustRun("", "keygen")
 	u.mustRun("", "init")
 	u.answer(pass)
-	u.mustRun("repo value", "vault", "add", "repo-secret")
+	u.mustRun("repo value", "vault", "add", "--repo", "o/r", "repo-secret")
 
 	if out := u.mustRun("", "vault", "list"); out != "repo-secret\n" {
 		t.Fatalf("without local vaults the output is unchanged, got %q", out)

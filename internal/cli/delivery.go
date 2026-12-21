@@ -140,7 +140,7 @@ lid may still put it to sleep.`,
 			return env.deliver(ctx, deliver.Deps{
 				GitHub:      boundGitHub{c: client, repo: r},
 				Profiles:    set,
-				Vault:       p.vault(),
+				Vault:       vault.New(p.vaultDir(), r.String()),
 				Local:       local,
 				Commands:    commands,
 				Maintainers: l,

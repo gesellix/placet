@@ -110,7 +110,25 @@ func runIsolated(m *testing.M) int {
 	return m.Run()
 }
 
+// newUser is a maintainer working in the checkout repo, whose origin remote
+// is github.com/o/r (written unless the checkout has a git config already).
 func newUser(t *testing.T, login, repo string) *user {
+	t.Helper()
+	cfg := filepath.Join(repo, ".git", "config")
+	if _, err := os.Stat(cfg); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfg, []byte("[remote \"origin\"]\n\turl = https://github.com/o/r.git\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return newUserWithoutOrigin(t, login, repo)
+}
+
+// newUserWithoutOrigin is a maintainer working in repo, which need not be
+// a git checkout.
+func newUserWithoutOrigin(t *testing.T, login, repo string) *user {
 	t.Helper()
 	u := &user{
 		t:        t,
@@ -375,7 +393,7 @@ func TestMigrationFromVersion1(t *testing.T) {
 	alice.answer(pass)
 	alice.prompter.confirms = []bool{true}
 	out = alice.mustRun("", "vault", "rekey")
-	if !strings.Contains(out, "unsigned: token") {
+	if !strings.Contains(out, "  token: unsigned") {
 		t.Fatalf("rekey did not list the unsigned entry: %s", out)
 	}
 	alice.answer(pass)
@@ -557,5 +575,62 @@ func TestListJSONAndCompletion(t *testing.T) {
 	}
 	if out := alice.mustRun("", "__complete", "maintainers", "remove", ""); !strings.HasPrefix(out, "alice\n") {
 		t.Fatalf("completion: %q", out)
+	}
+}
+
+// A maintainer of two repositories with one identity: an entry copied from
+// one vault into the other is refused there, and rekey asks before binding
+// it.
+func TestEntryCopiedFromAnotherRepository(t *testing.T) {
+	checkout := func(origin string) string {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[remote \"origin\"]\n\turl = git@github.com:"+origin+".git\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	a, b := checkout("o/critical"), checkout("o/other")
+	alice := newUser(t, "alice", a)
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	alice.mustRun("", "init")
+	alice.answer(pass)
+	alice.mustRun("A's value", "vault", "add", "keystore")
+
+	inB := newUser(t, "alice", b)
+	inB.paths = alice.paths
+	inB.mustRun("", "init")
+	data, err := os.ReadFile(filepath.Join(a, ConfigDir, "vault", "keystore.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(b, ConfigDir, "vault"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b, ConfigDir, "vault", "keystore.age"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inB.answer(pass)
+	out, err := inB.run("", "vault", "verify")
+	if err == nil || !strings.Contains(out, "keystore: secret \"keystore\": the secret is bound to another repository: o/critical, not o/other") {
+		t.Fatalf("verify in B: %v\n%s", err, out)
+	}
+	inB.answer(pass)
+	inB.prompter.confirms = []bool{false}
+	out, err = inB.run("", "vault", "rekey")
+	if err == nil || !strings.Contains(out, "keystore: signed by alice for o/critical") {
+		t.Fatalf("rekey in B: %v\n%s", err, out)
+	}
+	if n := len(inB.prompter.asked); n != 1 || !strings.Contains(inB.prompter.asked[0], "Sign them as alice for o/other?") {
+		t.Fatalf("asked %v", inB.prompter.asked)
+	}
+	// Still in A's own vault, it is fine.
+	alice.answer(pass)
+	if out := alice.mustRun("", "vault", "verify"); !strings.Contains(out, "keystore: ok (9 bytes, signed by alice)") {
+		t.Fatalf("verify in A: %s", out)
 	}
 }

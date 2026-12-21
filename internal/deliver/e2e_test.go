@@ -399,7 +399,7 @@ func newSetup(t *testing.T) *setup {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.vault = vault.New(filepath.Join(t.TempDir(), "vault"))
+	s.vault = vault.New(filepath.Join(t.TempDir(), "vault"), "o/r")
 	rcpts := []age.Recipient{s.identity.Recipient()}
 	sk, err := signing.Generate()
 	if err != nil {
@@ -1092,6 +1092,31 @@ func TestDeliverRefusesUnsignedSecret(t *testing.T) {
 	}
 	if len(s.gh.refsEver) != 0 {
 		t.Fatal("published a payload with an unsigned secret")
+	}
+}
+
+// A maintainer's entry copied from another repository's vault is not
+// delivered, although the same maintainer signed it.
+func TestDeliverRefusesEntryOfAnotherRepository(t *testing.T) {
+	s := newSetup(t)
+	other := vault.New(s.vault.Dir, "o/critical")
+	if err := other.Put("keystore", []byte("other repository's value"), []age.Recipient{s.identity.Recipient()}, s.signer); err != nil {
+		t.Fatal(err)
+	}
+	prep := s.prepare(t, "keystore")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = runner.Wait(ctx, s.renv, wait(prep.Dir, 2*time.Second))
+	}()
+	defer func() { cancel(); <-done }()
+	err := deliver.Deliver(context.Background(), s.deps(t), opts)
+	if !errors.Is(err, vault.ErrOtherRepository) || !strings.Contains(err.Error(), "o/critical, not o/r") {
+		t.Fatalf("got %v", err)
+	}
+	if len(s.gh.refsEver) != 0 {
+		t.Fatal("published a payload with another repository's secret")
 	}
 }
 

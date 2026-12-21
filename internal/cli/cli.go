@@ -170,7 +170,22 @@ type project struct {
 
 func (p project) configDir() string       { return filepath.Join(p.root, ConfigDir) }
 func (p project) maintainersPath() string { return filepath.Join(p.configDir(), "maintainers") }
-func (p project) vault() *vault.Vault     { return vault.New(filepath.Join(p.configDir(), "vault")) }
+func (p project) vaultDir() string        { return filepath.Join(p.configDir(), "vault") }
+
+// vault is the repository vault for listing, checking for and removing
+// entries; reading and writing them needs boundVault.
+func (p project) vault() *vault.Vault { return vault.New(p.vaultDir(), "") }
+
+// boundVault is the repository vault bound to its GitHub repository (--repo,
+// or the origin remote), which entries are signed for and checked against.
+func (p project) boundVault(cmd *cobra.Command) (*vault.Vault, error) {
+	override, _ := cmd.Flags().GetString("repo")
+	r, err := p.repo(override)
+	if err != nil {
+		return nil, err
+	}
+	return vault.New(p.vaultDir(), r.String()), nil
+}
 
 func (p project) maintainers() (*maintainers.List, error) {
 	l, err := maintainers.Load(p.maintainersPath())

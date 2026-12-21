@@ -324,6 +324,11 @@ Verified: the key belongs to job "sign" (check run 456) of run 123 attempt 1 (pr
 Deliver these secrets to this job? [y/N]
 ```
 
+deliver reads `.placet/` from your checkout, not from the run's commit, so
+it also delivers vault entries you have not committed. Run it in your own
+working copy of the default branch: a checkout of an unreviewed branch would
+bring that branch's profiles, maintainers and vault entries.
+
 Check that this is the run you expect, then answer `y` and enter your
 passphrase: it unlocks your identity, which decrypts secrets from the
 repository vault and signs the payload. Commands of local vaults run only
@@ -443,6 +448,26 @@ entries (format 1) still work after an upgrade:
    entries and asks whether you vouch for them before signing them. Until
    then, `vault verify` and `deliver` refuse unsigned entries.
 
+### Vault entries bound to the repository
+
+Since vault format 3, each entry is signed for its repository (owner and
+name), so that an entry copied from another repository's vault is refused
+(see the [security model](security.md#known-limitations)). Entries
+written before (format 2) are refused by `deliver` and `vault verify` with
+`the secret is not bound to a repository (format 2)`. To migrate:
+
+1. Update placet, then pull the default branch.
+2. One maintainer runs `placet vault rekey` in a checkout whose origin
+   remote is the repository (or passes `--repo owner/name`). It lists the
+   entries with who signed them and asks whether you vouch for them: check
+   with the `git log` commands it prints that each was added to this
+   repository, and was not copied from another one.
+3. Commit `.placet/vault/` through a reviewed pull request.
+
+After renaming or transferring the repository, run `placet vault rekey`
+again: it lists the entries as bound to the old name and asks the same
+way.
+
 ### Signed payloads
 
 Since deliveries are signed (request, payload and acknowledgement format
@@ -466,23 +491,26 @@ directory (default: the nearest directory with `.placet`).
 | `keygen [--upgrade]` | Create your identity; `--upgrade` adds a signing key to an old one. `PLACET_IDENTITY` overrides its path. |
 | `recipient` | Print your public keys, for `maintainers add`. |
 | `init [--login <login>]` | Create `.placet/` with you as the first maintainer (login from your gh login by default). |
-| `maintainers add <login> <age-key> [<signing-key>] [--replace]` | Add a maintainer, or change their keys, and re-encrypt the vault. |
-| `maintainers remove <login> [--yes]` | Remove a maintainer and re-encrypt the vault without them (asks first). Another maintainer must remove you. |
+| `maintainers add <login> <age-key> [<signing-key>] [--replace] [--repo owner/name]` | Add a maintainer, or change their keys, and re-encrypt the vault. |
+| `maintainers remove <login> [--yes] [--repo owner/name]` | Remove a maintainer and re-encrypt the vault without them (asks first). Another maintainer must remove you. |
 | `maintainers list [--json]` | Show the maintainers and their keys; `--json` prints the full keys as `[{login, recipient, signing}]`. |
 | `maintainers check [--repo owner/name]` | Compare the list with the GitHub roles of each login. |
 | `vault add <name> [--file <path> \| --from <local vault>] [--replace]` | Sign and encrypt a secret into the repository vault (from stdin without `--file`; typed on a terminal, it is asked twice). |
 | `vault list [--json]` | Names and where each secret comes from; nothing is decrypted. `--json` prints `[{name, sources}]`, sources being `repository` or `local:<vault>`. |
 | `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
-| `vault rekey` | Re-encrypt and re-sign every secret for the current maintainers. |
+| `vault rekey [--repo owner/name]` | Re-encrypt and re-sign every secret for the current maintainers and this repository; asks before signing entries that are not signed for it. |
 | `profiles check [--repo owner/name]` | Check `.placet/delivery` against the workflow files, the Environments and the vaults ([section 5](#5-describe-which-job-gets-which-secrets)). |
 | `deliver [--run <id> \| --tag <tag>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--follow-timeout 2h] [--keep-unlocked 30m] [--yes]` | Deliver to a waiting run, or with `--tag` to every job of a release with one approval; `--timeout` applies to the wait for a run to start, for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 | `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |
 
-`vault list`, `vault add` and `vault verify` take `--repo owner/name` to find
-your local vaults file when the checkout has no origin remote;
-`PLACET_VAULTS` names that file directly.
+Vault entries are bound to the repository: `vault add`, `vault verify`,
+`vault rekey`, `maintainers add` and `maintainers remove` (when they
+re-encrypt the vault) and `deliver` take it from the checkout's origin
+remote, or from `--repo owner/name`. `vault list`, `vault add` and `vault
+verify` use the same to find your local vaults file; `PLACET_VAULTS` names
+that file directly.
 
 placet exits with 0 on success, 2 for a mistake on the command line
 (unknown command or flag, wrong number of arguments), 130 when stopped

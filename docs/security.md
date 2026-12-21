@@ -29,7 +29,10 @@ and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   hybrid signature (Ed25519 + ML-DSA-65) of the maintainer who wrote it,
   inside the encryption. Reading checks it against the maintainer list, so
   someone with write access cannot plant or alter an entry. Each entry also
-  carries its name, so a file renamed to another secret's name is refused.
+  carries its name, so a file renamed to another secret's name is refused,
+  and the repository (owner/name) it was written for, so an entry copied
+  from another repository's vault is refused, also when a maintainer of
+  both repositories signed it.
 - **Maintainer identities are encrypted with a passphrase** (age scrypt) on
   the maintainer's machine.
 - **The binaries the actions run are pinned.** `receive` installs the
@@ -53,7 +56,8 @@ For each request, `placet deliver`:
 4. checks the token's repository, run, attempt, workflow, ref (and its
    protection, unless the profile allows unprotected refs) and environment
    against the profile, and that the requested secrets are allowed;
-5. checks the signature of every vault entry it sends;
+5. checks the signature of every vault entry it sends, and that the entry
+   was written for this repository;
 6. shows the result and asks the maintainer.
 
 With `deliver --tag`, step 6 is one question at the start instead of one
@@ -180,10 +184,26 @@ The two kinds are protected differently:
   credentials at their issuer rather than relying on the vault alone. A
   version counter or a signed list of all entries would need a new vault
   format.
-- **Unsigned entries are caught late.** Entries of the first vault format
-  carry no signature. deliver refuses them, and `vault rekey` asks before
-  signing one. It names the entry and the `git log` command that shows who
-  committed it, but does not run it; check before answering yes.
+- **Entries of older vault formats are caught late.** Entries of the first
+  vault format carry no signature, those of the second no repository. deliver
+  refuses both, and `vault rekey` asks before signing one for this
+  repository. It names the entry, who signed it and for which repository,
+  and the `git log` command that shows who committed it, but does not run
+  it; check before answering yes. An entry of the second format may have
+  been copied from another repository whose vault you can decrypt.
+- **The repository is identified by owner and name.** After a rename or
+  transfer, the entries are bound to the old name until a maintainer runs
+  `vault rekey`, which asks about them, naming the old repository. Until
+  then, someone who can create a repository under the old name could copy
+  those entries into it. Run `vault rekey` soon after a rename.
+- **deliver trusts your checkout.** It reads `.placet/delivery`,
+  `.placet/maintainers` and `.placet/vault/` from the directory you run it
+  in, not from the run's commit. That is intended: the run's commit is what
+  a pull request could change, and your checkout can hold vault entries you
+  have not committed. It also means that reviews and CODEOWNERS protect a
+  delivery only as far as your checkout is the reviewed state: deliver from
+  your own working copy of the default branch, never from a checkout of an
+  unreviewed pull request.
 - **The job's OIDC token is readable** by everyone who can read the run's
   artifacts (for a public repository: anyone signed in), for the token's
   lifetime of a few minutes. Its audience is bound to the job's ephemeral

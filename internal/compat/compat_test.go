@@ -225,7 +225,8 @@ func generateV1(t *testing.T) {
 }
 
 // generateV2 writes the missing format 2 fixtures (identity, maintainers
-// file, vault entries).
+// file). Vault entries moved to format 3; their format 2 fixtures are
+// frozen.
 func generateV2(t *testing.T) {
 	t.Helper()
 	paths := identity.PathsFor(td("identity", "2", "identity.age"))
@@ -279,8 +280,16 @@ func generateV2(t *testing.T) {
 		writeMissing(t, td("payload", "2", "payload.age"), sealed)
 	}
 
-	vdir := td("vault", "2", "vault")
-	v := vault.New(vdir)
+	requireFrozen(t, td("vault", "2", "vault", "test-text.age"), td("vault", "2", "vault", "test-binary.age"))
+}
+
+// generateV3 writes the missing format 3 fixtures (vault entries bound to
+// a repository), with the format 2 identity.
+func generateV3(t *testing.T) {
+	t.Helper()
+	id := fixtureIdentity(t, "2")
+	vdir := td("vault", "3", "vault")
+	v := vault.New(vdir, fixtureRepo)
 	for name, value := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
 		if !exists(t, filepath.Join(vdir, name+".age")) {
 			if err := v.Put(name, value, []age.Recipient{id.Age.Recipient()}, vault.Signer{Login: fixtureLogin, Key: id.Signing}); err != nil {
@@ -305,6 +314,7 @@ func TestFixtures(t *testing.T) {
 	if *update {
 		generateV1(t)
 		generateV2(t)
+		generateV3(t)
 	}
 	t.Run("identity/1", checkIdentityV1)
 	t.Run("identity/2", checkIdentityV2)
@@ -312,6 +322,7 @@ func TestFixtures(t *testing.T) {
 	t.Run("maintainers/2", checkMaintainersV2)
 	t.Run("vault/1", checkVaultV1)
 	t.Run("vault/2", checkVaultV2)
+	t.Run("vault/3", checkVaultV3)
 	t.Run("delivery/1", checkDeliveryV1)
 	t.Run("vaults/1", checkLocalVaultsV1)
 	t.Run("request/1", checkRequestV1)
@@ -429,7 +440,7 @@ func checkMaintainersV2(t *testing.T) {
 // Version 1 entries are unsigned: Get refuses them, and Rekey migrates them
 // once a maintainer vouches for them.
 func checkVaultV1(t *testing.T) {
-	v := vault.New(td("vault", "1", "vault"))
+	v := vault.New(td("vault", "1", "vault"), fixtureRepo)
 	names, err := v.List()
 	if err != nil {
 		t.Fatal(err)
@@ -459,16 +470,16 @@ func checkVaultV1(t *testing.T) {
 	if err := l.Add(maintainers.Maintainer{Login: fixtureLogin, Recipient: id.Age.Recipient(), Signing: id.Signing.Public()}); err != nil {
 		t.Fatal(err)
 	}
-	mv := vault.New(dir)
-	var vouched []string
+	mv := vault.New(dir, fixtureRepo)
+	var vouched []vault.Unverified
 	if _, err := mv.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
 		Verifier: l, Signer: vault.Signer{Login: fixtureLogin, Key: id.Signing},
-		Vouch: func(n []string) (bool, error) { vouched = n; return true, nil },
+		Vouch: func(u []vault.Unverified) (bool, error) { vouched = u; return true, nil },
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(vouched, ",") != "test-binary,test-text" {
-		t.Fatalf("vouched for %v", vouched)
+	if len(vouched) != 2 || vouched[0] != (vault.Unverified{Name: "test-binary"}) || vouched[1] != (vault.Unverified{Name: "test-text"}) {
+		t.Fatalf("vouched for %+v", vouched)
 	}
 	for name, want := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
 		e, err := mv.Get(name, id.Age, l)
@@ -481,21 +492,77 @@ func checkVaultV1(t *testing.T) {
 	}
 }
 
+// Version 2 entries are signed but not bound to a repository: Get refuses
+// them, and Rekey migrates them once a maintainer vouches for them. A
+// signature that does not verify is refused before anyone is asked.
 func checkVaultV2(t *testing.T) {
-	v := vault.New(td("vault", "2", "vault"))
+	v := vault.New(td("vault", "2", "vault"), fixtureRepo)
 	id := fixtureIdentity(t, "2")
 	l, err := maintainers.Load(td("maintainers", "2", "maintainers"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := v.Get("test-text", id.Age, l); !errors.Is(err, vault.ErrUnbound) {
+		t.Fatalf("version 2 entry: got %v", err)
+	}
+
+	dir := t.TempDir()
+	for _, n := range []string{"test-text", "test-binary"} {
+		copyFile(t, td("vault", "2", "vault", n+".age"), filepath.Join(dir, n+".age"))
+	}
+	mv := vault.New(dir, fixtureRepo)
+	signer := vault.Signer{Login: fixtureLogin, Key: id.Signing}
+	if _, err := mv.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+		Verifier: &maintainers.List{}, Signer: signer,
+		Vouch: func([]vault.Unverified) (bool, error) {
+			t.Fatal("asked to vouch for an unverified signature")
+			return false, nil
+		},
+	}); err == nil {
+		t.Fatal("rekeyed entries whose signer is no maintainer")
+	}
+	var vouched []vault.Unverified
+	if _, err := mv.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+		Verifier: l, Signer: signer,
+		Vouch: func(u []vault.Unverified) (bool, error) { vouched = u; return true, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(vouched) != 2 || vouched[0] != (vault.Unverified{Name: "test-binary", Signer: fixtureLogin}) ||
+		vouched[1] != (vault.Unverified{Name: "test-text", Signer: fixtureLogin}) {
+		t.Fatalf("vouched for %+v", vouched)
+	}
+	for name, want := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
+		e, err := mv.Get(name, id.Age, l)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.Equal(e.Value, want) || e.Signer != fixtureLogin || e.Version != vault.FormatVersion || e.Repo != fixtureRepo {
+			t.Fatalf("%s: %+v", name, e)
+		}
+	}
+}
+
+// Version 3 entries are bound to a repository.
+func checkVaultV3(t *testing.T) {
+	id := fixtureIdentity(t, "2")
+	l, err := maintainers.Load(td("maintainers", "2", "maintainers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.New(td("vault", "3", "vault"), fixtureRepo)
 	for name, want := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
 		e, err := v.Get(name, id.Age, l)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !bytes.Equal(e.Value, want) || e.Signer != fixtureLogin {
-			t.Fatalf("%s: value or signer changed", name)
+		if !bytes.Equal(e.Value, want) || e.Signer != fixtureLogin || e.Repo != fixtureRepo || e.Version != 3 {
+			t.Fatalf("%s: %+v", name, e)
 		}
+	}
+	other := vault.New(td("vault", "3", "vault"), "fixture-owner/other-repo")
+	if _, err := other.Get("test-text", id.Age, l); !errors.Is(err, vault.ErrOtherRepository) {
+		t.Fatalf("other repository: got %v", err)
 	}
 }
 
