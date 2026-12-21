@@ -203,7 +203,7 @@ func TestFollowWaitsForRunsAndReadsSecretsFirst(t *testing.T) {
 	if len(order) < 2 || order[0] != "confirm" || strings.Count(strings.Join(order, ","), "confirm") != 1 {
 		t.Fatalf("order %v", order)
 	}
-	if !strings.Contains(out.String(), "Waiting up to 5s for a run of .github/workflows/release.yml to start") ||
+	if !strings.Contains(out.String(), "Waiting up to 5 seconds for a run of .github/workflows/release.yml to start") ||
 		!strings.Contains(out.String(), "Read 2 secret(s) once to check them") {
 		t.Fatalf("output:\n%s", out.String())
 	}
@@ -299,7 +299,7 @@ func TestFollowRefuses(t *testing.T) {
 		s := newSetup(t)
 		s.gh.hideRunsUntil = 1 << 30
 		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), followOpts)
-		if err == nil || !strings.Contains(err.Error(), "no run of a workflow in .placet/delivery started for v1.2.3 within 5s") {
+		if err == nil || !strings.Contains(err.Error(), "no run of a workflow in .placet/delivery started for v1.2.3 within 5 seconds") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -336,7 +336,7 @@ func TestDeliverWaitsForARun(t *testing.T) {
 	if err := done(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Waiting up to 5s for a run of a workflow in .placet/delivery to start") {
+	if !strings.Contains(out.String(), "Waiting up to 5 seconds for a run of a workflow in .placet/delivery to start") {
 		t.Fatalf("output:\n%s", out.String())
 	}
 }
@@ -392,10 +392,10 @@ func TestFollowForgetsThePassphrases(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	for _, want := range []string{
-		"deliver keeps your identity and the passphrases\nof local vaults in memory for up to 1s (--keep-unlocked), or until it ends",
-		"Use a vault that holds only this project's release secrets.",
+		"deliver keeps your identity and the\n      passphrases of local vaults in memory,\n      for up to 1 second (--keep-unlocked), or until it ends:\n",
+		"      vault that holds only this project's release secrets.\n\n",
 		"Warning: memory protection is limited (memory could not be locked)",
-		"Forgot the passphrases after 1s (--keep-unlocked)",
+		"Forgot the passphrases after 1 second (--keep-unlocked)",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())

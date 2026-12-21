@@ -138,18 +138,18 @@ func (f *follower) loop(ctx context.Context) error {
 		switch {
 		case f.count() == 0:
 			if !announced {
-				d.logf("Waiting up to %s for a run of %s to start (Ctrl-C to stop)...", d.opts.Timeout, strings.Join(sortedKeys(f.workflows), ", "))
+				d.logf("Waiting up to %s for a run of %s to start (Ctrl-C to stop)...", words(d.opts.Timeout), strings.Join(sortedKeys(f.workflows), ", "))
 				announced = true
 			}
 			if d.now().After(appearBy) {
-				return poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started for %s within %s", f.tag, d.opts.Timeout))
+				return poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started for %s within %s", f.tag, words(d.opts.Timeout)))
 			}
 		case f.done():
 			return nil
 		}
 		f.forgetWhenDue()
 		if d.now().After(deadline) {
-			return fmt.Errorf("stopped following %s after %s", f.tag, d.opts.FollowTimeout)
+			return fmt.Errorf("stopped following %s after %s", f.tag, words(d.opts.FollowTimeout))
 		}
 		if err := d.sleep(ctx, max(wait, scan)); err != nil {
 			return stopped(err, "deliveries in progress were stopped and their payload refs removed")
@@ -238,7 +238,7 @@ func (f *follower) forgetWhenDue() {
 	}
 	d.forget()
 	d.unlockedAt = time.Time{}
-	d.logf("\nForgot the passphrases after %s (--keep-unlocked); a job that asks later needs them again.", d.opts.KeepUnlocked)
+	d.logf("\nForgot the passphrases after %s (--keep-unlocked); a job that asks later needs them again.", words(d.opts.KeepUnlocked))
 }
 
 func (f *follower) count() int {
@@ -311,12 +311,16 @@ func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed
 	}
 	keep := "until it ends"
 	if d.opts.KeepUnlocked > 0 {
-		keep = fmt.Sprintf("for up to %s (--keep-unlocked), or until it ends", d.opts.KeepUnlocked)
+		keep = fmt.Sprintf("for up to %s (--keep-unlocked), or until it ends", words(d.opts.KeepUnlocked))
 	}
-	d.logf("\nNote: to serve jobs that ask later, deliver keeps your identity and the passphrases\n"+
-		"of local vaults in memory %s: encrypted, in locked memory where the system\n"+
-		"allows it. A program that can read this process's memory could still get them.\n"+
-		"Use a vault that holds only this project's release secrets.", keep)
+	// The line with the duration stands alone, so its length does not move
+	// the other breaks; the continuation lines hang under the text.
+	d.logf("\nNote: to serve jobs that ask later, deliver keeps your identity and the\n"+
+		"      passphrases of local vaults in memory,\n"+
+		"      %s:\n"+
+		"      encrypted, in locked memory where the system allows it. A program\n"+
+		"      that can read this process's memory could still get them. Use a\n"+
+		"      vault that holds only this project's release secrets.\n", keep)
 	if err := d.confirm(fmt.Sprintf("Deliver these secrets to the jobs of these profiles for commit %s, each job once, as they ask?", sha)); err != nil {
 		return err
 	}
