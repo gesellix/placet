@@ -18,6 +18,17 @@ target = "content"
 source = "../docs"
 target = "content"
 
+# The images of docs/ (GIF recordings), published as they are; the content
+# mount above does not publish them. Mounting into static replaces the default, so
+# static/ is listed too.
+[[module.mounts]]
+source = "static"
+target = "static"
+
+[[module.mounts]]
+source = "../docs/images"
+target = "static/images"
+
 [markup.highlight]
 codeFences = false
 

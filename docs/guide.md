@@ -79,14 +79,22 @@ placet vault list                           # names only
 placet vault verify                         # decrypts everything, prints sizes and signers
 ```
 
+`init` takes your GitHub login from your `gh` login or `GITHUB_TOKEN`; on a
+machine with neither, name it: `placet init --login <login>`.
+
 `vault add` reads the value from `--file`, or from stdin (a pipe is read
-completely and unchanged). It asks for your passphrase to sign the entry.
+completely and unchanged); at a terminal it asks for the value twice,
+without echo. It asks for your passphrase to sign the entry.
 Secret names use lowercase letters, digits, `.`, `_` and `-`. Replace a
 secret with `vault add --replace`, remove one with `vault remove` (it stays
 in the git history; rotate it if it must be revoked).
 
 Commit `.placet/` through a pull request. The files hold only ciphertext
 and public keys.
+
+Sections 2 and 3 on a fresh machine, with dummy values:
+
+![A terminal: placet keygen asks for a passphrase twice, placet recipient shows the public keys, placet init --login octocat creates the maintainers list, two vault add commands store a keystore file and a typed password, and vault verify prints both with their sizes and signer.](images/setup.gif)
 
 ### Local vaults: secrets from a command
 
@@ -328,6 +336,13 @@ asked for secrets by then are delivered one after another (a leg that is
 refused or declined does not stop the others); run deliver again for legs
 that ask later, or follow the release with `--tag` (below). deliver stops
 waiting early when the run or job ends.
+
+A real delivery into this repository's
+[delivery test](../.github/workflows/delivery-test.yml), with test values: two
+from the repository vault, two from a local vault, a KeePass database read
+with the PwdMgr CLI:
+
+![A terminal: the local vaults file with two pwdmgr get commands, then placet deliver finds the run, verifies that the key belongs to job receive, lists workflow, protected ref, environment and four secrets, two from the local vault; after y, the identity passphrase and the database's master password, it publishes the payload and the job confirms receipt.](images/deliver.gif)
 
 ### Following a release
 

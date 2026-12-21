@@ -1,0 +1,16 @@
+{{- /*
+Images in docs/ are written for GitHub, relative to the page (images/x.gif).
+docs/images is mounted as static/images (hugo.toml), so a relative image
+path becomes a link to that copy. Other images stay as written.
+*/ -}}
+{{- $u := urls.Parse .Destination -}}
+{{- $src := .Destination -}}
+{{- if and (not $u.IsAbs) $u.Path -}}
+  {{- $dir := "docs" -}}
+  {{- with .Page.File }}{{ $dir = path.Join "docs" (path.Dir .Path) }}{{ end -}}
+  {{- $target := path.Join $dir $u.Path -}}
+  {{- if not (strings.HasPrefix $target "docs/images/") }}{{ errorf "%s: image %q: only images in docs/images are published" .Page.Path .Destination }}{{ end -}}
+  {{- $src = relURL (strings.TrimPrefix "docs/" $target) -}}
+{{- end -}}
+<img src="{{ $src }}" alt="{{ .PlainText }}"{{ with .Title }} title="{{ . }}"{{ end }} loading="lazy">
+{{- /**/ -}}
