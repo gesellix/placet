@@ -49,8 +49,11 @@ there fits the job pattern and uses the profile's environment, that the
 environment exists in the repository settings, and that each secret is in
 the repository vault or one of your local vaults. Nothing is decrypted.
 
-Job names built from expressions or a matrix cannot be checked from the
-workflow file alone; those are reported as warnings.`,
+A job that calls a workflow of this repository (uses: ./.github/workflows/...)
+is checked with the jobs of that workflow, which GitHub names
+"<caller> / <called>". Job names built from expressions or a matrix, and the
+jobs of workflows in other repositories, cannot be checked from the files
+alone; those are reported as warnings.`,
 		Example: `  placet profiles check
   placet profiles check --repo owner/name`,
 		Args: cobra.NoArgs,
@@ -183,17 +186,44 @@ func (c *profileChecker) workflow(path string) *workflowFile {
 
 // workflowFile is the part of a workflow file the check reads.
 type workflowFile struct {
-	Jobs map[string]struct {
-		Name        string    `yaml:"name"`
-		Environment yaml.Node `yaml:"environment"`
-		Strategy    struct {
-			Matrix yaml.Node `yaml:"matrix"`
-		} `yaml:"strategy"`
-	} `yaml:"jobs"`
+	Jobs map[string]workflowJob `yaml:"jobs"`
 }
 
-func (c *profileChecker) checkJob(wf *workflowFile, p *profiles.Profile) {
-	var uncertain []string
+type workflowJob struct {
+	Name        string    `yaml:"name"`
+	Uses        string    `yaml:"uses"`
+	Environment yaml.Node `yaml:"environment"`
+	Strategy    struct {
+		Matrix yaml.Node `yaml:"matrix"`
+	} `yaml:"strategy"`
+}
+
+// shownName is the name GitHub shows for the job, and whether the file
+// alone tells it: a name with an expression, or a matrix job without a
+// name (GitHub appends the matrix values), does not.
+func (j workflowJob) shownName(id string) (string, bool) {
+	if strings.Contains(j.Name, "${{") || (j.Name == "" && !j.Strategy.Matrix.IsZero()) {
+		return "", false
+	}
+	if j.Name == "" {
+		return id, true
+	}
+	return j.Name, true
+}
+
+// jobCandidate is a job that may receive secrets: a job of the workflow,
+// or a job of a workflow it calls (GitHub shows it as "caller / called").
+type jobCandidate struct {
+	id    string // the job ID, "caller/called" for a called workflow's job
+	shown string // the name GitHub shows; "" when the file does not tell it
+	env   string
+}
+
+// candidates lists the jobs of wf, and for a job that calls a workflow of
+// this repository (uses: ./.github/workflows/x.yml), the jobs of that
+// workflow, one level deep. Calls of workflows in other repositories are
+// returned apart: their jobs cannot be read from here.
+func (c *profileChecker) candidates(wf *workflowFile) (jobs []jobCandidate, remote []string) {
 	ids := make([]string, 0, len(wf.Jobs))
 	for id := range wf.Jobs {
 		ids = append(ids, id)
@@ -201,35 +231,70 @@ func (c *profileChecker) checkJob(wf *workflowFile, p *profiles.Profile) {
 	slices.Sort(ids)
 	for _, id := range ids {
 		job := wf.Jobs[id]
-		shown := job.Name
-		if shown == "" {
-			shown = id
-		}
-		if strings.Contains(shown, "${{") || (job.Name == "" && !job.Strategy.Matrix.IsZero()) {
-			uncertain = append(uncertain, id)
-			continue
-		}
-		if !p.MatchesJob(shown) {
-			continue
-		}
-		env := jobEnvironment(job.Environment)
+		shown, known := job.shownName(id)
 		switch {
-		case env == p.Environment:
-			c.ok("job %q uses environment %s", shown, env)
-		case strings.Contains(env, "${{"):
-			c.warn("job %q chooses its environment by an expression (%s); it must be %s", shown, env, p.Environment)
-		case env == "":
-			c.fail("job %q has no environment; the profile needs %s", shown, p.Environment)
+		case job.Uses == "":
+			if !known {
+				shown = ""
+			}
+			jobs = append(jobs, jobCandidate{id: id, shown: shown, env: jobEnvironment(job.Environment)})
+		case strings.HasPrefix(job.Uses, "./"):
+			called := c.workflow(strings.TrimPrefix(job.Uses, "./"))
+			if called == nil {
+				continue
+			}
+			calledIDs := make([]string, 0, len(called.Jobs))
+			for cid := range called.Jobs {
+				calledIDs = append(calledIDs, cid)
+			}
+			slices.Sort(calledIDs)
+			for _, cid := range calledIDs {
+				cjob := called.Jobs[cid]
+				cshown, cknown := cjob.shownName(cid)
+				full := ""
+				if known && cknown && cjob.Uses == "" {
+					full = shown + " / " + cshown
+				}
+				jobs = append(jobs, jobCandidate{id: id + "/" + cid, shown: full, env: jobEnvironment(cjob.Environment)})
+			}
 		default:
-			c.fail("job %q uses environment %s, the profile names %s", shown, env, p.Environment)
+			remote = append(remote, id)
+		}
+	}
+	return jobs, remote
+}
+
+func (c *profileChecker) checkJob(wf *workflowFile, p *profiles.Profile) {
+	jobs, remote := c.candidates(wf)
+	var uncertain []string
+	for _, job := range jobs {
+		if job.shown == "" {
+			uncertain = append(uncertain, job.id)
+			continue
+		}
+		if !p.MatchesJob(job.shown) {
+			continue
+		}
+		switch {
+		case job.env == p.Environment:
+			c.ok("job %q uses environment %s", job.shown, job.env)
+		case strings.Contains(job.env, "${{"):
+			c.warn("job %q chooses its environment by an expression (%s); it must be %s", job.shown, job.env, p.Environment)
+		case job.env == "":
+			c.fail("job %q has no environment; the profile needs %s", job.shown, p.Environment)
+		default:
+			c.fail("job %q uses environment %s, the profile names %s", job.shown, job.env, p.Environment)
 		}
 		return
 	}
-	if len(uncertain) > 0 {
+	switch {
+	case len(uncertain) > 0:
 		c.warn("no job name fits %q for sure; jobs %s have names from a matrix or expressions", p.Job, strings.Join(uncertain, ", "))
-		return
+	case len(remote) > 0:
+		c.warn("no job name fits %q for sure; jobs %s call workflows of other repositories, whose jobs this check cannot read", p.Job, strings.Join(remote, ", "))
+	default:
+		c.fail("no job in %s has a name that fits %q", p.Workflow, p.Job)
 	}
-	c.fail("no job in %s has a name that fits %q", p.Workflow, p.Job)
 }
 
 // jobEnvironment reads "environment: name" or "environment: {name: ...}".
