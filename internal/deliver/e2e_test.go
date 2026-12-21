@@ -1400,7 +1400,7 @@ func TestDeliverPicksTheRun(t *testing.T) {
 		s := newSetup(t)
 		s.gh.run.Path = ".github/workflows/ci.yml"
 		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
-		if err == nil || !strings.Contains(err.Error(), "no run of a workflow in .placet/delivery started within 5s (pass --run, or --tag to follow a release)") {
+		if err == nil || !strings.Contains(err.Error(), "no run of a workflow in .placet/delivery started within 5 seconds (pass --run, or --tag to follow a release)") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -1422,7 +1422,7 @@ func TestDeliverTimeouts(t *testing.T) {
 	t.Run("no request", func(t *testing.T) {
 		s := newSetup(t)
 		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
-		if err == nil || !strings.Contains(err.Error(), "the run asked for no secrets within 5s") {
+		if err == nil || !strings.Contains(err.Error(), "the run asked for no secrets within 5 seconds") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -1430,7 +1430,7 @@ func TestDeliverTimeouts(t *testing.T) {
 		s := newSetup(t)
 		s.prepare(t, "keystore")
 		err := deliver.Deliver(context.Background(), withClock(s.deps(t)), opts)
-		if err == nil || !strings.Contains(err.Error(), "the run did not confirm within 5s") {
+		if err == nil || !strings.Contains(err.Error(), "the run did not confirm within 5 seconds") {
 			t.Fatalf("got %v", err)
 		}
 		if len(s.refsEver()) != 1 || len(s.gh.refs) != 0 {

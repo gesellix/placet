@@ -279,11 +279,11 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 			return nil, fmt.Errorf("several runs are active, pass --run with one of:\n%s", strings.Join(lines, "\n"))
 		}
 		if !announced {
-			d.logf("Waiting up to %s for a run of a workflow in .placet/delivery to start (Ctrl-C to stop)...", d.opts.Timeout)
+			d.logf("Waiting up to %s for a run of a workflow in .placet/delivery to start (Ctrl-C to stop)...", words(d.opts.Timeout))
 			announced = true
 		}
 		if d.now().After(deadline) {
-			return nil, poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started within %s (pass --run, or --tag to follow a release)", d.opts.Timeout))
+			return nil, poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started within %s (pass --run, or --tag to follow a release)", words(d.opts.Timeout)))
 		}
 		if err := d.sleep(ctx, wait); err != nil {
 			return nil, err
@@ -394,7 +394,7 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 			return reqs, nil
 		}
 		if !announced {
-			d.logf("Waiting up to %s for the run to ask for secrets (Ctrl-C to stop)...", d.opts.Timeout)
+			d.logf("Waiting up to %s for the run to ask for secrets (Ctrl-C to stop)...", words(d.opts.Timeout))
 			announced = true
 		}
 		if err := d.checkStillRunning(poll, func() error {
@@ -408,7 +408,7 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 			return nil, err
 		}
 		if d.now().After(deadline) {
-			return nil, poll.timeout(fmt.Errorf("the run asked for no secrets within %s", d.opts.Timeout))
+			return nil, poll.timeout(fmt.Errorf("the run asked for no secrets within %s", words(d.opts.Timeout)))
 		}
 		if err := d.sleep(ctx, wait); err != nil {
 			return nil, err
@@ -788,7 +788,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 			}
 		}
 	}()
-	d.logf("Published the encrypted payload, waiting up to %s for job %q to confirm (Ctrl-C to stop)...", d.opts.Timeout, job.Name)
+	d.logf("Published the encrypted payload, waiting up to %s for job %q to confirm (Ctrl-C to stop)...", words(d.opts.Timeout), job.Name)
 
 	deadline := d.now().Add(d.opts.Timeout)
 	rejected := map[int64]bool{}
@@ -813,7 +813,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 			return err
 		}
 		if d.now().After(deadline) {
-			return poll.timeout(fmt.Errorf("the run did not confirm within %s (if the receive step got the secrets but could not upload its acknowledgement, its log says so)", d.opts.Timeout))
+			return poll.timeout(fmt.Errorf("the run did not confirm within %s (if the receive step got the secrets but could not upload its acknowledgement, its log says so)", words(d.opts.Timeout)))
 		}
 		if err := d.sleep(ctx, wait); err != nil {
 			return err

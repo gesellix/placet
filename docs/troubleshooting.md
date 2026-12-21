@@ -318,6 +318,17 @@ An artifact with the acknowledgement's name did not carry the value only
 the receiving job can know, so another job of the run (or an older
 `receive`) uploaded it. deliver keeps waiting for the real one.
 
+### A job signs with the wrong certificate, for example the CA's
+
+Not a placet message: placet delivers the file unchanged, so the signing
+tool sees what was in the vault. A PKCS#12 file (`.p12`) exported with the
+whole certificate chain can hold the CA certificate next to yours, and some
+tools (rcodesign, for one) may then sign with the CA certificate. Export
+the `.p12` with only your signing certificate and its key, replace the
+entry (`placet vault add --replace`, or in your local vault), and re-run
+the job. `openssl pkcs12 -info -nokeys -in <file>.p12` lists the
+certificates in a file without its keys.
+
 ## Maintainers and vault
 
 ### `your identity has no signing key: run placet keygen --upgrade ...`
