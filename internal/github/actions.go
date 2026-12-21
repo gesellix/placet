@@ -337,6 +337,13 @@ func (c *Client) CreateRef(repo Repo, ref, sha string) error {
 	return c.rest.Post(repoPath(repo, "git/refs"), bytes.NewReader(body), nil)
 }
 
+// NotFound reports whether err is GitHub's 404. Right after an upload,
+// the artifact list can name an artifact whose archive still answers 404.
+func NotFound(err error) bool {
+	var httpErr *api.HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound
+}
+
 // RefExists reports whether CreateRef failed because the ref exists.
 func RefExists(err error) bool {
 	var httpErr *api.HTTPError

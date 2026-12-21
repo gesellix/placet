@@ -497,6 +497,10 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 			continue
 		}
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.RequestFile)
+		if github.NotFound(err) {
+			// Listed, but not downloadable yet: the next poll gets it.
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("download artifact %s: %w", a.Name, err)
 		}
@@ -858,6 +862,11 @@ func (d *deliverer) findAck(run *github.Run, b delivery.Binding, nonce string, r
 			continue
 		}
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.AckFile)
+		if github.NotFound(err) {
+			// Listed, but not downloadable yet (seen right after the
+			// upload): look again at the next poll, until the deadline.
+			continue
+		}
 		if err != nil {
 			return false, fmt.Errorf("download artifact %s: %w", a.Name, err)
 		}
