@@ -1,0 +1,9 @@
+format: 1
+
+# Two secrets from a KeePass database, read with the PwdMgr CLI.
+# Any tool that prints the value on standard output works the same way.
+[vault release-kdbx]
+type:       command
+passphrase: Master password of release.kdbx
+secret test-local-text:   pwdmgr get --database ~/Secrets/release.kdbx --entry "Placet test" --field password
+secret test-local-binary: pwdmgr get --database ~/Secrets/release.kdbx --entry "Placet test" --attachment test.bin

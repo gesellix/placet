@@ -32,6 +32,8 @@ make build          # bin/placet
 make test-js        # tests of the setup action (Node)
 make site           # build the website into dist/site and check its links (Docker)
 make release-check VERSION=vX.Y.Z   # reproduce a recorded release
+make recordings     # re-record docs/images/setup.* (Docker)
+make recording-deliver              # re-record a real delivery (asks for your passphrase)
 ```
 
 Tool versions are pinned in the Makefile and in `.github/tools/Dockerfile`;
@@ -67,6 +69,8 @@ CI uses the same ones. Keep both places in step when changing a version.
   checksums per version); no dependencies, tests in `lib.test.js` and `install.test.js`.
 - `tools/release`: the reproducible release build, recording or checking
   checksums.
+- `tools/demo`: the terminal recordings in `docs/images` (VHS in Docker;
+  see its README). Re-record when their output changes.
 - `docs/`: the user guide, the security model and troubleshooting (quotes
   the real messages); keep them in step with the behaviour.
 - `site/`: the website (Hugo): landing page and layout. It mounts `docs/`,
