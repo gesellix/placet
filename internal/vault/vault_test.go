@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/gesellix/placet/internal/signing"
 )
+
+// testRepo is the repository the test vaults belong to.
+const testRepo = "owner/repo"
 
 func newIdentity(t *testing.T) *age.HybridIdentity {
 	t.Helper()
@@ -49,7 +53,7 @@ func verifierOf(signers ...Signer) keys {
 }
 
 func TestPutGetList(t *testing.T) {
-	v := New(filepath.Join(t.TempDir(), "vault"))
+	v := New(filepath.Join(t.TempDir(), "vault"), testRepo)
 	alice, bob := newIdentity(t), newIdentity(t)
 	rcpts := []age.Recipient{alice.Recipient(), bob.Recipient()}
 	s := newSigner(t, "alice")
@@ -73,7 +77,7 @@ func TestPutGetList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(got.Value, value) || got.Signer != "alice" || got.Version != 2 {
+		if !bytes.Equal(got.Value, value) || got.Signer != "alice" || got.Version != 3 || got.Repo != testRepo {
 			t.Fatalf("got %+v", got)
 		}
 	}
@@ -96,7 +100,7 @@ func TestPutGetList(t *testing.T) {
 }
 
 func TestPutNeedsSigner(t *testing.T) {
-	v := New(t.TempDir())
+	v := New(t.TempDir(), testRepo)
 	r := []age.Recipient{newIdentity(t).Recipient()}
 	for _, s := range []Signer{{}, {Login: "alice"}, {Login: "a b", Key: newSigner(t, "x").Key}} {
 		if err := v.Put("s", []byte("x"), r, s); err == nil {
@@ -120,7 +124,7 @@ func writeRaw(t *testing.T, dir, name, plain string, to *age.HybridIdentity) {
 
 func TestGetRefusesUnauthenticated(t *testing.T) {
 	dir := t.TempDir()
-	v := New(dir)
+	v := New(dir, testRepo)
 	id := newIdentity(t)
 	alice, mallory := newSigner(t, "alice"), newSigner(t, "mallory")
 	ver := verifierOf(alice)
@@ -156,7 +160,7 @@ func TestGetRefusesUnauthenticated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeRaw(t, dir, "real", "placet-secret 2\nname: real\nsigner: alice\nsignature: "+
+	writeRaw(t, dir, "real", "placet-secret 3\nname: real\nrepository: owner/repo\nsigner: alice\nsignature: "+
 		base64.RawURLEncoding.EncodeToString(e.signature)+"\n\nbad!", id)
 	if _, err := v.Get("real", id, ver); err == nil || !strings.Contains(err.Error(), "does not verify") {
 		t.Fatalf("changed value: got %v", err)
@@ -164,7 +168,7 @@ func TestGetRefusesUnauthenticated(t *testing.T) {
 }
 
 func TestGetWithForeignIdentity(t *testing.T) {
-	v := New(t.TempDir())
+	v := New(t.TempDir(), testRepo)
 	s := newSigner(t, "alice")
 	if err := v.Put("s", []byte("x"), []age.Recipient{newIdentity(t).Recipient()}, s); err != nil {
 		t.Fatal(err)
@@ -176,7 +180,7 @@ func TestGetWithForeignIdentity(t *testing.T) {
 
 func TestRenamedFileIsRejected(t *testing.T) {
 	dir := t.TempDir()
-	v := New(dir)
+	v := New(dir, testRepo)
 	id := newIdentity(t)
 	s := newSigner(t, "alice")
 	if err := v.Put("real", []byte("x"), []age.Recipient{id.Recipient()}, s); err != nil {
@@ -193,8 +197,8 @@ func TestRenamedFileIsRejected(t *testing.T) {
 func TestNewerFormatIsRejected(t *testing.T) {
 	dir := t.TempDir()
 	id := newIdentity(t)
-	writeRaw(t, dir, "s", "placet-secret 3\nname: s\n\nx", id)
-	if _, err := New(dir).Get("s", id, keys{}); err == nil || !strings.Contains(err.Error(), "newer") {
+	writeRaw(t, dir, "s", "placet-secret 4\nname: s\n\nx", id)
+	if _, err := New(dir, testRepo).Get("s", id, keys{}); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -207,18 +211,21 @@ func TestMalformedEntries(t *testing.T) {
 		"no signature":  "placet-secret 2\nname: s\nsigner: alice\n\nx",
 		"bad base64":    "placet-secret 2\nname: s\nsigner: alice\nsignature: !!\n\nx",
 		"no blank line": "placet-secret 2\nname: s\nsigner: alice\nsignature: AAAA\nx",
+		"no repository": "placet-secret 3\nname: s\nsigner: alice\nsignature: AAAA\n\nx",
+		"v3 no signer":  "placet-secret 3\nname: s\nrepository: owner/repo\nsignature: AAAA\n\nx",
+		"v3 no blank":   "placet-secret 3\nname: s\nrepository: owner/repo\nsigner: alice\nsignature: AAAA\nx",
 		"not ours":      "something else\n",
 	}
 	for label, plain := range cases {
 		writeRaw(t, dir, "s", plain, id)
-		if _, err := New(dir).Get("s", id, keys{}); err == nil {
+		if _, err := New(dir, testRepo).Get("s", id, keys{}); err == nil {
 			t.Errorf("%s: accepted", label)
 		}
 	}
 }
 
 func TestRekey(t *testing.T) {
-	v := New(t.TempDir())
+	v := New(t.TempDir(), testRepo)
 	alice, bob, carol := newIdentity(t), newIdentity(t), newIdentity(t)
 	sa, sb := newSigner(t, "alice"), newSigner(t, "bob")
 	if err := v.Put("a", []byte("1"), []age.Recipient{alice.Recipient(), bob.Recipient()}, sb); err != nil {
@@ -248,7 +255,7 @@ func TestRekey(t *testing.T) {
 
 func TestRekeyRefusesForgedEntries(t *testing.T) {
 	dir := t.TempDir()
-	v := New(dir)
+	v := New(dir, testRepo)
 	id := newIdentity(t)
 	sa := newSigner(t, "alice")
 	if err := v.Put("a", []byte("1"), []age.Recipient{id.Recipient()}, sa); err != nil {
@@ -261,7 +268,7 @@ func TestRekeyRefusesForgedEntries(t *testing.T) {
 	vouched := false
 	_, err := v.Rekey(id, []age.Recipient{id.Recipient()}, RekeyOptions{
 		Verifier: verifierOf(sa), Signer: sa,
-		Vouch: func([]string) (bool, error) { vouched = true; return true, nil },
+		Vouch: func([]Unverified) (bool, error) { vouched = true; return true, nil },
 	})
 	if err == nil || vouched {
 		t.Fatalf("rekeyed a forged entry (vouch asked: %v): %v", vouched, err)
@@ -274,7 +281,7 @@ func TestRekeyRefusesForgedEntries(t *testing.T) {
 
 func TestRekeyMigratesUnsignedEntries(t *testing.T) {
 	dir := t.TempDir()
-	v := New(dir)
+	v := New(dir, testRepo)
 	id := newIdentity(t)
 	sa := newSigner(t, "alice")
 	writeRaw(t, dir, "old", "placet-secret 1\nname: old\n\nvalue", id)
@@ -286,34 +293,34 @@ func TestRekeyMigratesUnsignedEntries(t *testing.T) {
 
 	// Without a vouch function, and when the maintainer declines, nothing
 	// changes.
-	if _, err := v.Rekey(id, rcpts, opts); !errors.Is(err, ErrUnsigned) {
+	if _, err := v.Rekey(id, rcpts, opts); err == nil || !strings.Contains(err.Error(), "old") {
 		t.Fatalf("no vouch: %v", err)
 	}
-	var asked []string
-	opts.Vouch = func(n []string) (bool, error) { asked = n; return false, nil }
+	var asked []Unverified
+	opts.Vouch = func(u []Unverified) (bool, error) { asked = u; return false, nil }
 	if _, err := v.Rekey(id, rcpts, opts); err == nil {
 		t.Fatal("declined, but rekeyed")
 	}
-	if strings.Join(asked, ",") != "old" {
-		t.Fatalf("asked about %v", asked)
+	if len(asked) != 1 || asked[0] != (Unverified{Name: "old"}) {
+		t.Fatalf("asked about %+v", asked)
 	}
 	if _, err := v.Get("old", id, opts.Verifier); !errors.Is(err, ErrUnsigned) {
 		t.Fatal("old changed although declined")
 	}
 
-	opts.Vouch = func([]string) (bool, error) { return true, nil }
+	opts.Vouch = func([]Unverified) (bool, error) { return true, nil }
 	if _, err := v.Rekey(id, rcpts, opts); err != nil {
 		t.Fatal(err)
 	}
 	e, err := v.Get("old", id, opts.Verifier)
-	if err != nil || string(e.Value) != "value" || e.Signer != "alice" || e.Version != 2 {
+	if err != nil || string(e.Value) != "value" || e.Signer != "alice" || e.Version != 3 || e.Repo != testRepo {
 		t.Fatalf("migrated: %+v %v", e, err)
 	}
 }
 
 func TestRekeyLeavesVaultUnchangedWhenASecretIsUnreadable(t *testing.T) {
 	dir := t.TempDir()
-	v := New(dir)
+	v := New(dir, testRepo)
 	alice, bob := newIdentity(t), newIdentity(t)
 	s := newSigner(t, "alice")
 	if err := v.Put("a", []byte("1"), []age.Recipient{alice.Recipient()}, s); err != nil {
@@ -346,7 +353,7 @@ func TestValidateName(t *testing.T) {
 }
 
 func TestRemove(t *testing.T) {
-	v := New(t.TempDir())
+	v := New(t.TempDir(), testRepo)
 	if err := v.Put("s", []byte("x"), []age.Recipient{newIdentity(t).Recipient()}, newSigner(t, "alice")); err != nil {
 		t.Fatal(err)
 	}
@@ -355,5 +362,138 @@ func TestRemove(t *testing.T) {
 	}
 	if err := v.Remove("s"); err == nil {
 		t.Fatal("removed twice")
+	}
+}
+
+func TestPutNeedsRepository(t *testing.T) {
+	r := []age.Recipient{newIdentity(t).Recipient()}
+	s := newSigner(t, "alice")
+	for _, repo := range []string{"", "owner", "owner/", "/repo", "a/b/c", "owner/re po", "owner/repo\nsigner: x"} {
+		if err := New(t.TempDir(), repo).Put("s", []byte("x"), r, s); err == nil {
+			t.Errorf("wrote for repository %q", repo)
+		}
+	}
+}
+
+// The attack this format prevents: a maintainer of two repositories, with
+// one identity, has an entry of repository A that someone copies into
+// repository B under the same name. B must refuse it.
+func TestEntryCopiedFromAnotherRepositoryIsRefused(t *testing.T) {
+	id := newIdentity(t)
+	alice := newSigner(t, "alice")
+	a := New(filepath.Join(t.TempDir(), "a"), "owner/critical")
+	b := New(filepath.Join(t.TempDir(), "b"), "owner/other")
+	if err := a.Put("keystore", []byte("A's value"), []age.Recipient{id.Recipient()}, alice); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(a.path("keystore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(b.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.path("keystore"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.Get("keystore", id, verifierOf(alice))
+	if !errors.Is(err, ErrOtherRepository) || !strings.Contains(err.Error(), "owner/critical, not owner/other") {
+		t.Fatalf("copied entry: got %v", err)
+	}
+
+	// Rekey does not bind it to B silently: it asks, naming A.
+	var asked []Unverified
+	_, err = b.Rekey(id, []age.Recipient{id.Recipient()}, RekeyOptions{
+		Verifier: verifierOf(alice), Signer: alice,
+		Vouch: func(u []Unverified) (bool, error) { asked = u; return false, nil },
+	})
+	if err == nil || len(asked) != 1 || asked[0] != (Unverified{Name: "keystore", Signer: "alice", Repo: "owner/critical"}) {
+		t.Fatalf("rekey of a copied entry: asked %+v, %v", asked, err)
+	}
+}
+
+func TestRepositoryComparesWithoutCase(t *testing.T) {
+	id := newIdentity(t)
+	s := newSigner(t, "alice")
+	dir := t.TempDir()
+	if err := New(dir, "Owner/Repo").Put("s", []byte("x"), []age.Recipient{id.Recipient()}, s); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(dir, "owner/repo").Get("s", id, verifierOf(s))
+	if err != nil || e.Repo != "Owner/Repo" {
+		t.Fatalf("got %+v %v", e, err)
+	}
+}
+
+// writeV2 writes a format 2 entry, signed but not bound to a repository, as
+// placet before format 3 wrote it.
+func writeV2(t *testing.T, dir, name string, value []byte, signer Signer, to *age.HybridIdentity) {
+	t.Helper()
+	sig, err := signer.Key.Sign(signContext, signedText(2, name, "", signer.Login, value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, dir, name, fmt.Sprintf("placet-secret 2\nname: %s\nsigner: %s\nsignature: %s\n\n%s",
+		name, signer.Login, base64.RawURLEncoding.EncodeToString(sig), value), to)
+}
+
+func TestFormat2IsRefusedUntilRekeyed(t *testing.T) {
+	dir := t.TempDir()
+	v := New(dir, testRepo)
+	id := newIdentity(t)
+	alice := newSigner(t, "alice")
+	writeV2(t, dir, "old", []byte("value"), alice, id)
+	if _, err := v.Get("old", id, verifierOf(alice)); !errors.Is(err, ErrUnbound) {
+		t.Fatalf("format 2: got %v", err)
+	}
+
+	// A format 2 entry with a bad signature is refused before anyone is
+	// asked to vouch.
+	writeV2(t, dir, "forged", []byte("value"), Signer{Login: "alice", Key: newSigner(t, "mallory").Key}, id)
+	vouched := false
+	opts := RekeyOptions{
+		Verifier: verifierOf(alice), Signer: alice,
+		Vouch: func([]Unverified) (bool, error) { vouched = true; return true, nil },
+	}
+	if _, err := v.Rekey(id, []age.Recipient{id.Recipient()}, opts); err == nil || vouched {
+		t.Fatalf("forged format 2 entry: vouch asked %v, %v", vouched, err)
+	}
+	if err := v.Remove("forged"); err != nil {
+		t.Fatal(err)
+	}
+
+	var asked []Unverified
+	opts.Vouch = func(u []Unverified) (bool, error) { asked = u; return true, nil }
+	if _, err := v.Rekey(id, []age.Recipient{id.Recipient()}, opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != (Unverified{Name: "old", Signer: "alice"}) {
+		t.Fatalf("asked about %+v", asked)
+	}
+	e, err := v.Get("old", id, verifierOf(alice))
+	if err != nil || string(e.Value) != "value" || e.Version != 3 || e.Repo != testRepo {
+		t.Fatalf("migrated: %+v %v", e, err)
+	}
+}
+
+func TestRekeyRebindsAfterRename(t *testing.T) {
+	dir := t.TempDir()
+	id := newIdentity(t)
+	alice := newSigner(t, "alice")
+	if err := New(dir, "owner/old-name").Put("s", []byte("x"), []age.Recipient{id.Recipient()}, alice); err != nil {
+		t.Fatal(err)
+	}
+	renamed := New(dir, "owner/new-name")
+	if _, err := renamed.Get("s", id, verifierOf(alice)); !errors.Is(err, ErrOtherRepository) {
+		t.Fatalf("before rekey: %v", err)
+	}
+	if _, err := renamed.Rekey(id, []age.Recipient{id.Recipient()}, RekeyOptions{
+		Verifier: verifierOf(alice), Signer: alice,
+		Vouch: func([]Unverified) (bool, error) { return true, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := renamed.Get("s", id, verifierOf(alice)); err != nil || e.Repo != "owner/new-name" {
+		t.Fatalf("after rekey: %+v %v", e, err)
 	}
 }

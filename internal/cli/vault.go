@@ -28,9 +28,11 @@ func newVaultCommand(env *Env) *cobra.Command {
 		Short: "Manage the repository vault of encrypted secrets (and show local vaults)",
 	}
 	list, add, verify := newVaultListCommand(env), newVaultAddCommand(env), newVaultVerifyCommand(env)
-	// --repo only where local vaults are looked up.
-	for _, c := range []*cobra.Command{list, add, verify} {
-		c.Flags().String("repo", "", "GitHub repository as owner/name, to find the local vaults file (default: the origin remote of the checkout)")
+	rekey := newVaultRekeyCommand(env)
+	// --repo where entries are signed for or checked against the
+	// repository, or local vaults are looked up.
+	for _, c := range []*cobra.Command{list, add, verify, rekey} {
+		c.Flags().String("repo", "", "GitHub repository as owner/name, which entries are bound to and local vaults are found by (default: the origin remote of the checkout)")
 	}
 	cmd.AddCommand(
 		list,
@@ -62,43 +64,54 @@ func newVaultCommand(env *Env) *cobra.Command {
 			},
 		}),
 		verify,
-		&cobra.Command{
-			Use:   "rekey",
-			Short: "Re-encrypt and re-sign every secret for the current maintainers",
-			Long: `Re-encrypt every secret to the current maintainers and sign it again as you.
-Every existing signature is checked first. Secrets without a signature
-(written by an earlier placet) are listed, and rekey asks whether you
-vouch for them before signing them.`,
-			Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				p, err := findProject(cmd, env)
-				if err != nil {
-					return err
-				}
-				l, err := p.maintainers()
-				if err != nil {
-					return err
-				}
-				id, err := env.loadIdentity()
-				if err != nil {
-					return err
-				}
-				signer, err := signerFor(l, id)
-				if err != nil {
-					return err
-				}
-				names, err := p.vault().Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
-					Verifier: l, Signer: signer, Vouch: env.vouch(cmd, signer.Login),
-				})
-				if err != nil {
-					return err
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Re-encrypted %d secret(s) to %d maintainer(s).\n", len(names), len(l.Entries()))
-				return nil
-			},
-		},
+		rekey,
 	)
 	return cmd
+}
+
+func newVaultRekeyCommand(env *Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rekey",
+		Short: "Re-encrypt and re-sign every secret for the current maintainers",
+		Long: `Re-encrypt every secret to the current maintainers and sign it again as you,
+bound to this repository (--repo, or the origin remote).
+Every existing signature is checked first. Secrets that are not signed for
+this repository are listed, and rekey asks whether you vouch for them
+before signing them: unsigned ones and ones without a repository (written
+by an earlier placet), and ones bound to another repository (after a
+rename or transfer, or copied from there).`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := findProject(cmd, env)
+			if err != nil {
+				return err
+			}
+			l, err := p.maintainers()
+			if err != nil {
+				return err
+			}
+			v, err := p.boundVault(cmd)
+			if err != nil {
+				return err
+			}
+			id, err := env.loadIdentity()
+			if err != nil {
+				return err
+			}
+			signer, err := signerFor(l, id)
+			if err != nil {
+				return err
+			}
+			names, err := v.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
+				Verifier: l, Signer: signer, Vouch: env.vouch(cmd, signer.Login, v.Repo),
+			})
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Re-encrypted %d secret(s) to %d maintainer(s) for %s.\n", len(names), len(l.Entries()), v.Repo)
+			return nil
+		},
+	}
 }
 
 func newVaultAddCommand(env *Env) *cobra.Command {
@@ -136,7 +149,11 @@ exists in both.`,
 			if err != nil {
 				return err
 			}
-			exists, err := p.vault().Has(name)
+			v, err := p.boundVault(cmd)
+			if err != nil {
+				return err
+			}
+			exists, err := v.Has(name)
 			if err != nil {
 				return err
 			}
@@ -167,7 +184,7 @@ exists in both.`,
 			if err != nil {
 				return err
 			}
-			if err := p.vault().Put(name, value, l.Recipients(), signer); err != nil {
+			if err := v.Put(name, value, l.Recipients(), signer); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s).\n", name, len(value), len(l.Entries()))
@@ -350,7 +367,7 @@ func completeSecretNames(env *Env) cobra.CompletionFunc {
 
 // verifyRepository decrypts the repository vault's entries that are not
 // in a local vault as well, and returns how many failed.
-func verifyRepository(env *Env, p project, names []string, local *localvault.Set, out io.Writer) (int, error) {
+func verifyRepository(cmd *cobra.Command, env *Env, p project, names []string, local *localvault.Set, out io.Writer) (int, error) {
 	var repoOnly []string
 	for _, n := range names {
 		if len(local.Find(n)) == 0 {
@@ -364,13 +381,17 @@ func verifyRepository(env *Env, p project, names []string, local *localvault.Set
 	if err != nil {
 		return 0, err
 	}
+	v, err := p.boundVault(cmd)
+	if err != nil {
+		return 0, err
+	}
 	id, err := env.loadIdentity()
 	if err != nil {
 		return 0, err
 	}
 	failed := 0
 	for _, n := range repoOnly {
-		e, err := p.vault().Get(n, id.Age, l)
+		e, err := v.Get(n, id.Age, l)
 		if err != nil {
 			failed++
 			fmt.Fprintf(out, "%s: %v\n", n, err)
@@ -436,7 +457,7 @@ that has a passphrase asks for it once.`,
 				return nil
 			}
 			out := cmd.OutOrStdout()
-			failed, err := verifyRepository(env, p, names, local, out)
+			failed, err := verifyRepository(cmd, env, p, names, local, out)
 			if err != nil {
 				return err
 			}

@@ -550,6 +550,13 @@ identity, maintainer list and vault entries):
    them, since anyone with write access could have planted an unsigned
    entry.
 
+The second migration binds vault entries to the repository (format 3 of
+vault entries): the signed header gains a `repository: <owner>/<name>`
+line. `deliver` and `vault verify` refuse format 2 entries, since one may
+have been copied from another repository that shares a maintainer. One
+maintainer runs `placet vault rekey`, which lists them with their signer
+and asks whether the maintainer vouches for them, like format 1 entries.
+
 ### 10.4 From local sources to a team vault
 
 `placet vault add` takes a secret from a file or standard input, so moving
@@ -575,7 +582,18 @@ a name in both vaults is refused (section 5.2).
   encrypts to them and accepts their signatures. Reviewed pull requests, a
   CODEOWNERS entry for `.placet/` and `maintainers check` (GitHub role
   per login) are the protection for now. Each entry also carries its name,
-  so a file renamed to another secret's name is rejected.
+  so a file renamed to another secret's name is rejected, and (from vault
+  format 3) the repository as owner/name, so an entry copied from another
+  repository's vault is rejected, also when one maintainer signed both.
+  owner/name rather than GitHub's numeric ID keeps writing entries offline;
+  after a rename or transfer, `vault rekey` binds the entries to the new
+  name, after asking.
+- **deliver reads `.placet/` from the maintainer's checkout**, not from the
+  run's commit, which a pull request could change. This is intended, and
+  lets a maintainer deliver vault entries that are not committed. Reviews
+  therefore protect a delivery only as far as the maintainer's checkout is
+  the reviewed state; delivering from a checkout of an unreviewed branch
+  brings that branch's profiles, maintainers and vault entries.
 - **A compromised step in the receiving job** can read the secrets during
   that run (non-goal, section 2). Keep that job small.
 - **GitHub is the root of trust** for approval and run identity (OIDC). A
@@ -602,7 +620,7 @@ a name in both vaults is refused (section 5.2).
 | `init [--login <login>]` | maintainer | Create `.placet/` |
 | `maintainers add [--replace]/remove [--yes]/list [--json]/check [--repo]` | maintainer | Edit the maintainer list, re-encrypt the vault |
 | `profiles check [--repo]` | maintainer | Check the delivery profiles against the workflow files, the Environments and the vaults |
-| `vault add/remove [--yes]/list [--json]/verify/rekey` | maintainer | Edit the repository vault; entries are signed, rekey vouches for unsigned ones. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
+| `vault add/remove [--yes]/list [--json]/verify/rekey` | maintainer | Edit the repository vault; entries are signed for the repository, rekey vouches for entries that are not. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
 | `deliver [--run <id> \| --tag <tag>] [--yes] [--repo] [--timeout] [--interval] [--follow-timeout] [--keep-unlocked]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref; with `--tag`, for every job of every run of the tag's commit after one approval |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
 | `receive wait [--config-dir] [--interval]` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |
