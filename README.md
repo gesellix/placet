@@ -50,7 +50,7 @@ A real delivery into this repository's delivery test, with test values (two
 of them from a local vault, a KeePass database read with a password
 manager's command line):
 
-https://github.com/user-attachments/assets/6365397f-4de8-4b11-8d27-5d8b0ccd5af8
+https://github.com/user-attachments/assets/3264929c-ec69-4a19-9dc5-1980f3a4cb12
 
 Recordings in the repository: [the first steps](docs/images/setup.gif)
 (identity, vault) and [a real delivery](docs/images/deliver.gif), also as
