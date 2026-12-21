@@ -1,0 +1,10 @@
+# Build context of tools/demo/Dockerfile (the repository root): only what it
+# copies.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!tools/demo/fakelogind
+!tools/demo/dbus-system.conf
+!tools/demo/entrypoint.sh

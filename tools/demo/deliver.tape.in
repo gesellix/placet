@@ -1,0 +1,50 @@
+# A real delivery into this repository's delivery-test.yml, into
+# docs/images. Render with: make recording-deliver
+# A template: deliver.sh puts the maintainer's passphrase in place of
+# @@PASSPHRASE@@ in a temporary copy (.deliver.secret.tape, git-ignored) and
+# deletes it afterwards. Never commit a filled-in copy.
+
+Output docs/images/deliver.gif
+Output docs/images/deliver.mp4
+
+Set Shell bash
+Set FontSize 16
+Set Width 1440
+Set Height 860
+Set Padding 24
+Set TypingSpeed 40ms
+Set Theme "Catppuccin Mocha"
+Set WaitTimeout 5m
+
+# Runs in the placet-demo image (tools/demo/Dockerfile): the system bus and
+# the stand-in logind are up. The maintainer's identity is mounted read-only
+# at its usual place; the local vaults file is copied there, and the demo
+# KeePass database is created.
+Hide
+Type "export HOME=/home/maintainer PS1='$ ' && v=$HOME/.config/placet/repos/gesellix/placet && mkdir -p $v && cp tools/demo/vaults $v/vaults && tools/demo/make-kdbx.sh $HOME/Secrets/release.kdbx && clear"
+Enter
+Wait /\$$/
+Sleep 500ms
+Show
+
+Type "cat ~/.config/placet/repos/gesellix/placet/vaults"
+Enter
+Wait /\$$/
+Sleep 4s
+
+Type "placet deliver --repo gesellix/placet"
+Enter
+Wait+Screen /\[y\/N\]/
+Sleep 3s
+Type "y"
+Enter
+Wait+Screen /Passphrase for/
+Sleep 700ms
+Type "@@PASSPHRASE@@"
+Enter
+Wait+Screen /Master password of release\.kdbx/
+Sleep 700ms
+Type "demo-master"
+Enter
+Wait /\$$/
+Sleep 5s

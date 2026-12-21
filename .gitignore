@@ -39,3 +39,6 @@ go.work.sum
 
 .claude/*
 !.claude/commands/
+
+# The delivery recording's tape with the passphrase filled in (tools/demo).
+/tools/demo/.deliver.secret.tape

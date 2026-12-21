@@ -98,6 +98,25 @@ site:
 	docker run --rm -v "$(CURDIR)/dist/site":/site:ro $(call tool_image,lychee) \
 		--offline --include-fragments --no-progress --root-dir /site --index-files index.html /site/placet
 
+# Terminal recordings in docs/images (tools/demo/README.md). demo-image
+# builds placet from this checkout into the recording image; recordings
+# renders those that need no input; recording-deliver records a real
+# delivery into delivery-test.yml and asks for your passphrase.
+.PHONY: demo-image
+demo-image:
+	docker build -f tools/demo/Dockerfile -t placet-demo \
+		--build-arg GOLANG_IMAGE=$(call tool_image,golang) \
+		--build-arg VHS_IMAGE=$(call tool_image,vhs) \
+		--build-arg PWDMGR_IMAGE=$(call tool_image,pwdmgr) .
+
+.PHONY: recordings
+recordings: demo-image
+	docker run --rm -v "$(CURDIR)":/repo -w /repo placet-demo tools/demo/setup.tape
+
+.PHONY: recording-deliver
+recording-deliver: demo-image
+	tools/demo/deliver.sh $(RUN)
+
 .PHONY: check
 check: fmt-check vet lint test test-js
 
