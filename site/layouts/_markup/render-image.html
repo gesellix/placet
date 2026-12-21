@@ -1,16 +1,35 @@
 {{- /*
 Images in docs/ are written for GitHub, relative to the page (images/x.gif).
-docs/images is mounted as static/images (hugo.toml), so a relative image
-path becomes a link to that copy. Other images stay as written.
+docs/images is mounted as assets/images (hugo.toml); an image there is
+published when a page uses it. A GIF with an .mp4 of the same name next to
+it becomes a video with controls (pause, seek), the GIF as its poster and
+fallback: autoplay on the landing page, started by the reader elsewhere.
+A relative image outside docs/images fails the build; absolute URLs stay as
+written.
 */ -}}
 {{- $u := urls.Parse .Destination -}}
 {{- $src := .Destination -}}
+{{- $video := "" -}}
 {{- if and (not $u.IsAbs) $u.Path -}}
   {{- $dir := "docs" -}}
   {{- with .Page.File }}{{ $dir = path.Join "docs" (path.Dir .Path) }}{{ end -}}
   {{- $target := path.Join $dir $u.Path -}}
-  {{- if not (strings.HasPrefix $target "docs/images/") }}{{ errorf "%s: image %q: only images in docs/images are published" .Page.Path .Destination }}{{ end -}}
-  {{- $src = relURL (strings.TrimPrefix "docs/" $target) -}}
+  {{- $rel := strings.TrimPrefix "docs/" $target -}}
+  {{- with and (strings.HasPrefix $target "docs/images/") (resources.Get $rel) -}}
+    {{- $src = .RelPermalink -}}
+  {{- else -}}
+    {{- errorf "%s: image %q: not found in docs/images" $.Page.Path $.Destination -}}
+  {{- end -}}
+  {{- if eq (path.Ext $rel) ".gif" -}}
+    {{- with resources.Get (printf "%s.mp4" (strings.TrimSuffix ".gif" $rel)) }}{{ $video = .RelPermalink }}{{ end -}}
+  {{- end -}}
 {{- end -}}
+{{- if $video -}}
+<video controls muted playsinline loop preload="metadata"{{ if .Page.IsHome }} autoplay{{ end }} poster="{{ $src }}" aria-label="{{ .PlainText }}">
+  <source src="{{ $video }}" type="video/mp4">
+  <img src="{{ $src }}" alt="{{ .PlainText }}">
+</video>
+{{- else -}}
 <img src="{{ $src }}" alt="{{ .PlainText }}"{{ with .Title }} title="{{ . }}"{{ end }} loading="lazy">
+{{- end -}}
 {{- /**/ -}}
