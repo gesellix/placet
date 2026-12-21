@@ -208,7 +208,7 @@ secrets:     android-keystore android-keystore-password
 | Setting | Meaning |
 |---|---|
 | `workflow` | Path of the workflow file in the repository. |
-| `job` | The job's name as GitHub shows it: its ID or its `name:`, with matrix values in parentheses. `*` matches any text and `?` one character, so `sign (*)` covers every matrix leg. deliver looks the name up through the job's OIDC token, so a job cannot claim another job's name. |
+| `job` | The job's name as GitHub shows it: its ID or its `name:`, with matrix values in parentheses. A job of a workflow that this one calls (`uses: ./.github/workflows/build.yml`) is named `<caller> / <called>`, such as `android / build-apk`; `workflow` stays the calling file, and `environment` is the one of the called job. `*` matches any text and `?` one character, so `sign (*)` covers every matrix leg. deliver looks the name up through the job's OIDC token, so a job cannot claim another job's name. |
 | `environment` | The GitHub Environment the job runs in. Required. |
 | `ref` | One or more ref patterns, such as `refs/tags/v*` or `refs/heads/main`. |
 | `secrets` | The secrets this job may receive. |
@@ -232,9 +232,11 @@ It reads the workflow files on the default branch and the repository's
 Environments through the API, and lists your vaults (nothing is decrypted):
 each workflow must exist, a job must fit the job pattern and use the
 profile's environment, the environment must exist, and each secret must be
-in the repository vault or your local vaults. Jobs named by a matrix or an
-expression, and secrets found in neither vault (another maintainer's local
-vault may have them), are warnings.
+in the repository vault or your local vaults. It follows jobs that call a
+workflow of the same repository, one level deep. Jobs named by a matrix or
+an expression, jobs that call a workflow of another repository, and secrets
+found in neither vault (another maintainer's local vault may have them),
+are warnings.
 
 ## 6. Receive the secrets in the workflow
 
