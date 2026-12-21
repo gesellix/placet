@@ -220,6 +220,9 @@ func (f *fakeGitHub) Artifacts(runID int64, name string) ([]github.Artifact, err
 func (f *fakeGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.failing("ArtifactFile"); err != nil {
+		return nil, err
+	}
 	for _, a := range f.artifacts {
 		if a.id == id {
 			if b, ok := a.files[file]; ok {
@@ -1132,6 +1135,50 @@ func TestDeliveryPollsThroughTransientErrors(t *testing.T) {
 	}
 	if !strings.Contains(s.out.String(), "::warning::reading refs/placet/100-1-555 failed, retrying") {
 		t.Fatalf("runner retry not reported:\n%s", s.out.String())
+	}
+}
+
+// GitHub can list an artifact before its archive is downloadable (404 for
+// a moment). Neither the request nor the acknowledgement fails the
+// delivery for that: deliver looks again at the next poll.
+func TestDeliveryWaitsForArtifactsToBeDownloadable(t *testing.T) {
+	s := newSetup(t)
+	s.gh.fail = map[string][]error{"ArtifactFile": {apiError(404)}}
+	prep := s.prepare(t, "keystore")
+	var wg sync.WaitGroup
+	var waitErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 5*time.Second))
+		waitErr = err
+		if err == nil {
+			ack, _ := os.ReadFile(filepath.Join(res.AckDir, delivery.AckFile))
+			// The acknowledgement answers 404 once, too.
+			s.gh.mu.Lock()
+			s.gh.fail["ArtifactFile"] = append(s.gh.fail["ArtifactFile"], apiError(404))
+			s.gh.mu.Unlock()
+			s.gh.upload(res.Artifact, map[string][]byte{delivery.AckFile: ack})
+		}
+	}()
+	deps := s.deps(t)
+	out := &bytes.Buffer{}
+	deps.Out = &syncWriter{w: out}
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	wg.Wait()
+	if waitErr != nil {
+		t.Fatal(waitErr)
+	}
+	if !strings.Contains(out.String(), "confirmed receipt") {
+		t.Fatalf("no confirmation:\n%s", out.String())
+	}
+	s.gh.mu.Lock()
+	left := len(s.gh.fail["ArtifactFile"])
+	s.gh.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d planned 404s were not reached", left)
 	}
 }
 
