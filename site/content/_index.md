@@ -23,6 +23,16 @@ unencrypted, and there is no server to run.
 4. **The job receives the secrets**, encrypted to its key, checks who sent
    them, uses them, and removes them.
 
+```text
+$ placet deliver
+Verified: the key belongs to job "sign" (check run 456) of run 123 attempt 1 (profile [android]).
+  workflow  owner/repo/.github/workflows/release.yml@refs/tags/v1.2.0 at <sha>
+  ref       refs/tags/v1.2.0 (tag, protected), event push, by someone
+  env       release
+  secrets   android-keystore
+Deliver these secrets to this job? [y/N]
+```
+
 ![A terminal: the local vaults file with two pwdmgr get commands, then placet deliver finds the run, verifies that the key belongs to job receive, lists workflow, protected ref, environment and four secrets; after y, the identity passphrase and the database's master password, it publishes the payload and the job confirms receipt.](images/deliver.gif)
 
 A real delivery into placet's own delivery test, with test values, two of
