@@ -21,7 +21,9 @@ RUN go mod download
 COPY cmd cmd
 COPY internal internal
 COPY tools/demo/fakelogind tools/demo/fakelogind
-RUN CGO_ENABLED=0 go build -trimpath -o /out/placet ./cmd/placet \
+# The version placet shows (the build has no git checkout to take it from).
+ARG PLACET_VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${PLACET_VERSION}" -o /out/placet ./cmd/placet \
  && CGO_ENABLED=0 go build -trimpath -o /out/fakelogind ./tools/demo/fakelogind
 
 FROM ${VHS_IMAGE}

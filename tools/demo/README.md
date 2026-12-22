@@ -13,6 +13,8 @@ make recording-deliver RUN=<id>  # the same, for a run of delivery-test.yml that
 
 Both build the image `placet-demo` first (`make demo-image`), with placet
 built from this checkout, so a recording shows the code it documents.
+`deliver` prints its version, taken from `git describe`; for a recording that
+goes into a release, pass it: `make recording-deliver DEMO_VERSION=v0.7.0`.
 Re-record when the output in a recording changes; every new version adds
 to the repository's history.
 

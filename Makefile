@@ -101,10 +101,14 @@ site:
 # Terminal recordings in docs/images (tools/demo/README.md). demo-image
 # builds placet from this checkout into the recording image; recordings
 # renders those that need no input; recording-deliver records a real
-# delivery into delivery-test.yml and asks for your passphrase.
+# delivery into delivery-test.yml and asks for your passphrase. DEMO_VERSION
+# is the version placet shows in them; for a release, pass its version.
+DEMO_VERSION ?= $(shell git describe --tags --always --dirty)
+
 .PHONY: demo-image
 demo-image:
 	docker build -f tools/demo/Dockerfile -t placet-demo \
+		--build-arg PLACET_VERSION=$(DEMO_VERSION) \
 		--build-arg GOLANG_IMAGE=$(call tool_image,golang) \
 		--build-arg VHS_IMAGE=$(call tool_image,vhs) \
 		--build-arg PWDMGR_IMAGE=$(call tool_image,pwdmgr) .
