@@ -73,3 +73,34 @@ func TestDeleteRefAfterCancel(t *testing.T) {
 		t.Fatalf("%s %s", got.Method, got.URL.Path)
 	}
 }
+
+func TestDeleteRefRetries(t *testing.T) {
+	const key = "DELETE /repos/o/r/git/refs/placet/1-1-2"
+	for name, tc := range map[string]struct {
+		codes []int
+		calls int
+		ok    bool
+	}{
+		"after a server error": {[]int{502, 204}, 2, true},
+		"gone already":         {[]int{502, 404}, 2, true},
+		"not allowed":          {[]int{403}, 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, ft, _ := newFakeClient(t, map[string][]int{key: tc.codes})
+			if err := c.DeleteRef(testRepo, "placet/1-1-2"); (err == nil) != tc.ok || ft.calls[key] != tc.calls {
+				t.Fatalf("%d calls, %v", ft.calls[key], err)
+			}
+		})
+	}
+}
+
+func TestRefSHA(t *testing.T) {
+	const ref = "/repos/o/r/git/ref/placet/1-1-2"
+	c := routedClient(t, jsonRoutes{ref: {200, `{"object": {"type": "blob", "sha": "abc"}}`}})
+	if sha, err := c.RefSHA(testRepo, "placet/1-1-2"); err != nil || sha != "abc" {
+		t.Fatalf("%q %v", sha, err)
+	}
+	if sha, err := routedClient(t, jsonRoutes{}).RefSHA(testRepo, "placet/1-1-2"); err != nil || sha != "" {
+		t.Fatalf("%q %v", sha, err)
+	}
+}

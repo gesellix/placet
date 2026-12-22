@@ -213,6 +213,11 @@ out which job did that before you re-run the waiting one.
 You stopped deliver. The message says what was left: nothing delivered, or
 the payload ref removed. Run deliver again while the job still waits.
 
+### deliver: `Leaving refs/placet/...: another delivery to this job has replaced it.`
+
+Another maintainer delivered to the same job and replaced your payload.
+Their deliver removes it; there is nothing to do.
+
 ### deliver: `Could not delete refs/placet/...: ... (delete it by hand)`
 
 The delivery is over, but removing the payload ref failed. The ref holds
