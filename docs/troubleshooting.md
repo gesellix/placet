@@ -36,6 +36,19 @@ Reading the secrets once at the start failed, before any job was served: a
 wrong passphrase, or a local vault command that fails. Fix it and start
 again; nothing was delivered.
 
+### deliver: `Skipping run <id>: no profile in .placet/delivery allows <workflow> on <ref>.`
+
+The run's workflow is in a profile, but not for this branch or tag, for
+example a push to `main` while the profile allows only `refs/tags/v*`.
+deliver waits for a run that fits. If this run should get secrets, fix the
+profile's `ref`.
+
+### deliver: `the run was started by <event>: pull request runs get no secrets`
+
+The job asked for secrets in a run of a `pull_request` or
+`pull_request_target` event. Such a run may build code nobody reviewed, so
+no profile allows it. Release from a tag or a protected branch.
+
 ### deliver: `several runs are active, pass --run with one of: ...`
 
 More than one run could be meant. Pick one with `--run <id>`.
@@ -157,7 +170,7 @@ Every run deliver followed has ended, and none of their jobs published a
 request: an earlier job failed, the receiving job was skipped, or nobody
 approved its Environment. Look at the runs.
 
-### deliver: `not approving environment <env>: ... (approve it in GitHub if you mean to)`
+### deliver: `not approving environment <env>: ... (approve it in GitHub if you mean to)`, `Not approving environment <env>: ...`
 
 The run waits for an Environment, but no profile in `.placet/delivery`
 names this workflow with this Environment and a ref pattern that fits the

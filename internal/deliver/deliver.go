@@ -266,9 +266,6 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	}
 	d.logf("Run %d (attempt %d): %s, %s on %s by %s\n  %s", run.ID, run.Attempt, run.Workflow(), run.Event, run.HeadBranch, run.Actor.Login, run.HTMLURL)
 
-	if err := d.approve(ctx, run); err != nil {
-		return stopped(err, "nothing was delivered")
-	}
 	requests, err := d.waitForRequests(ctx, run)
 	if err != nil {
 		return stopped(err, "nothing was delivered")
@@ -353,7 +350,9 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 	}
 }
 
-// candidates are the runs of profiled workflows, each once.
+// candidates are the runs of profiled workflows that a profile could
+// serve, each once. Runs of such a workflow on another ref are named once,
+// since they may be what the user expects to be served.
 func (d *deliverer) candidates(runs []github.Run) []github.Run {
 	workflows := map[string]bool{}
 	for _, w := range d.Profiles.Workflows() {
@@ -364,6 +363,13 @@ func (d *deliverer) candidates(runs []github.Run) []github.Run {
 	for _, r := range runs {
 		if workflows[r.Workflow()] && !seen[r.ID] {
 			seen[r.ID] = true
+			if err := d.runFits(&r); err != nil {
+				if key := fmt.Sprintf("unfit/%d", r.ID); !d.noted[key] {
+					d.logf("Skipping run %d: %v.", r.ID, err)
+					d.noted[key] = true
+				}
+				continue
+			}
 			candidates = append(candidates, r)
 		}
 	}
@@ -405,8 +411,18 @@ func (d *deliverer) approveEnvironment(ctx context.Context, run *github.Run, p g
 	// The job's request, and with it the OIDC check, only comes after the
 	// approval. Approving also releases the Environment's own secrets, so
 	// check first what can be known about the run.
-	if err := d.approvalFits(run, p.EnvironmentName); err != nil {
+	if err := d.runFits(run); err != nil {
 		return fmt.Errorf("not approving environment %s: %w (approve it in GitHub if you mean to)", p.EnvironmentName, err)
+	}
+	if !d.profiled(run, p.EnvironmentName) {
+		// Another job's Environment: not placet's to approve, and no reason
+		// to keep the profiled jobs from their secrets.
+		key := approvalKey(run, p.EnvironmentName)
+		if !d.noted[key] {
+			d.logf("Not approving environment %s: no profile in .placet/delivery allows %s on %s with this environment (approve it in GitHub if you mean to).", p.EnvironmentName, run.Workflow(), run.HeadBranch)
+			d.noted[key] = true
+		}
+		return nil
 	}
 	comment, note := "approved with placet deliver", ""
 	if d.approvedEnv != nil && d.approvedEnv(run, p.EnvironmentName) {
@@ -437,26 +453,40 @@ func (d *deliverer) confirmEnvironment(ctx context.Context, run *github.Run, env
 	return nil
 }
 
-// approvalFits checks that a profile could serve the run behind env: same
-// workflow, same Environment, and a ref pattern that fits the run's branch
-// or tag. GitHub's run lists the ref name without its kind, so either
-// fits here; the OIDC check after the approval sees the full ref. Pull
-// request runs never fit: profiles allow branches and tags only, and the
-// run's head branch is not the ref the job runs on.
-func (d *deliverer) approvalFits(run *github.Run, env string) error {
-	if strings.HasPrefix(run.Event, "pull_request") {
+// isPullRequest reports whether an event is one of a pull request. Such runs
+// never get secrets: they may build code nobody reviewed, also with
+// pull_request_target, whose ref is the (protected) base branch.
+func isPullRequest(event string) bool { return strings.HasPrefix(event, "pull_request") }
+
+// runFits checks that a profile could serve the run: same workflow, and a
+// ref pattern that fits the run's branch or tag. GitHub's run lists the ref
+// name without its kind, so either fits here; the OIDC check of the request
+// sees the full ref.
+func (d *deliverer) runFits(run *github.Run) error {
+	if isPullRequest(run.Event) {
 		return fmt.Errorf("run %d was started by %s, which no profile allows", run.ID, run.Event)
 	}
-	refs := []string{"refs/heads/" + run.HeadBranch, "refs/tags/" + run.HeadBranch}
 	for _, p := range d.Profiles.Profiles() {
-		if p.Workflow != run.Workflow() || p.Environment != env {
-			continue
-		}
-		if p.MatchesRef(refs[0]) || p.MatchesRef(refs[1]) {
+		if matchesRun(p, run) {
 			return nil
 		}
 	}
-	return fmt.Errorf("no profile in .placet/delivery allows %s on %s with this environment", run.Workflow(), run.HeadBranch)
+	return fmt.Errorf("no profile in .placet/delivery allows %s on %s", run.Workflow(), run.HeadBranch)
+}
+
+// profiled reports whether a profile that fits the run names env.
+func (d *deliverer) profiled(run *github.Run, env string) bool {
+	for _, p := range d.Profiles.Profiles() {
+		if p.Environment == env && matchesRun(p, run) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesRun(p *profiles.Profile, run *github.Run) bool {
+	return p.Workflow == run.Workflow() &&
+		(p.MatchesRef("refs/heads/"+run.HeadBranch) || p.MatchesRef("refs/tags/"+run.HeadBranch))
 }
 
 // pending is a request artifact that has no acknowledgement yet.
@@ -466,12 +496,20 @@ type pending struct {
 }
 
 // waitForRequests waits until the run has published at least one request
-// that has not been acknowledged yet.
+// that has not been acknowledged yet. Meanwhile it approves the run's
+// environments: a job behind earlier ones asks for that only later.
 func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pending, error) {
 	deadline := d.now().Add(d.opts.Timeout)
 	announced := false
 	poll := d.poller(deadline)
-	for {
+	for round := 0; ; round++ {
+		if round%statusEvery == 0 {
+			if err := d.approve(ctx, run); err != nil {
+				if _, err := poll.next(err); err != nil {
+					return nil, err
+				}
+			}
+		}
 		reqs, err := d.openRequests(run)
 		wait, err := poll.next(err)
 		if err != nil {
@@ -747,6 +785,9 @@ func (d *deliverer) review(v *verified, req *delivery.Request) (sources map[stri
 	}
 	line("Verified: the key belongs to job %q (check run %s) of run %s attempt %s (profile [%s]).", job.Name, claims.CheckRunID, claims.RunID, claims.RunAttempt, profile.Name)
 	line("  workflow  %s at %s", claims.WorkflowRef, claims.WorkflowSHA)
+	if claims.JobWorkflowRef != "" && claims.JobWorkflowRef != claims.WorkflowRef {
+		line("  job from  %s", claims.JobWorkflowRef)
+	}
 	line("  ref       %s (%s, %s), event %s, by %s", claims.Ref, claims.RefType, protected, claims.EventName, claims.Actor)
 	line("  env       %s", claims.Environment)
 	line("  secrets   %s", strings.Join(req.Secrets, ", "))
@@ -862,6 +903,10 @@ func (d *deliverer) checkRequest(ctx context.Context, run *github.Run, p pending
 	}
 	if job.Status != "in_progress" {
 		return nil, fmt.Errorf("job %q is %s, not in progress", job.Name, job.Status)
+	}
+
+	if isPullRequest(claims.EventName) {
+		return nil, fmt.Errorf("the run was started by %s: pull request runs get no secrets", claims.EventName)
 	}
 
 	matches := d.Profiles.Match(current.Workflow(), job.Name)

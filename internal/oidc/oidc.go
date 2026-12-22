@@ -261,9 +261,9 @@ func checkRun(c *Claims, want Expect) []string {
 	if want.Environment == "" || c.Environment != want.Environment {
 		add("environment %q, want %q", c.Environment, want.Environment)
 	}
-	// Both refs must name a workflow of this repository: a reusable
-	// workflow from another repository at the same path is not the one the
-	// profile means.
+	// One of the refs must be the profile's workflow, in this repository: the
+	// run's own workflow, or a reusable one it calls. A reusable workflow
+	// from another repository at the same path is not the one meant.
 	if want.Workflow == "" || (workflowIn(c.WorkflowRef, c.Repository) != want.Workflow && workflowIn(c.JobWorkflowRef, c.Repository) != want.Workflow) {
 		add("workflow %q, want %q in %s", c.JobWorkflowRef, want.Workflow, c.Repository)
 	}

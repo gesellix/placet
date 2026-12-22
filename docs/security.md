@@ -20,7 +20,9 @@ and 11). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   environment and workflow to receive it. A maintainer confirms each
   delivery. deliver approves an Environment only for a run whose workflow,
   Environment and branch or tag fit a profile, since the approval also
-  releases the Environment's own secrets.
+  releases the Environment's own secrets. Runs started by a pull request
+  event get nothing, also `pull_request_target`, whose ref is the protected
+  base branch although the job may build the pull request's code.
 - **Stored ciphertext stays confidential against future quantum
   computers.** The vault and the payload use hybrid post-quantum age
   recipients (ML-KEM-768 + X25519) only; SSH and X25519-only keys are
