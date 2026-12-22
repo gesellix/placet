@@ -312,8 +312,11 @@ is a complete example that runs a delivery of two dummy secrets.
   entries. Both are stored in one passphrase-encrypted file (age scrypt,
   symmetric and therefore not weakened by quantum computers in a practical
   sense); the OS keychain is an open question (section 14).
-- No hardware-backed post-quantum age identity is known so far (for example,
-  age-plugin-yubikey uses classical P-256) **(unverified)**.
+- No age identity is known so far that keeps its post-quantum key in
+  hardware. [age-plugin-yubikey](https://github.com/str4d/age-plugin-yubikey)
+  has a hybrid type (ML-KEM-768 and P-256), but only the P-256 key stays in
+  the YubiKey's protected storage: the ML-KEM seed can be extracted, and the
+  touch policy does not protect it (its README, checked 2026-12-22).
 - The repository lists the maintainers in `.placet/maintainers`: GitHub
   login, age recipient and signing key per line. Changes go through a reviewed pull
   request; a CODEOWNERS entry for `.placet/` is recommended.
