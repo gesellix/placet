@@ -223,7 +223,7 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	d.logf("Run %d (attempt %d): %s, %s on %s by %s\n  %s", run.ID, run.Attempt, run.Workflow(), run.Event, run.HeadBranch, run.Actor.Login, run.HTMLURL)
 
 	if err := d.approve(run); err != nil {
-		return err
+		return stopped(err, "nothing was delivered")
 	}
 	requests, err := d.waitForRequests(ctx, run)
 	if err != nil {
@@ -275,7 +275,7 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 	}
 	deadline := d.now().Add(d.opts.Timeout)
 	announced := false
-	poll := d.poller()
+	poll := d.poller(deadline)
 	for {
 		runs, err := d.GitHub.ActiveRuns()
 		if err != nil {
@@ -300,7 +300,7 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 			d.logf("Waiting up to %s for a run of a workflow in .placet/delivery to start (Ctrl-C to stop)...", words(d.opts.Timeout))
 			announced = true
 		}
-		if d.now().After(deadline) {
+		if poll.expired() {
 			return nil, poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started within %s (pass --run, or --tag to follow a release)", words(d.opts.Timeout)))
 		}
 		if err := d.sleep(ctx, wait); err != nil {
@@ -401,7 +401,7 @@ type pending struct {
 func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pending, error) {
 	deadline := d.now().Add(d.opts.Timeout)
 	announced := false
-	poll := d.poller()
+	poll := d.poller(deadline)
 	for {
 		reqs, err := d.openRequests(run)
 		wait, err := poll.next(err)
@@ -425,7 +425,7 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 		}); err != nil {
 			return nil, err
 		}
-		if d.now().After(deadline) {
+		if poll.expired() {
 			return nil, poll.timeout(fmt.Errorf("the run asked for no secrets within %s", words(d.opts.Timeout)))
 		}
 		if err := d.sleep(ctx, wait); err != nil {
@@ -437,11 +437,16 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 // poller keeps a polling loop going through transient API errors, with a
 // growing delay, and remembers the last one for the timeout message.
 type poller struct {
-	d       *deliverer
-	backoff github.Backoff
-	lastErr error
-	rounds  int
+	d        *deliverer
+	deadline time.Time
+	backoff  github.Backoff
+	lastErr  error
+	rounds   int
 }
+
+// pollMax is the longest delay placet chooses itself; a longer one was
+// asked for by GitHub (rate limit).
+const pollMax = time.Minute
 
 // statusEvery is how many polling rounds pass between checks that the run
 // or job is still going.
@@ -467,27 +472,40 @@ func (d *deliverer) checkStillRunning(p *poller, check func() error) error {
 	return nil
 }
 
-func (d *deliverer) poller() *poller {
-	return &poller{d: d, backoff: github.Backoff{Base: d.opts.Interval, Max: time.Minute}}
+func (d *deliverer) poller(deadline time.Time) *poller {
+	return &poller{d: d, deadline: deadline, backoff: github.Backoff{Base: d.opts.Interval, Max: pollMax}}
 }
 
-// next returns how long to wait before the next attempt; a non-transient
-// error is returned as is.
+// expired reports whether the deadline has passed. The last attempt is the
+// one at the deadline, since next and limit never wait beyond it.
+func (p *poller) expired() bool { return !p.d.now().Before(p.deadline) }
+
+// limit shortens a wait to the time left until the deadline.
+func (p *poller) limit(wait time.Duration) time.Duration {
+	return max(0, min(wait, p.deadline.Sub(p.d.now())))
+}
+
+// next returns how long to wait before the next attempt, at most until the
+// deadline; a non-transient error is returned as is.
 func (p *poller) next(err error) (time.Duration, error) {
 	if err == nil {
 		p.backoff.Reset()
 		p.lastErr = nil
-		return p.d.opts.Interval, nil
+		return p.limit(p.d.opts.Interval), nil
 	}
 	wait, transient := p.backoff.Next(err)
 	if !transient {
 		return 0, err
 	}
-	if p.lastErr == nil {
+	switch {
+	case wait > pollMax:
+		wait = p.limit(wait)
+		p.d.logf("GitHub API error, retrying in %s: %v", words(wait), err)
+	case p.lastErr == nil:
 		p.d.logf("GitHub API error, retrying: %v", err)
 	}
 	p.lastErr = err
-	return wait, nil
+	return p.limit(wait), nil
 }
 
 func (p *poller) timeout(err error) error {
@@ -828,7 +846,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 
 	deadline := d.now().Add(d.opts.Timeout)
 	rejected := map[int64]bool{}
-	poll := d.poller()
+	poll := d.poller(deadline)
 	for {
 		ack, err := d.findAck(run, b, nonce, rejected)
 		wait, err := poll.next(err)
@@ -848,7 +866,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 		}); err != nil {
 			return err
 		}
-		if d.now().After(deadline) {
+		if poll.expired() {
 			return poll.timeout(fmt.Errorf("the run did not confirm within %s (if the receive step got the secrets but could not upload its acknowledgement, its log says so)", words(d.opts.Timeout)))
 		}
 		if err := d.sleep(ctx, wait); err != nil {

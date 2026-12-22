@@ -3,6 +3,7 @@
 package github
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"time"
@@ -14,7 +15,24 @@ import (
 // Client calls the GitHub REST API.
 type Client struct {
 	rest    *api.RESTClient
+	ctx     context.Context     // nil: not cancelable (see WithContext)
 	sleepFn func(time.Duration) // tests replace the waits between retries
+}
+
+// WithContext returns a client whose requests, and the waits between their
+// retries, end when ctx does. The context belongs to the whole command, so
+// it is bound once instead of passed to each call.
+func (c *Client) WithContext(ctx context.Context) *Client {
+	bound := *c
+	bound.ctx = ctx
+	return &bound
+}
+
+func (c *Client) context() context.Context {
+	if c.ctx == nil {
+		return context.Background()
+	}
+	return c.ctx
 }
 
 // NewClient uses the gh CLI's authentication (gh auth login, or GH_TOKEN).

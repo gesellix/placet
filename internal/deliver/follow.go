@@ -112,6 +112,8 @@ func (f *follower) firstSeen(run *github.Run) bool {
 	return r != nil && run.HeadSHA == f.sha && run.Attempt == r.firstAttempt
 }
 
+const stoppedFollowing = "deliveries in progress were stopped and their payload refs removed"
+
 // loop lists the commit's runs until all have ended and every delivery is
 // done.
 func (f *follower) loop(ctx context.Context) error {
@@ -120,7 +122,11 @@ func (f *follower) loop(ctx context.Context) error {
 	start := d.now()
 	appearBy, deadline := start.Add(d.opts.Timeout), start.Add(d.opts.FollowTimeout)
 	announced := false
-	poll := d.poller()
+	// Until a run is there, the wait ends at appearBy.
+	poll := d.poller(appearBy)
+	if deadline.Before(appearBy) {
+		poll.deadline = deadline
+	}
 	for {
 		list, err := d.GitHub.CommitRuns(f.sha)
 		if err != nil {
@@ -128,7 +134,7 @@ func (f *follower) loop(ctx context.Context) error {
 		}
 		wait, err := poll.next(err)
 		if err != nil {
-			return err
+			return stopped(err, stoppedFollowing)
 		}
 		for _, r := range list {
 			if fr := f.track(r); fr != nil && r.Active() {
@@ -141,18 +147,20 @@ func (f *follower) loop(ctx context.Context) error {
 				d.logf("Waiting up to %s for a run of %s to start (Ctrl-C to stop)...", words(d.opts.Timeout), strings.Join(sortedKeys(f.workflows), ", "))
 				announced = true
 			}
-			if d.now().After(appearBy) {
+			if poll.expired() {
 				return poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started for %s within %s", f.tag, words(d.opts.Timeout)))
 			}
 		case f.done():
 			return nil
+		default:
+			poll.deadline = deadline
 		}
 		f.forgetWhenDue()
-		if d.now().After(deadline) {
+		if !d.now().Before(deadline) {
 			return fmt.Errorf("stopped following %s after %s", f.tag, words(d.opts.FollowTimeout))
 		}
-		if err := d.sleep(ctx, max(wait, scan)); err != nil {
-			return stopped(err, "deliveries in progress were stopped and their payload refs removed")
+		if err := d.sleep(ctx, poll.limit(max(wait, scan))); err != nil {
+			return stopped(err, stoppedFollowing)
 		}
 	}
 }
@@ -183,12 +191,17 @@ func (f *follower) track(r github.Run) *followed {
 func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 	d := f.d
 	if run.Status == "waiting" && !fr.approvalFailed {
-		if err := d.approve(&run); err != nil {
+		if err := d.approve(&run); ctx.Err() != nil {
+			return
+		} else if err != nil {
 			d.logf("Run %d: %v", run.ID, err)
 			fr.approvalFailed = true
 		}
 	}
 	requests, err := d.openRequests(&run)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		// Left to the next round; said once while it lasts.
 		if msg := err.Error(); msg != f.lastErr {

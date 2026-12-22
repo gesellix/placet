@@ -438,13 +438,18 @@ func loadMaintainers(gh GitHub, configDir, sha string) (*maintainers.List, error
 	return list, nil
 }
 
+// pollMax is the longest delay between polls placet chooses itself; a
+// longer one was asked for by GitHub (rate limit).
+const pollMax = time.Minute
+
 // pollRef polls for the payload ref until the deadline. Transient API
 // errors (server errors, rate limits, network failures) do not end the
-// wait; they slow it down.
+// wait; they slow it down. No wait goes beyond the deadline, also when a
+// rate limit resets later: the last attempt is the one at the deadline.
 func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, interval time.Duration) ([]byte, error) {
 	start := env.now()
 	deadline := start.Add(timeout)
-	backoff := github.Backoff{Base: interval, Max: time.Minute}
+	backoff := github.Backoff{Base: interval, Max: pollMax}
 	var lastErr error
 	for {
 		data, found, err := gh.RefBlob(ref)
@@ -461,18 +466,24 @@ func pollRef(ctx context.Context, env *Env, gh GitHub, ref string, timeout, inte
 			if !transient {
 				return nil, fmt.Errorf("read refs/%s: %w", ref, err)
 			}
-			if lastErr == nil {
+			switch {
+			case d > pollMax:
+				// Asked for by GitHub: say how long it takes.
+				d = min(d, deadline.Sub(env.now()))
+				env.logf("::warning::reading refs/%s failed, retrying in %s: %v", ref, max(0, d).Round(time.Second), err)
+			case lastErr == nil:
 				env.logf("::warning::reading refs/%s failed, retrying: %v", ref, err)
 			}
 			lastErr, wait = err, d
 		}
-		if env.now().After(deadline) {
+		left := deadline.Sub(env.now())
+		if left <= 0 {
 			if lastErr != nil {
 				return nil, fmt.Errorf("no delivery within %s (last error: %w)", timeout, lastErr)
 			}
 			return nil, fmt.Errorf("no delivery within %s", timeout)
 		}
-		if err := env.sleep(ctx, wait); err != nil {
+		if err := env.sleep(ctx, min(wait, left)); err != nil {
 			return nil, err
 		}
 	}

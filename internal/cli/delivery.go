@@ -138,7 +138,7 @@ lid may still put it to sleep.`,
 			defer stop()
 			httpClient := &http.Client{Timeout: 30 * time.Second}
 			return env.deliver(ctx, deliver.Deps{
-				GitHub:      boundGitHub{c: client, repo: r},
+				GitHub:      boundGitHub{c: client.WithContext(ctx), repo: r},
 				Profiles:    set,
 				Vault:       vault.New(p.vaultDir(), r.String()),
 				Local:       local,

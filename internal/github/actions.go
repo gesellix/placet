@@ -3,6 +3,7 @@ package github
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -229,7 +230,7 @@ func (c *Client) Artifacts(repo Repo, runID int64, name string) ([]Artifact, err
 func (c *Client) ArtifactFile(repo Repo, artifactID int64, file string) ([]byte, error) {
 	var data []byte
 	err := c.retry(func() error {
-		resp, err := c.rest.Request(http.MethodGet, repoPath(repo, "actions/artifacts/%d/zip", artifactID), http.NoBody)
+		resp, err := c.rest.RequestWithContext(c.context(), http.MethodGet, repoPath(repo, "actions/artifacts/%d/zip", artifactID), http.NoBody)
 		if err != nil {
 			return err
 		}
@@ -314,7 +315,7 @@ func (c *Client) ApproveDeployment(repo Repo, runID, environmentID int64, commen
 	if err != nil {
 		return err
 	}
-	return c.rest.Post(repoPath(repo, "actions/runs/%d/pending_deployments", runID), bytes.NewReader(body), nil)
+	return c.rest.DoWithContext(c.context(), http.MethodPost, repoPath(repo, "actions/runs/%d/pending_deployments", runID), bytes.NewReader(body), nil)
 }
 
 // CreateBlob stores data as a git blob and returns its SHA.
@@ -330,7 +331,9 @@ func (c *Client) CreateBlob(repo Repo, data []byte) (string, error) {
 		SHA string `json:"sha"`
 	}
 	// Creating the same blob twice is harmless: it has the same SHA.
-	if err := c.retry(func() error { return c.rest.Post(repoPath(repo, "git/blobs"), bytes.NewReader(body), &r) }); err != nil {
+	if err := c.retry(func() error {
+		return c.rest.DoWithContext(c.context(), http.MethodPost, repoPath(repo, "git/blobs"), bytes.NewReader(body), &r)
+	}); err != nil {
 		return "", err
 	}
 	return r.SHA, nil
@@ -343,7 +346,7 @@ func (c *Client) CreateRef(repo Repo, ref, sha string) error {
 	if err != nil {
 		return err
 	}
-	return c.rest.Post(repoPath(repo, "git/refs"), bytes.NewReader(body), nil)
+	return c.rest.DoWithContext(c.context(), http.MethodPost, repoPath(repo, "git/refs"), bytes.NewReader(body), nil)
 }
 
 // NotFound reports whether err is GitHub's 404. Right after an upload,
@@ -360,9 +363,10 @@ func RefExists(err error) bool {
 		strings.Contains(strings.ToLower(httpErr.Message), "already exists")
 }
 
-// DeleteRef deletes ref (without "refs/").
+// DeleteRef deletes ref (without "refs/"). It cleans up, so it also runs
+// when the client's context has ended; the request timeout still bounds it.
 func (c *Client) DeleteRef(repo Repo, ref string) error {
-	return c.rest.Delete(repoPath(repo, "git/refs/%s", ref), nil)
+	return c.rest.DoWithContext(context.WithoutCancel(c.context()), http.MethodDelete, repoPath(repo, "git/refs/%s", ref), nil, nil)
 }
 
 // RefBlob returns the content of the blob ref (without "refs/") points at.
