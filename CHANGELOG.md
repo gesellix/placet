@@ -4,7 +4,7 @@ What changes for users, per version. **Action needed** marks what you have
 to do when you update. The [releases](https://github.com/gesellix/placet/releases)
 list every pull request.
 
-## Unreleased
+## v0.7.0 (2026-12-22)
 
 No file format or protocol change: vaults, profiles and pinned `receive`
 actions of v0.6.0 keep working.
