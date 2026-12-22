@@ -107,9 +107,14 @@ type deliverer struct {
 	takenUp map[string]bool
 
 	// When following a tag, jobs are served concurrently: outMu keeps
-	// lines from interleaving, askMu keeps one job's summary, question and
-	// secret reading together, keysMu guards keys.
-	outMu, askMu, keysMu sync.Mutex
+	// lines from interleaving, keysMu guards keys. askMu is the terminal:
+	// whoever asks a question or may ask for a passphrase holds it, so only
+	// one prompt is open. secretsMu is held while the identity or the
+	// commands of local vaults are used, never while a question is open.
+	// Taken in this order: askMu, secretsMu.
+	outMu, keysMu, askMu, secretsMu sync.Mutex
+	// question is the open question, empty if none; guarded by outMu.
+	question string
 	// covered reports whether the approval given at the start of a follow
 	// covers a verified request; nil: every job is asked for.
 	covered func(v *verified) bool
@@ -117,33 +122,24 @@ type deliverer struct {
 	// environment of a run; nil: asked for.
 	approvedEnv func(run *github.Run, env string) bool
 	// unlockedAt is when the passphrases were entered while following a
-	// tag, zero when they are not kept; guarded by askMu.
+	// tag, zero when they are not kept; guarded by secretsMu.
 	unlockedAt time.Time
-	// agreed holds the jobs, with their secrets, you said yes to; guarded
-	// by askMu.
+	// agreed holds the jobs, with their secrets, and the environments you
+	// said yes to; guarded by askMu.
 	agreed map[string]bool
 	// ackedSeen: a request had an acknowledgement before deliver served it.
 	ackedSeen bool
 }
 
-// confirmJob asks whether to deliver to the job, unless the approval at
-// the start covers it. Called under askMu.
-func (d *deliverer) confirmJob(v *verified, requested []string) error {
-	if d.covered != nil && d.unlockedAt.IsZero() {
-		// Forgotten after --keep-unlocked: this job asks for them again.
-		d.unlockedAt = d.now()
-	}
-	if d.covered != nil && d.covered(v) {
-		d.logf("  approved  by your approval at the start")
-		return nil
-	}
+// confirmJob asks whether to deliver to the job. Called under askMu.
+func (d *deliverer) confirmJob(ctx context.Context, v *verified, requested []string) error {
 	// A delivery that is tried again after a temporary error does not ask
 	// twice for the same secrets.
 	key := v.claims.CheckRunID + " " + strings.Join(requested, " ")
 	if d.agreed[key] {
 		return nil
 	}
-	if err := d.confirm("Deliver these secrets to this job?"); err != nil {
+	if err := d.confirm(ctx, fmt.Sprintf("Deliver these secrets to job %q of run %d?", v.job.Name, v.run.ID)); err != nil {
 		return err
 	}
 	d.agreed[key] = true
@@ -201,18 +197,51 @@ func (d *deliverer) sleep(ctx context.Context, dur time.Duration) error {
 	}
 }
 
-func (d *deliverer) confirm(question string) error {
+// confirm asks a question; called under askMu. It returns when ctx ends, so
+// that a question nobody answers does not outlast deliver's own deadline;
+// the read from the terminal then ends with the process.
+func (d *deliverer) confirm(ctx context.Context, question string) error {
 	if d.opts.Yes {
 		return nil
 	}
-	ok, err := d.Confirm(question)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !ok {
-		return errors.New("stopped, nothing was delivered")
+	d.setQuestion(question)
+	defer d.setQuestion("")
+	type answer struct {
+		ok  bool
+		err error
 	}
-	return nil
+	answered := make(chan answer, 1)
+	go func() {
+		ok, err := d.Confirm(question)
+		answered <- answer{ok, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case a := <-answered:
+		if a.err != nil {
+			return a.err
+		}
+		if !a.ok {
+			return errors.New("stopped, nothing was delivered")
+		}
+		return nil
+	}
+}
+
+func (d *deliverer) setQuestion(q string) {
+	d.outMu.Lock()
+	defer d.outMu.Unlock()
+	d.question = q
+}
+
+func (d *deliverer) openQuestion() string {
+	d.outMu.Lock()
+	defer d.outMu.Unlock()
+	return d.question
 }
 
 // Deliver runs one delivery.
@@ -237,7 +266,7 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	}
 	d.logf("Run %d (attempt %d): %s, %s on %s by %s\n  %s", run.ID, run.Attempt, run.Workflow(), run.Event, run.HeadBranch, run.Actor.Login, run.HTMLURL)
 
-	if err := d.approve(run); err != nil {
+	if err := d.approve(ctx, run); err != nil {
 		return stopped(err, "nothing was delivered")
 	}
 	requests, err := d.waitForRequests(ctx, run)
@@ -344,13 +373,13 @@ func (d *deliverer) candidates(runs []github.Run) []github.Run {
 // approve approves a pending deployment when the Environment has required
 // reviewers. Without them there is nothing pending, and the delivery itself
 // is the approval.
-func (d *deliverer) approve(run *github.Run) error {
+func (d *deliverer) approve(ctx context.Context, run *github.Run) error {
 	pending, err := d.GitHub.PendingDeployments(run.ID)
 	if err != nil {
 		return fmt.Errorf("list pending deployments: %w", err)
 	}
 	for _, p := range pending {
-		if err := d.approveEnvironment(run, p); err != nil {
+		if err := d.approveEnvironment(ctx, run, p); err != nil {
 			return err
 		}
 	}
@@ -363,7 +392,7 @@ func approvalKey(run *github.Run, env string) string {
 }
 
 // approveEnvironment approves one pending deployment, if you can.
-func (d *deliverer) approveEnvironment(run *github.Run, p github.PendingDeployment) error {
+func (d *deliverer) approveEnvironment(ctx context.Context, run *github.Run, p github.PendingDeployment) error {
 	if !p.CanApprove {
 		// Asked again every round: say it once per attempt.
 		key := approvalKey(run, p.EnvironmentName)
@@ -382,13 +411,29 @@ func (d *deliverer) approveEnvironment(run *github.Run, p github.PendingDeployme
 	comment, note := "approved with placet deliver", ""
 	if d.approvedEnv != nil && d.approvedEnv(run, p.EnvironmentName) {
 		comment, note = "approved with placet deliver --tag", " (covered by your approval at the start)"
-	} else if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
+	} else if err := d.confirmEnvironment(ctx, run, p.EnvironmentName); err != nil {
 		return err
 	}
 	if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, comment); err != nil {
 		return fmt.Errorf("approve environment %s: %w", p.EnvironmentName, err)
 	}
 	d.logf("Approved environment %s of run %d%s.", p.EnvironmentName, run.ID, note)
+	return nil
+}
+
+// confirmEnvironment asks before approving an environment, once: an
+// approval that is tried again after a temporary error is not asked twice.
+func (d *deliverer) confirmEnvironment(ctx context.Context, run *github.Run, env string) error {
+	d.askMu.Lock()
+	defer d.askMu.Unlock()
+	key := approvalKey(run, env)
+	if d.agreed[key] {
+		return nil
+	}
+	if err := d.confirm(ctx, fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, env)); err != nil {
+		return err
+	}
+	d.agreed[key] = true
 	return nil
 }
 
@@ -617,21 +662,67 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	if err != nil {
 		return notPublished{err}
 	}
-	job := v.job
-	// One job's summary, question and secret reading stay together; the
-	// wait for its confirmation below runs beside the other jobs'.
-	d.askMu.Lock()
-	sealed, nonce, binding, err := d.prepare(ctx, v, req)
-	d.askMu.Unlock()
+	payload, err := d.prepare(ctx, v, req)
 	if err != nil {
 		return notPublished{err}
 	}
-	return d.publish(ctx, run, job, binding, nonce, sealed)
+	return d.publish(ctx, run, v.job, payload)
+}
+
+// sealedPayload is a payload ready to be published.
+type sealedPayload struct {
+	binding delivery.Binding
+	nonce   string // empty for payload format 1
+	data    []byte
 }
 
 // prepare shows what a verified request gets, asks (unless the approval at
 // the start covers it), reads the secrets and seals the payload.
-func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Request) ([]byte, string, delivery.Binding, error) {
+func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Request) (*sealedPayload, error) {
+	sources, summary, err := d.review(v, req)
+	if err != nil {
+		return nil, err
+	}
+	covered := d.covered != nil && d.covered(v)
+	if covered {
+		summary += "\n  approved  by your approval at the start"
+		// Needs no prompt while the passphrases are kept, so it does not
+		// wait for a question about another job.
+		d.secretsMu.Lock()
+		if !d.unlockedAt.IsZero() {
+			defer d.secretsMu.Unlock()
+			if q := d.openQuestion(); q != "" {
+				summary += "\n\nStill waiting for your answer: " + q + " [y/N]"
+			}
+			d.logf("%s", summary)
+			return d.seal(ctx, v, req, sources)
+		}
+		d.secretsMu.Unlock()
+	}
+
+	d.askMu.Lock()
+	defer d.askMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d.logf("%s", summary)
+	if !covered {
+		if err := d.confirmJob(ctx, v, req.Secrets); err != nil {
+			return nil, err
+		}
+	}
+	d.secretsMu.Lock()
+	defer d.secretsMu.Unlock()
+	if d.covered != nil && d.unlockedAt.IsZero() {
+		// Forgotten after --keep-unlocked: this job asks for them again.
+		d.unlockedAt = d.now()
+	}
+	return d.seal(ctx, v, req, sources)
+}
+
+// review checks a verified request against its profile and the vaults, and
+// describes what it would get.
+func (d *deliverer) review(v *verified, req *delivery.Request) (sources map[string]*localvault.Entry, summary string, err error) {
 	claims, job, profile := v.claims, v.job, v.profile
 	var denied []string
 	for _, s := range req.Secrets {
@@ -640,37 +731,41 @@ func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Requ
 		}
 	}
 	if len(denied) > 0 {
-		return nil, "", delivery.Binding{}, fmt.Errorf("profile [%s] does not allow %s", profile.Name, strings.Join(denied, ", "))
+		return nil, "", fmt.Errorf("profile [%s] does not allow %s", profile.Name, strings.Join(denied, ", "))
 	}
 
-	sources, err := d.plan(req.Secrets)
+	sources, err = d.plan(req.Secrets)
 	if err != nil {
-		return nil, "", delivery.Binding{}, err
+		return nil, "", err
 	}
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, "\n"+format, args...) }
 
 	protected := "not protected"
 	if claims.RefProtected == "true" {
 		protected = "protected"
 	}
-	d.logf("\nVerified: the key belongs to job %q (check run %s) of run %s attempt %s (profile [%s]).", job.Name, claims.CheckRunID, claims.RunID, claims.RunAttempt, profile.Name)
-	d.logf("  workflow  %s at %s", claims.WorkflowRef, claims.WorkflowSHA)
-	d.logf("  ref       %s (%s, %s), event %s, by %s", claims.Ref, claims.RefType, protected, claims.EventName, claims.Actor)
-	d.logf("  env       %s", claims.Environment)
-	d.logf("  secrets   %s", strings.Join(req.Secrets, ", "))
+	line("Verified: the key belongs to job %q (check run %s) of run %s attempt %s (profile [%s]).", job.Name, claims.CheckRunID, claims.RunID, claims.RunAttempt, profile.Name)
+	line("  workflow  %s at %s", claims.WorkflowRef, claims.WorkflowSHA)
+	line("  ref       %s (%s, %s), event %s, by %s", claims.Ref, claims.RefType, protected, claims.EventName, claims.Actor)
+	line("  env       %s", claims.Environment)
+	line("  secrets   %s", strings.Join(req.Secrets, ", "))
 	for _, name := range req.Secrets {
 		if e := sources[name]; e != nil {
-			d.logf("  local     %s from local vault %s (its command runs after you confirm)", name, e.Vault.Name)
+			line("  local     %s from local vault %s (its command runs after you confirm)", name, e.Vault.Name)
 		}
 	}
-	format := delivery.PayloadFormatFor(req.Format)
-	if format < 2 {
-		d.logf("  warning   this job runs an older receive action (request format %d), which does not check\n"+
+	if delivery.PayloadFormatFor(req.Format) < 2 {
+		line("  warning   this job runs an older receive action (request format %d), which does not check\n"+
 			"            who delivered; update gesellix/placet/receive in the workflow", req.Format)
 	}
-	if err := d.confirmJob(v, req.Secrets); err != nil {
-		return nil, "", delivery.Binding{}, err
-	}
+	return sources, b.String(), nil
+}
 
+// seal reads the requested secrets and seals them for the job. Called under
+// secretsMu.
+func (d *deliverer) seal(ctx context.Context, v *verified, req *delivery.Request, sources map[string]*localvault.Entry) (*sealedPayload, error) {
+	claims, format := v.claims, delivery.PayloadFormatFor(req.Format)
 	payload := delivery.Payload{
 		Binding: delivery.Binding{RunID: claims.RunID, RunAttempt: claims.RunAttempt, CheckRunID: claims.CheckRunID},
 		Secrets: map[string][]byte{},
@@ -678,16 +773,16 @@ func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Requ
 	var signer *vault.Signer
 	if format >= 2 {
 		if d.Signer == nil {
-			return nil, "", delivery.Binding{}, errors.New("signing the payload needs the maintainer's signing key")
+			return nil, errors.New("signing the payload needs the maintainer's signing key")
 		}
 		s, err := d.Signer()
 		if err != nil {
-			return nil, "", delivery.Binding{}, err
+			return nil, err
 		}
 		signer = &s
 		payload.Repository = claims.Repository
 		if payload.Nonce, err = delivery.NewNonce(); err != nil {
-			return nil, "", delivery.Binding{}, err
+			return nil, err
 		}
 	}
 	// Wipe every value once it is sealed, or when something fails.
@@ -699,15 +794,15 @@ func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Requ
 	for _, name := range req.Secrets {
 		value, err := d.secret(ctx, name, sources[name])
 		if err != nil {
-			return nil, "", delivery.Binding{}, err
+			return nil, err
 		}
 		payload.Secrets[name] = value
 	}
 	sealed, err := delivery.Seal(payload, req.Recipient, format, signer)
 	if err != nil {
-		return nil, "", delivery.Binding{}, err
+		return nil, err
 	}
-	return sealed, payload.Nonce, payload.Binding, nil
+	return &sealedPayload{binding: payload.Binding, nonce: payload.Nonce, data: sealed}, nil
 }
 
 // checkRequest verifies the token, finds the job it belongs to through the
@@ -867,13 +962,14 @@ func (d *deliverer) secret(ctx context.Context, name string, local *localvault.E
 
 // publish writes the payload ref, waits for the acknowledgement, and deletes
 // the ref in every case.
-func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Job, b delivery.Binding, nonce string, sealed []byte) (err error) {
-	sha, err := d.GitHub.CreateBlob(sealed)
+func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Job, p *sealedPayload) (err error) {
+	b := p.binding
+	sha, err := d.GitHub.CreateBlob(p.data)
 	if err != nil {
 		return notPublished{fmt.Errorf("upload the payload: %w", err)}
 	}
 	ref := delivery.PayloadRef(b)
-	if err := d.createRef(ref, sha); err != nil {
+	if err := d.createRef(ctx, job, ref, sha); err != nil {
 		return notPublished{err}
 	}
 	defer func() {
@@ -890,7 +986,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 	rejected := map[int64]bool{}
 	poll := d.poller(deadline)
 	for {
-		ack, err := d.findAck(run, b, nonce, rejected)
+		ack, err := d.findAck(run, b, p.nonce, rejected)
 		wait, err := poll.next(err)
 		if err != nil {
 			return err
@@ -921,7 +1017,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 // so one that exists is left over from an interrupted delivery, or belongs
 // to another delivery in progress, or was planted (the runner refuses
 // payloads no maintainer signed): deliver offers to replace it.
-func (d *deliverer) createRef(ref, sha string) error {
+func (d *deliverer) createRef(ctx context.Context, job *github.Job, ref, sha string) error {
 	err := d.GitHub.CreateRef(ref, sha)
 	if err == nil {
 		return nil
@@ -929,7 +1025,10 @@ func (d *deliverer) createRef(ref, sha string) error {
 	if !github.RefExists(err) {
 		return fmt.Errorf("publish refs/%s: %w", ref, err)
 	}
-	if err := d.confirm(fmt.Sprintf("refs/%s exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?", ref)); err != nil {
+	d.askMu.Lock()
+	err = d.confirm(ctx, fmt.Sprintf("refs/%s for job %q exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?", ref, job.Name))
+	d.askMu.Unlock()
+	if err != nil {
 		return err
 	}
 	if err := d.GitHub.DeleteRef(ref); err != nil {

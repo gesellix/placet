@@ -321,7 +321,7 @@ Verified: the key belongs to job "sign" (check run 456) of run 123 attempt 1 (pr
   ref       refs/tags/v1.2.0 (tag, protected), event push, by someone
   env       release
   secrets   android-keystore, android-keystore-password
-Deliver these secrets to this job? [y/N]
+Deliver these secrets to job "sign" of run 123? [y/N]
 ```
 
 deliver reads `.placet/` from your checkout, not from the run's commit, so
@@ -377,6 +377,10 @@ when it asks, side by side: one job waiting for its confirmation does not
 hold up the others. Each job is still verified as above, and the summary is
 printed, followed by `approved  by your approval at the start` instead of
 the question.
+
+deliver asks one question at a time. While one is open, it goes on serving
+the jobs your approval at the start covers, and reminds you of the open
+question.
 
 The approval covers those profiles, that commit, and the attempt of each
 run that deliver sees first, each job once. A re-run (a new attempt), or a
