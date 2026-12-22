@@ -136,6 +136,10 @@ func TestDeliverWiring(t *testing.T) {
 		t.Fatalf("deps %+v", deps)
 	}
 
+	if !strings.HasPrefix(out.String(), "placet dev, repository o/r, as alice (signing key placet-sig1:") {
+		t.Fatalf("output %q", out.String())
+	}
+
 	// The identity is unlocked once for both uses.
 	alice.answer(pass)
 	if _, err := deps.Identity(); err != nil {

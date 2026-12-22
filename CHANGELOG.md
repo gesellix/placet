@@ -36,8 +36,12 @@ Maintainer side:
 - `init` in a subdirectory of a checkout asks for an explicit `--dir`.
 - Error messages leave out tokens in the URL of the git remote.
 
+- `deliver` says which version delivers to which repository and as whom, and
+  when each job got its secrets.
+
 Runner side:
 
+- The log and the step summary name the version and the time.
 - `receive` and the setup action try network steps again after temporary
   errors, and name what failed.
 - `cleanup` warns when it gets no directory although one is left.

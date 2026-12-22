@@ -143,8 +143,8 @@ The two kinds are protected differently:
 - A secret name present in several vaults is refused, so a local entry cannot
   silently shadow (or be shadowed by) a signed one.
 - Delivery still checks the OIDC binding and the profile the same way, and
-  the value reaches the job the same way. If every requested secret is local,
-  the placet identity is not unlocked.
+  the value reaches the job the same way. The placet identity is unlocked
+  also when every requested secret is local, since its key signs the payload.
 - `deliver --tag` follows a release for up to `--follow-timeout` and keeps
   the identity and the passphrases unlocked for up to `--keep-unlocked`
   (default 30 minutes) after they were entered, then forgets them; a later

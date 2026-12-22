@@ -523,7 +523,8 @@ Since deliveries are signed (request, payload and acknowledgement format
 
 `placet <command> --help` shows the details. `init`, `maintainers`, `vault`
 and `deliver` accept `--dir <path>` after the command name, the repository
-directory (default: the nearest directory with `.placet`).
+directory (default: the nearest directory with `.placet`; for `init`, the
+working directory).
 
 | Command | What it does |
 |---|---|

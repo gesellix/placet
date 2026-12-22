@@ -255,6 +255,18 @@ the message then says `retrying in <time>`). If the timeout passes during an out
 with `(last error: ...)`. Other errors, such as a missing permission, end
 the command at once.
 
+### deliver: `artifact placet-request-<id> was listed, but could not be downloaded within <timeout>`
+
+GitHub lists an artifact a moment before it can be downloaded, and deliver
+looks again until its timeout. If that does not help, check
+[githubstatus.com](https://www.githubstatus.com), then re-run the job.
+
+### See the API requests
+
+`GH_DEBUG=1 placet deliver` logs each request to GitHub with its status and
+duration to standard error. `GH_DEBUG=api` adds headers and bodies: check
+them before you share them.
+
 ### deliver: `GitHub authentication (run gh auth login, or set GH_TOKEN): ...`
 
 Placet uses your `gh` login for github.com, or the token in `GH_TOKEN` or
@@ -306,7 +318,9 @@ Add `id-token: write` (and `contents: read`) to the job's `permissions:`.
 ### receive: `no delivery within <timeout>`
 
 Nobody delivered while the job waited. Run `placet deliver` while the
-`receive` step runs, or raise `timeout:`.
+`receive` step runs, or raise `timeout:`. If a maintainer did run it, deliver
+refused the request or they declined it; the job is not told. The reason is
+in deliver's output.
 
 ### receive: `no GitHub token (is GITHUB_TOKEN passed to the step?)`
 

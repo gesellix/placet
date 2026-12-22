@@ -184,9 +184,9 @@ are skipped, with a hint on standard error if the user has any.
 
 Rules for `deliver`:
 
-- The commands run only after the maintainer confirmed the delivery. If every
-  requested secret comes from a local vault, the placet identity is not
-  unlocked.
+- The commands run only after the maintainer confirmed the delivery. The
+  placet identity is unlocked also when every requested secret comes from a
+  local vault, since its key signs the payload.
 - A secret name that exists in more than one vault is refused before
   anything runs, so `deliver` never sends a different value silently.
 - The signatures and the maintainer list apply to the repository vault

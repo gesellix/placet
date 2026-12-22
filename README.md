@@ -59,6 +59,9 @@ Recordings in the repository: [the first steps](docs/images/setup.gif)
 video ([first steps](docs/images/setup.mp4), [delivery](docs/images/deliver.mp4))
 and in the [guide](docs/guide.md).
 
+In a checkout whose `origin` remote is the GitHub repository (or pass
+`--repo owner/name`):
+
 ```sh
 placet keygen                                # your identity, once
 placet init                                  # .placet/, with you as maintainer
@@ -79,7 +82,11 @@ ref:         refs/tags/v*
 secrets:     android-keystore
 ```
 
-The job receives them as files:
+`placet profiles check` compares it with the workflow and the settings.
+Commit `.placet/` (the secrets in it are encrypted) through a pull request.
+
+The job receives them as files. `<sha>` is the commit of the
+[release](https://github.com/gesellix/placet/releases) you pin:
 
 ```yaml
     environment: release

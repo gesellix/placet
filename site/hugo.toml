@@ -30,7 +30,7 @@ source = "../docs/images"
 target = "assets/images"
 
 [markup.highlight]
-codeFences = false
+codeFences = true # so that _markup/render-codeblock.html is used; it does not highlight
 
 [[menus.main]]
 name = "When to use"

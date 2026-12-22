@@ -128,6 +128,9 @@ type deliverer struct {
 	// agreed holds the jobs, with their secrets, and the environments you
 	// said yes to; guarded by askMu.
 	agreed map[string]bool
+	// unready names a request that was listed but not downloadable in the
+	// last round, "" for none.
+	unready string
 	// ackedSeen: a request had an acknowledgement before deliver served it.
 	ackedSeen bool
 }
@@ -186,6 +189,10 @@ func (d *deliverer) now() time.Time {
 	}
 	return time.Now()
 }
+
+// clock is the time for messages, in UTC like the timestamps of the
+// runner's log.
+func (d *deliverer) clock() string { return d.now().UTC().Format("2006-01-02 15:04:05 UTC") }
 
 func (d *deliverer) sleep(ctx context.Context, dur time.Duration) error {
 	if d.Sleep != nil {
@@ -540,7 +547,11 @@ func (d *deliverer) waitForRequests(ctx context.Context, run *github.Run) ([]pen
 			return nil, err
 		}
 		if poll.expired() {
-			return nil, poll.timeout(fmt.Errorf("the run asked for no secrets within %s", words(d.opts.Timeout)))
+			err := fmt.Errorf("the run asked for no secrets within %s", words(d.opts.Timeout))
+			if name := d.unready; name != "" {
+				err = fmt.Errorf("artifact %s was listed, but could not be downloaded within %s", name, words(d.opts.Timeout))
+			}
+			return nil, poll.timeout(err)
 		}
 		if err := d.sleep(ctx, wait); err != nil {
 			return nil, err
@@ -641,6 +652,7 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		}
 	}
 	var out []pending
+	d.unready = ""
 	for _, a := range artifacts {
 		id, ok := delivery.RequestCheckRunID(a.Name)
 		if !ok || a.Expired {
@@ -663,6 +675,11 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.RequestFile)
 		if github.NotFound(err) {
 			// Listed, but not downloadable yet: the next poll gets it.
+			d.unready = a.Name
+			if key := "unready/" + a.Name; !d.noted[key] {
+				d.logf("Artifact %s is listed, but not downloadable yet; looking again.", a.Name)
+				d.noted[key] = true
+			}
 			continue
 		}
 		if err != nil && !errors.Is(err, github.ErrBadArtifact) {
@@ -1032,7 +1049,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 			}
 		}
 	}()
-	d.logf("Published the encrypted payload, waiting up to %s for job %q to confirm (Ctrl-C to stop)...", words(d.opts.Timeout), job.Name)
+	d.logf("Published the encrypted payload at %s, waiting up to %s for job %q to confirm (Ctrl-C to stop)...", d.clock(), words(d.opts.Timeout), job.Name)
 
 	deadline := d.now().Add(d.opts.Timeout)
 	rejected := map[int64]bool{}
@@ -1044,7 +1061,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 			return err
 		}
 		if ack {
-			d.logf("Delivered: job %q (check run %s) confirmed receipt.", job.Name, b.CheckRunID)
+			d.logf("Delivered: job %q (check run %s) confirmed receipt at %s.", job.Name, b.CheckRunID, d.clock())
 			return nil
 		}
 		if err := d.checkStillRunning(poll, func() error {
