@@ -29,7 +29,7 @@ const (
 // to wait (Retry-After, or until the rate limit resets), zero if it did not
 // say.
 func Transient(err error) (after time.Duration, ok bool) {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrBadArtifact) {
 		return 0, false
 	}
 	var httpErr *api.HTTPError

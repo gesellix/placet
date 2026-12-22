@@ -241,31 +241,40 @@ func (c *Client) ArtifactFile(repo Repo, artifactID int64, file string) ([]byte,
 		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
 	}
 	if len(data) > maxDownload {
-		return nil, errors.New("artifact too large")
+		return nil, fmt.Errorf("%w: too large", ErrBadArtifact)
 	}
 	return fileFromZip(data, file)
 }
 
+// ErrBadArtifact is returned by ArtifactFile for an artifact that was
+// downloaded but does not hold the file in readable form. Any job of a run
+// can upload one, so callers skip it instead of giving up.
+var ErrBadArtifact = errors.New("unusable artifact")
+
 func fileFromZip(data []byte, name string) ([]byte, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, fmt.Errorf("artifact archive: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrBadArtifact, err)
 	}
 	for _, f := range zr.File {
 		if f.Name != name {
 			continue
 		}
 		if f.UncompressedSize64 > maxDownload {
-			return nil, fmt.Errorf("%s in the artifact is too large", name)
+			return nil, fmt.Errorf("%w: %s is too large", ErrBadArtifact, name)
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrBadArtifact, err)
 		}
 		defer func() { _ = rc.Close() }()
-		return io.ReadAll(io.LimitReader(rc, maxDownload))
+		content, err := io.ReadAll(io.LimitReader(rc, maxDownload))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrBadArtifact, name, err)
+		}
+		return content, nil
 	}
-	return nil, fmt.Errorf("the artifact holds no %s", name)
+	return nil, fmt.Errorf("%w: it holds no %s", ErrBadArtifact, name)
 }
 
 // PendingDeployment is an environment a run waits for.

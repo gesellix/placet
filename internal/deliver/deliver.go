@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"filippo.io/age"
 
@@ -101,6 +102,9 @@ type deliverer struct {
 	skipped map[int64]bool // request artifacts that did not parse
 	keys    oidc.KeySet    // the issuer's keys, once fetched
 	noted   map[string]bool
+	// takenUp holds the check runs this deliver serves or has served, whose
+	// acknowledgement is therefore no surprise.
+	takenUp map[string]bool
 
 	// When following a tag, jobs are served concurrently: outMu keeps
 	// lines from interleaving, askMu keeps one job's summary, question and
@@ -144,7 +148,21 @@ func (d *deliverer) forget() {
 func (d *deliverer) logf(format string, args ...any) {
 	d.outMu.Lock()
 	defer d.outMu.Unlock()
-	fmt.Fprintf(d.Out, format+"\n", args...)
+	fmt.Fprintln(d.Out, printable(fmt.Sprintf(format, args...)))
+}
+
+// printable escapes control characters, so that text from GitHub or from an
+// artifact cannot move the cursor or rewrite what the terminal shows.
+func printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func (d *deliverer) now() time.Time {
@@ -184,7 +202,7 @@ func (d *deliverer) confirm(question string) error {
 
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
-	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, noted: map[string]bool{}}
+	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, noted: map[string]bool{}, takenUp: map[string]bool{}}
 	if d.Commands != nil {
 		defer d.Commands.Close()
 	}
@@ -493,7 +511,20 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 	var out []pending
 	for _, a := range artifacts {
 		id, ok := delivery.RequestCheckRunID(a.Name)
-		if !ok || a.Expired || acked[id] {
+		if !ok || a.Expired {
+			continue
+		}
+		if acked[id] {
+			// Usually an earlier delivery. Any job of the run can upload an
+			// artifact by that name, though, so say that it is skipped.
+			if key := "acked/" + id; !d.takenUp[id] && !d.noted[key] {
+				d.logf("Skipping the request of check run %s: it has an acknowledgement already, from an earlier delivery.\n"+
+					"  If that job still waits, another job uploaded the acknowledgement: check the run, then re-run the job.", id)
+				d.noted[key] = true
+			}
+			continue
+		}
+		if d.skipped[a.ID] {
 			continue
 		}
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.RequestFile)
@@ -501,17 +532,18 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 			// Listed, but not downloadable yet: the next poll gets it.
 			continue
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, github.ErrBadArtifact) {
 			return nil, fmt.Errorf("download artifact %s: %w", a.Name, err)
 		}
-		req, err := delivery.ParseRequest(data)
+		var req *delivery.Request
+		if err == nil {
+			req, err = delivery.ParseRequest(data)
+		}
 		if err != nil {
 			// Any job of the run can upload an artifact by this name; one
 			// that does not parse must not keep the others from delivery.
-			if !d.skipped[a.ID] {
-				d.logf("Ignoring artifact %s: %v", a.Name, err)
-				d.skipped[a.ID] = true
-			}
+			d.logf("Ignoring artifact %s: %v", a.Name, err)
+			d.skipped[a.ID] = true
 			continue
 		}
 		out = append(out, pending{checkRunID: id, req: req})
@@ -867,12 +899,15 @@ func (d *deliverer) findAck(run *github.Run, b delivery.Binding, nonce string, r
 			// upload): look again at the next poll, until the deadline.
 			continue
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, github.ErrBadArtifact) {
 			return false, fmt.Errorf("download artifact %s: %w", a.Name, err)
 		}
 		// Any job of the run can upload an artifact by this name: one that
 		// does not fit is ignored, not taken as an answer.
-		if err := checkAck(data, b, nonce); err != nil {
+		if err == nil {
+			err = checkAck(data, b, nonce)
+		}
+		if err != nil {
 			rejected[a.ID] = true
 			d.logf("Ignoring acknowledgement artifact %d: %v", a.ID, err)
 			continue
