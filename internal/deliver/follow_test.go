@@ -154,6 +154,12 @@ func TestFollowServesEveryRunOfTheTag(t *testing.T) {
 	if strings.Contains(out.String(), "s3cret") {
 		t.Fatal("a secret value was printed")
 	}
+	// Following looks at the artifacts every round, but reads each once.
+	for id, n := range s.gh.downloads {
+		if n != 1 {
+			t.Errorf("artifact %d downloaded %d times", id, n)
+		}
+	}
 }
 
 // A run that starts after deliver is picked up; the passphrases are asked
@@ -783,5 +789,24 @@ func TestFollowDoesNotCoverABranchNamedLikeTheTag(t *testing.T) {
 	}
 	if len(asked) != 2 || !strings.HasPrefix(asked[1], "Deliver these secrets to job") {
 		t.Fatalf("asked %q", asked)
+	}
+}
+
+// Listing the active runs costs several requests, so waiting for a run to
+// start uses the longer scan interval.
+func TestWaitingForARunUsesTheScanInterval(t *testing.T) {
+	s := newSetup(t)
+	s.gh.hideActiveUntil = 1 << 30
+	deps := s.deps(t)
+	now := time.Now()
+	deps.Now = func() time.Time { return now }
+	deps.Sleep = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
+	o := opts
+	o.Timeout, o.Interval, o.ScanInterval = 95*time.Second, 3*time.Second, 10*time.Second
+	if err := deliver.Deliver(context.Background(), deps, o); err == nil {
+		t.Fatal("delivered without a run")
+	}
+	if got := s.gh.activeRunsCalls; got != 11 {
+		t.Fatalf("listed %d times in 95s, want 11", got)
 	}
 }

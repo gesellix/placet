@@ -18,7 +18,7 @@ import (
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
 	"github.com/gesellix/placet/internal/runner"
-	"github.com/gesellix/placet/internal/vault"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 func TestMain(m *testing.M) {
@@ -71,7 +71,7 @@ func newLocalSetup(t *testing.T, vaultsFile string, repoSecrets ...string) *loca
 		},
 	}
 	l.deps.Identity = func() (age.Identity, error) { l.unlocked++; return l.identity, nil }
-	l.deps.Signer = func() (vault.Signer, error) { l.signed++; return l.signer, nil }
+	l.deps.Signer = func() (signing.Signer, error) { l.signed++; return l.signer, nil }
 	l.deps.Confirm = func(q string) (bool, error) {
 		l.confirms = append(l.confirms, q)
 		l.callsAtConfirm = len(fakecmd.Calls(t, l.log))

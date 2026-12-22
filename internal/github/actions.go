@@ -191,8 +191,7 @@ type Job struct {
 	Status     string `json:"status"`
 	// Name is the name GitHub shows: the job ID or its "name:", with
 	// matrix values in parentheses.
-	Name    string `json:"name"`
-	HeadSHA string `json:"head_sha"`
+	Name string `json:"name"`
 }
 
 // Job returns a job by its ID, which is the check run ID in its OIDC token.

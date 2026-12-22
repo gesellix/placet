@@ -11,7 +11,6 @@ import (
 	"filippo.io/age"
 
 	"github.com/gesellix/placet/internal/signing"
-	"github.com/gesellix/placet/internal/vault"
 )
 
 func newIdentity(t *testing.T) *age.HybridIdentity {
@@ -23,13 +22,13 @@ func newIdentity(t *testing.T) *age.HybridIdentity {
 	return id
 }
 
-func newSigner(t *testing.T, login string) vault.Signer {
+func newSigner(t *testing.T, login string) signing.Signer {
 	t.Helper()
 	k, err := signing.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return vault.Signer{Login: login, Key: k}
+	return signing.Signer{Login: login, Key: k}
 }
 
 // keys is a maintainers list reduced to what Open needs.
@@ -57,7 +56,7 @@ func wantErr(t *testing.T, err error, want string) {
 // expectation the runner would check against.
 type signed struct {
 	id     *age.HybridIdentity
-	signer vault.Signer
+	signer signing.Signer
 	expect Expect
 }
 
@@ -106,7 +105,7 @@ func encryptRaw(t *testing.T, r age.Recipient, plain []byte) []byte {
 
 // signRaw builds a format 2 plaintext from a body, signed by signer as
 // login.
-func signRaw(t *testing.T, signer vault.Signer, login string, body []byte) []byte {
+func signRaw(t *testing.T, signer signing.Signer, login string, body []byte) []byte {
 	t.Helper()
 	signedPart := append([]byte(payloadMagic+" 2\n"), body...)
 	sig, err := signer.Key.Sign(payloadSignContext, signedPart)

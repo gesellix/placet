@@ -27,13 +27,13 @@ func newIdentity(t *testing.T) *age.HybridIdentity {
 	return id
 }
 
-func newSigner(t *testing.T, login string) Signer {
+func newSigner(t *testing.T, login string) signing.Signer {
 	t.Helper()
 	k, err := signing.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Signer{Login: login, Key: k}
+	return signing.Signer{Login: login, Key: k}
 }
 
 // keys is a Verifier from signers.
@@ -44,7 +44,7 @@ func (k keys) SigningKey(login string) (*signing.PublicKey, bool) {
 	return p, ok
 }
 
-func verifierOf(signers ...Signer) keys {
+func verifierOf(signers ...signing.Signer) keys {
 	k := keys{}
 	for _, s := range signers {
 		k[s.Login] = s.Key.Public()
@@ -102,7 +102,7 @@ func TestPutGetList(t *testing.T) {
 func TestPutNeedsSigner(t *testing.T) {
 	v := New(t.TempDir(), testRepo)
 	r := []age.Recipient{newIdentity(t).Recipient()}
-	for _, s := range []Signer{{}, {Login: "alice"}, {Login: "a b", Key: newSigner(t, "x").Key}} {
+	for _, s := range []signing.Signer{{}, {Login: "alice"}, {Login: "a b", Key: newSigner(t, "x").Key}} {
 		if err := v.Put("s", []byte("x"), r, s); err == nil {
 			t.Errorf("wrote with signer %+v", s)
 		}
@@ -144,7 +144,7 @@ func TestGetRefusesUnauthenticated(t *testing.T) {
 	}
 
 	// Claims to be alice, signed with another key.
-	if err := v.Put("forged", []byte("x"), []age.Recipient{id.Recipient()}, Signer{Login: "alice", Key: mallory.Key}); err != nil {
+	if err := v.Put("forged", []byte("x"), []age.Recipient{id.Recipient()}, signing.Signer{Login: "alice", Key: mallory.Key}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := v.Get("forged", id, ver); err == nil || !strings.Contains(err.Error(), "does not verify") {
@@ -427,7 +427,7 @@ func TestRepositoryComparesWithoutCase(t *testing.T) {
 
 // writeV2 writes a format 2 entry, signed but not bound to a repository, as
 // placet before format 3 wrote it.
-func writeV2(t *testing.T, dir, name string, value []byte, signer Signer, to *age.HybridIdentity) {
+func writeV2(t *testing.T, dir, name string, value []byte, signer signing.Signer, to *age.HybridIdentity) {
 	t.Helper()
 	sig, err := signer.Key.Sign(signContext, signedText(2, name, "", signer.Login, value))
 	if err != nil {
@@ -449,7 +449,7 @@ func TestFormat2IsRefusedUntilRekeyed(t *testing.T) {
 
 	// A format 2 entry with a bad signature is refused before anyone is
 	// asked to vouch.
-	writeV2(t, dir, "forged", []byte("value"), Signer{Login: "alice", Key: newSigner(t, "mallory").Key}, id)
+	writeV2(t, dir, "forged", []byte("value"), signing.Signer{Login: "alice", Key: newSigner(t, "mallory").Key}, id)
 	vouched := false
 	opts := RekeyOptions{
 		Verifier: verifierOf(alice), Signer: alice,

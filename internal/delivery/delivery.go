@@ -18,7 +18,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/gesellix/placet/internal/secret"
-	"github.com/gesellix/placet/internal/vault"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 // The versions of the formats this placet writes; reading accepts every
@@ -252,7 +252,7 @@ func NewNonce() (string, error) {
 //
 // The plaintext is a header line and the JSON body; format 2 adds a line
 // with the signer's login and the hybrid signature of header and body.
-func Seal(p Payload, recipient string, format int, signer *vault.Signer) ([]byte, error) {
+func Seal(p Payload, recipient string, format int, signer *signing.Signer) ([]byte, error) {
 	r, err := age.ParseHybridRecipient(recipient)
 	if err != nil {
 		return nil, fmt.Errorf("the runner's key is not a post-quantum age recipient: %w", err)
@@ -323,7 +323,7 @@ type Expect struct {
 	// 2 and later) whose signer is in the list, made for Repository and
 	// Recipient. A runner always sets it. Without it, Open reads only format
 	// 1, which carries no signature.
-	Maintainers vault.Verifier
+	Maintainers signing.Verifier
 	Repository  string
 	Recipient   string
 }

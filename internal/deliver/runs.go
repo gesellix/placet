@@ -27,6 +27,8 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 	}
 	deadline := d.now().Add(d.opts.Timeout)
 	announced := false
+	// Listing the active runs takes several requests, so it uses the longer
+	// ScanInterval, to stay within the login's rate limit.
 	poll := d.poller(deadline)
 	for {
 		runs, err := d.GitHub.ActiveRuns()
@@ -55,7 +57,7 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 		if poll.expired() {
 			return nil, poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started within %s (pass --run, or --tag to follow a release)", words(d.opts.Timeout)))
 		}
-		if err := d.sleep(ctx, wait); err != nil {
+		if err := d.sleep(ctx, poll.limit(max(wait, d.opts.ScanInterval))); err != nil {
 			return nil, err
 		}
 	}

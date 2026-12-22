@@ -35,6 +35,7 @@ import (
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/profiles"
+	"github.com/gesellix/placet/internal/signing"
 	"github.com/gesellix/placet/internal/vault"
 )
 
@@ -273,7 +274,7 @@ func generateV2(t *testing.T) {
 			Secrets:    map[string][]byte{"test-text": textSecret, "test-binary": binarySecret},
 			Repository: fixtureRepo,
 			Nonce:      fixtureNonce,
-		}, id.Age.Recipient().String(), 2, &vault.Signer{Login: fixtureLogin, Key: id.Signing})
+		}, id.Age.Recipient().String(), 2, &signing.Signer{Login: fixtureLogin, Key: id.Signing})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +293,7 @@ func generateV3(t *testing.T) {
 	v := vault.New(vdir, fixtureRepo)
 	for name, value := range map[string][]byte{"test-text": textSecret, "test-binary": binarySecret} {
 		if !exists(t, filepath.Join(vdir, name+".age")) {
-			if err := v.Put(name, value, []age.Recipient{id.Age.Recipient()}, vault.Signer{Login: fixtureLogin, Key: id.Signing}); err != nil {
+			if err := v.Put(name, value, []age.Recipient{id.Age.Recipient()}, signing.Signer{Login: fixtureLogin, Key: id.Signing}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -473,7 +474,7 @@ func checkVaultV1(t *testing.T) {
 	mv := vault.New(dir, fixtureRepo)
 	var vouched []vault.Unverified
 	if _, err := mv.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
-		Verifier: l, Signer: vault.Signer{Login: fixtureLogin, Key: id.Signing},
+		Verifier: l, Signer: signing.Signer{Login: fixtureLogin, Key: id.Signing},
 		Vouch: func(u []vault.Unverified) (bool, error) { vouched = u; return true, nil },
 	}); err != nil {
 		t.Fatal(err)
@@ -511,7 +512,7 @@ func checkVaultV2(t *testing.T) {
 		copyFile(t, td("vault", "2", "vault", n+".age"), filepath.Join(dir, n+".age"))
 	}
 	mv := vault.New(dir, fixtureRepo)
-	signer := vault.Signer{Login: fixtureLogin, Key: id.Signing}
+	signer := signing.Signer{Login: fixtureLogin, Key: id.Signing}
 	if _, err := mv.Rekey(id.Age, l.Recipients(), vault.RekeyOptions{
 		Verifier: &maintainers.List{}, Signer: signer,
 		Vouch: func([]vault.Unverified) (bool, error) {

@@ -104,6 +104,10 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		if d.skipped[a.ID] {
 			continue
 		}
+		if req := d.requests[a.ID]; req != nil {
+			out = append(out, pending{checkRunID: id, req: req})
+			continue
+		}
 		data, err := d.GitHub.ArtifactFile(a.ID, delivery.RequestFile)
 		if github.NotFound(err) {
 			// Listed, but not downloadable yet: the next poll gets it.
@@ -128,6 +132,7 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 			d.skipped[a.ID] = true
 			continue
 		}
+		d.requests[a.ID] = req
 		out = append(out, pending{checkRunID: id, req: req})
 	}
 	return out, nil

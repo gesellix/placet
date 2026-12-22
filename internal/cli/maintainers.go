@@ -305,19 +305,19 @@ var errNotMaintainer = errors.New("your key is not in the maintainers list")
 // signerFor finds the maintainer running the command, by their age key,
 // and checks that their identity and their entry carry the same signing
 // key.
-func signerFor(l *maintainers.List, id *identity.Identity) (vault.Signer, error) {
+func signerFor(l *maintainers.List, id *identity.Identity) (signing.Signer, error) {
 	m, ok := l.FindByRecipient(id.Age.Recipient())
 	if !ok {
-		return vault.Signer{}, errNotMaintainer
+		return signing.Signer{}, errNotMaintainer
 	}
 	fix := fmt.Sprintf("placet maintainers add --replace %s $(placet recipient)", m.Login)
 	if id.Signing == nil {
-		return vault.Signer{}, fmt.Errorf("your identity has no signing key: run placet keygen --upgrade, then %s", fix)
+		return signing.Signer{}, fmt.Errorf("your identity has no signing key: run placet keygen --upgrade, then %s", fix)
 	}
 	if m.Signing == nil || !m.Signing.Equal(id.Signing.Public()) {
-		return vault.Signer{}, fmt.Errorf("your entry in the maintainers list does not have your signing key: run %s", fix)
+		return signing.Signer{}, fmt.Errorf("your entry in the maintainers list does not have your signing key: run %s", fix)
 	}
-	return vault.Signer{Login: m.Login, Key: id.Signing}, nil
+	return signing.Signer{Login: m.Login, Key: id.Signing}, nil
 }
 
 // vouch asks the maintainer to vouch for unsigned secrets before they are
