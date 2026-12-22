@@ -210,7 +210,7 @@ secrets:     android-keystore android-keystore-password
 | `workflow` | Path of the workflow file in the repository. |
 | `job` | The job's name as GitHub shows it: its ID or its `name:`, with matrix values in parentheses. A job of a workflow that this one calls (`uses: ./.github/workflows/build.yml`) is named `<caller> / <called>`, such as `android / build-apk`; `workflow` stays the calling file, and `environment` is the one of the called job. `*` matches any text and `?` one character, so `sign (*)` covers every matrix leg. deliver looks the name up through the job's OIDC token, so a job cannot claim another job's name. |
 | `environment` | The GitHub Environment the job runs in. Required. |
-| `ref` | One or more ref patterns, such as `refs/tags/v*` or `refs/heads/main`. |
+| `ref` | One or more ref patterns, such as `refs/tags/v*` or `refs/heads/main`. Unlike in `job`, `*` and `?` do not match a `/`: `refs/heads/*` covers `main` but not `release/1.0`, which needs `refs/heads/release/*`. |
 | `secrets` | The secrets this job may receive. |
 | `protected-ref` | `true` (the default) requires the ref to be protected by a branch or tag ruleset; `false` allows unprotected refs. See [issue #10](https://github.com/gesellix/placet/issues/10). |
 
@@ -552,7 +552,8 @@ verify` use the same to find your local vaults file; `PLACET_VAULTS` names
 that file directly.
 
 placet exits with 0 on success, 2 for a mistake on the command line
-(unknown command or flag, wrong number of arguments), 130 when stopped
+(unknown command or flag, wrong number of arguments, flags that exclude
+each other or have no effect, an empty or zero value), 130 when stopped
 with Ctrl-C, and 1 for every other failure. In GitHub Actions a failure is
 also reported as an error annotation, so the run's summary shows the
 reason. After a delivery, the receiving job's step summary records who

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -108,6 +109,19 @@ func newRecipientCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// checkIdentity reports a missing identity file, for commands that ask for
+// something else before the passphrase.
+func (e *Env) checkIdentity() error {
+	paths, err := e.identityPaths()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(paths.Identity); err != nil {
+		return fmt.Errorf("open the identity (create one with placet keygen): %w", err)
+	}
+	return nil
 }
 
 // passphraseAttempts is how often loadIdentity asks for the passphrase.

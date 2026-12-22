@@ -255,15 +255,28 @@ the message then says `retrying in <time>`). If the timeout passes during an out
 with `(last error: ...)`. Other errors, such as a missing permission, end
 the command at once.
 
-### deliver: `GitHub authentication (run gh auth login): ...`
+### deliver: `GitHub authentication (run gh auth login, or set GH_TOKEN): ...`
 
-Placet uses your `gh` login (or `GITHUB_TOKEN`) for the API. Log in with
-`gh auth login`.
+Placet uses your `gh` login for github.com, or the token in `GH_TOKEN` or
+`GITHUB_TOKEN`, for the API. Log in with `gh auth login`. Other hosts
+(`GH_HOST`, GitHub Enterprise Server) are not supported.
 
 ### deliver or maintainers check: `remote url "<url>" is not on github.com (pass --repo owner/name)`
 
 The repository is taken from the `origin` remote of the checkout. Pass
 `--repo owner/name` when there is no such remote or it points elsewhere.
+A user name or token in the URL is left out of the message.
+
+### deliver: `you declined job "<name>" of run <id>, nothing was delivered. ...`
+
+The job does not learn that you declined: it waits until its timeout. Run
+`placet deliver --run <id>` to serve it after all, or cancel the run.
+
+### init: `<dir> is a subdirectory of the checkout <root>: ...` or `placet is set up in <dir> already ...`
+
+init usually belongs in the root of the checkout. Pass `--dir` with the
+directory you mean; for one other than the root, set the receive action's
+`config-dir` input too.
 
 ### deliver: `secret "<name>" is in more than one vault: ...` or `is in no vault`
 

@@ -25,7 +25,7 @@ func NewClientWithToken(token string) (*Client, error) {
 	if token == "" {
 		return nil, errors.New("no GitHub token (is GITHUB_TOKEN passed to the step?)")
 	}
-	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: "github.com", Timeout: apiTimeout})
+	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: host, Timeout: apiTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func NewClientWithToken(token string) (*Client, error) {
 // NewClientWithTransport is NewClientWithToken over the given transport,
 // for tests of code that uses a Client.
 func NewClientWithTransport(token string, rt http.RoundTripper) (*Client, error) {
-	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: "github.com", Timeout: apiTimeout, Transport: rt})
+	rest, err := api.NewRESTClient(api.ClientOptions{AuthToken: token, Host: host, Timeout: apiTimeout, Transport: rt})
 	if err != nil {
 		return nil, err
 	}

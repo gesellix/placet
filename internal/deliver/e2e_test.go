@@ -1331,6 +1331,17 @@ func TestDeliverReplacesStaleRef(t *testing.T) {
 	}
 }
 
+func TestDeclinedJobIsNamed(t *testing.T) {
+	s := newSetup(t)
+	s.prepare(t, "keystore")
+	deps := s.deps(t)
+	deps.Confirm = func(string) (bool, error) { return false, nil }
+	err := deliver.Deliver(context.Background(), deps, opts)
+	if err == nil || !strings.Contains(err.Error(), "you declined job \"sign\" of run 100, nothing was delivered. It still waits") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestDeliverKeepsStaleRefWhenDeclined(t *testing.T) {
 	s := newSetup(t)
 	stale, _ := s.gh.CreateBlob([]byte("left over"))

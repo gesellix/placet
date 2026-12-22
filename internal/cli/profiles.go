@@ -30,10 +30,10 @@ protected-ref: true
 `
 
 func newProfilesCommand(env *Env) *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := group(&cobra.Command{
 		Use:   "profiles",
 		Short: "Check the delivery profiles in " + ConfigDir + "/delivery",
-	}
+	})
 	cmd.AddCommand(newProfilesCheckCommand(env))
 	return cmd
 }
@@ -46,8 +46,9 @@ func newProfilesCheckCommand(env *Env) *cobra.Command {
 		Long: `Check ` + ConfigDir + `/delivery before a release needs it: that it parses,
 that each profile's workflow file exists on the default branch, that a job
 there fits the job pattern and uses the profile's environment, that the
-environment exists in the repository settings, and that each secret is in
-the repository vault or one of your local vaults. Nothing is decrypted.
+environment exists in the repository settings, that no job fits two
+profiles, and that each secret is in exactly one of the repository vault and
+your local vaults. Nothing is decrypted.
 
 A job that calls a workflow of this repository (uses: ./.github/workflows/...)
 is checked with the jobs of that workflow, which GitHub names
@@ -85,7 +86,7 @@ alone; those are reported as warnings.`,
 			if err != nil {
 				return err
 			}
-			c := &profileChecker{out: cmd.OutOrStdout(), gh: gh, repo: r, vault: vaultNames, local: local, workflows: map[string]*workflowFile{}}
+			c := &profileChecker{out: cmd.OutOrStdout(), gh: gh, repo: r, set: set, vault: vaultNames, local: local, workflows: map[string]*workflowFile{}}
 			for _, prof := range set.Profiles() {
 				c.check(prof)
 			}
@@ -108,6 +109,7 @@ type profileChecker struct {
 	out              io.Writer
 	gh               GitHub
 	repo             github.Repo
+	set              *profiles.Set
 	vault            []string
 	local            *localvault.Set
 	workflows        map[string]*workflowFile // nil: missing or unreadable
@@ -144,10 +146,17 @@ func (c *profileChecker) check(p *profiles.Profile) {
 	}
 	for _, s := range p.Secrets {
 		inRepo := slices.Contains(c.vault, s)
-		inLocal := len(c.local.Find(s)) > 0
+		local := c.local.Find(s)
+		inLocal := len(local) > 0
 		switch {
 		case inRepo && inLocal:
 			c.fail("secret %s is in the repository vault and a local vault; deliver refuses that", s)
+		case len(local) > 1:
+			var names []string
+			for _, e := range local {
+				names = append(names, e.Vault.Name)
+			}
+			c.fail("secret %s is in several of your local vaults (%s); deliver refuses that", s, strings.Join(names, ", "))
 		case inRepo:
 			c.ok("secret %s is in the repository vault", s)
 		case inLocal:
@@ -267,24 +276,43 @@ func (c *profileChecker) candidates(wf *workflowFile) (jobs []jobCandidate, remo
 func (c *profileChecker) checkJob(wf *workflowFile, p *profiles.Profile) {
 	jobs, remote := c.candidates(wf)
 	var uncertain []string
+	var fitting []jobCandidate
+	served := false // a fitting job has the profile's environment, or may have
 	for _, job := range jobs {
-		if job.shown == "" {
+		switch {
+		case job.shown == "":
 			uncertain = append(uncertain, job.id)
-			continue
+		case p.MatchesJob(job.shown):
+			fitting = append(fitting, job)
+			served = served || job.env == p.Environment || strings.Contains(job.env, "${{")
 		}
-		if !p.MatchesJob(job.shown) {
-			continue
-		}
+	}
+	// A pattern may fit jobs that never ask for secrets, so a job with
+	// another environment is a problem only when no other job fits.
+	mismatch := c.fail
+	if served {
+		mismatch = c.warn
+	}
+	for _, job := range fitting {
 		switch {
 		case job.env == p.Environment:
 			c.ok("job %q uses environment %s", job.shown, job.env)
 		case strings.Contains(job.env, "${{"):
 			c.warn("job %q chooses its environment by an expression (%s); it must be %s", job.shown, job.env, p.Environment)
 		case job.env == "":
-			c.fail("job %q has no environment; the profile needs %s", job.shown, p.Environment)
+			mismatch("job %q has no environment; the profile needs %s", job.shown, p.Environment)
 		default:
-			c.fail("job %q uses environment %s, the profile names %s", job.shown, job.env, p.Environment)
+			mismatch("job %q uses environment %s, the profile names %s", job.shown, job.env, p.Environment)
 		}
+		if all := c.set.Match(p.Workflow, job.shown); len(all) > 1 {
+			var names []string
+			for _, o := range all {
+				names = append(names, "["+o.Name+"]")
+			}
+			c.fail("job %q fits several profiles (%s); deliver refuses that", job.shown, strings.Join(names, ", "))
+		}
+	}
+	if len(fitting) > 0 {
 		return
 	}
 	switch {

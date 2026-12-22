@@ -23,10 +23,10 @@ import (
 const maxSecretSize = secret.MaxValueSize
 
 func newVaultCommand(env *Env) *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := group(&cobra.Command{
 		Use:   "vault",
 		Short: "Manage the repository vault of encrypted secrets (and show local vaults)",
-	}
+	})
 	list, add, verify := newVaultListCommand(env), newVaultAddCommand(env), newVaultVerifyCommand(env)
 	rekey := newVaultRekeyCommand(env)
 	// --repo where entries are signed for or checked against the
@@ -144,6 +144,12 @@ exists in both.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if err := checkFlags(cmd, "file", "from", "repo"); err != nil {
+				return err
+			}
+			if from != "" && file != "" {
+				return usagef("--from and --file exclude each other")
+			}
 			p, err := findProject(cmd, env)
 			if err != nil {
 				return err
@@ -163,11 +169,12 @@ exists in both.`,
 			if exists && !replace {
 				return fmt.Errorf("secret %q exists already (pass --replace to overwrite it)", name)
 			}
+			// Before the value is typed or read, not after.
+			if err := env.checkIdentity(); err != nil {
+				return err
+			}
 			var value []byte
 			if from != "" {
-				if file != "" {
-					return errors.New("--from and --file exclude each other")
-				}
 				value, err = readFromLocalVault(cmd, env, p, from, name)
 			} else {
 				value, err = readSecretValue(env, file)

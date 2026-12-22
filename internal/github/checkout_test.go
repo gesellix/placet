@@ -3,6 +3,7 @@ package github
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,6 +76,37 @@ func TestRepoFromCheckoutRemotes(t *testing.T) {
 	write(t, filepath.Join(dir, ".git", "config"), "[remote \"a\"]\n\turl = https://github.com/a/p\n[remote \"b\"]\n\turl = https://github.com/b/p\n")
 	if _, err := RepoFromCheckout(dir); err == nil {
 		t.Fatal("picked one of two remotes without origin")
+	}
+}
+
+// A token in a remote URL must not reach the terminal or a log.
+func TestRepoFromURLHidesCredentials(t *testing.T) {
+	for _, in := range []string{
+		"https://user:hunter2@gitlab.com/o/r.git",
+		"https://hunter2@github.com/o",
+		"https://hunter2@github.com:port/o/r",
+		"https://user:hunter2/x@gitlab.com/o/r",
+		"user:hunter2@gitlab.com:o/r",
+		"hunter2@example.com",
+	} {
+		_, err := repoFromURL(in)
+		if err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("got %v", err)
+		}
+	}
+}
+
+func TestParseRepo(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example.com")
+	for _, in := range []string{"o/r", "github.com/o/r", "https://github.com/o/r"} {
+		if r, err := ParseRepo(in); err != nil || r.String() != "o/r" {
+			t.Errorf("%s: %v %v", in, r, err)
+		}
+	}
+	for _, in := range []string{"r", "ghe.example.com/o/r", "https://ghe.example.com/o/r"} {
+		if r, err := ParseRepo(in); err == nil {
+			t.Errorf("%s: accepted as %s", in, r)
+		}
 	}
 }
 

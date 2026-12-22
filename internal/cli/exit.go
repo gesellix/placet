@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -24,6 +26,58 @@ const (
 type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
+
+// usagef is a usageError with a formatted message.
+func usagef(format string, args ...any) error { return usageError{fmt.Errorf(format, args...)} }
+
+// group makes cmd a command that only holds others: alone it shows its
+// help, and a mistyped subcommand is an error (cobra would show the help
+// and exit with 0).
+func group(cmd *cobra.Command) *cobra.Command {
+	cmd.Args = func(c *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return nil
+		}
+		msg := fmt.Sprintf("unknown command %q for %q", args[0], c.CommandPath())
+		if c.SuggestionsMinimumDistance <= 0 {
+			c.SuggestionsMinimumDistance = 2
+		}
+		if similar := c.SuggestionsFor(args[0]); len(similar) > 0 {
+			msg += fmt.Sprintf(" (did you mean %s?)", strings.Join(similar, ", "))
+		}
+		return usagef("%s", msg)
+	}
+	cmd.RunE = func(c *cobra.Command, _ []string) error { return c.Help() }
+	return cmd
+}
+
+// checkFlags refuses flags given with an empty text or with a number or
+// duration that is not positive: an unset variable in a script must not
+// silently select the default.
+func checkFlags(cmd *cobra.Command, names ...string) error {
+	for _, name := range names {
+		f := cmd.Flags().Lookup(name)
+		if f == nil || !f.Changed {
+			continue
+		}
+		v := f.Value.String()
+		switch f.Value.Type() {
+		case "string":
+			if v == "" {
+				return usagef("--%s is empty", name)
+			}
+		case "duration":
+			if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+				return usagef("--%s must be longer than 0s", name)
+			}
+		case "int64":
+			if n, err := strconv.ParseInt(v, 10, 64); err != nil || n <= 0 {
+				return usagef("--%s must be a positive number", name)
+			}
+		}
+	}
+	return nil
+}
 
 // Execute runs the command line in args (without the program name) and
 // returns the exit code. Errors go to env.Stderr; when running in GitHub

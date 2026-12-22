@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/profiles"
 )
 
@@ -145,5 +146,55 @@ jobs:
 	out = alice.mustRun("", "profiles", "check", "--repo", "o/r")
 	if !strings.Contains(out, `warning  no job name fits "sign / build" for sure; jobs sign call workflows of other repositories`) {
 		t.Errorf("%s", out)
+	}
+}
+
+func TestProfilesCheckOverlapsAndSeveralJobs(t *testing.T) {
+	alice := newDeliverUser(t)
+	vaults := filepath.Join(t.TempDir(), "vaults")
+	t.Setenv(localvault.EnvPath, vaults)
+	if err := os.WriteFile(vaults, []byte("format: 1\n[vault one]\ntype: command\nsecret twice: pass a\n[vault two]\ntype: command\nsecret twice: pass b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alice.gh.files = map[string]string{".github/workflows/release.yml": `on: push
+jobs:
+  sign-a:
+    environment: release
+  sign-b:
+    environment: staging
+  sign-c:
+    runs-on: x
+`}
+	alice.gh.envs = map[string]bool{"release": true}
+	const section = "workflow: .github/workflows/release.yml\nenvironment: release\nref: refs/tags/v*\n"
+	check := func(profiles string) (string, error) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(alice.repo, ConfigDir, "delivery"), []byte("format: 1\n\n"+profiles), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return alice.run("", "profiles", "check", "--repo", "o/r")
+	}
+
+	out, err := check("[all]\n" + section + "job: sign-*\nsecrets: t\n")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{`ok       job "sign-a"`, `warning  job "sign-b" uses environment staging`, `warning  job "sign-c" has no environment`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+
+	out, err = check("[all]\n" + section + "job: sign-*\nsecrets: t\n\n[one]\n" + section + "job: sign-a\nsecrets: twice\n")
+	if err == nil {
+		t.Fatalf("no problem found:\n%s", out)
+	}
+	for _, want := range []string{
+		`error    job "sign-a" fits several profiles ([all], [one])`,
+		"error    secret twice is in several of your local vaults (one, two)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
 	}
 }

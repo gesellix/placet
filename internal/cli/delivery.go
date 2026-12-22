@@ -27,6 +27,22 @@ import (
 
 func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "delivery") }
 
+func checkDeliverFlags(cmd *cobra.Command) error {
+	if err := checkFlags(cmd, "run", "tag", "repo", "timeout", "interval", "follow-timeout", "keep-unlocked"); err != nil {
+		return err
+	}
+	given := cmd.Flags().Changed
+	if given("tag") && given("run") {
+		return usagef("--tag and --run exclude each other")
+	}
+	for _, name := range []string{"follow-timeout", "keep-unlocked"} {
+		if given(name) && !given("tag") {
+			return usagef("--%s works only with --tag", name)
+		}
+	}
+	return nil
+}
+
 func newDeliverCommand(env *Env) *cobra.Command {
 	var (
 		runID         int64
@@ -76,12 +92,12 @@ allows it (macOS, Windows, Linux with logind or elogind); a closed laptop
 lid may still put it to sleep.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkDeliverFlags(cmd); err != nil {
+				return err
+			}
 			p, err := findProject(cmd, env)
 			if err != nil {
 				return err
-			}
-			if tag != "" && runID != 0 {
-				return errors.New("--tag and --run exclude each other")
 			}
 			set, err := profiles.Load(p.deliveryPath())
 			if errors.Is(err, os.ErrNotExist) {
@@ -289,7 +305,7 @@ func (e *Env) setOutputs(cmd *cobra.Command, kv ...string) error {
 }
 
 func newReceiveCommand(env *Env) *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := group(&cobra.Command{
 		Use:   "receive",
 		Short: "Runner side: receive secrets in a GitHub Actions job (used by the receive action)",
 		Long: `The runner side of a delivery, normally run through the receive composite
@@ -303,7 +319,7 @@ between these steps:
 
 The job needs "permissions: contents: read, id-token: write" and an
 environment, and GITHUB_TOKEN in the step's environment.`,
-	}
+	})
 
 	prepare := &cobra.Command{
 		Use:   "prepare <secret>...",
@@ -333,6 +349,9 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 		Short: "Wait for the payload, write the secrets and the acknowledgement",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkFlags(cmd, "timeout", "interval"); err != nil {
+				return err
+			}
 			res, err := runner.Wait(cmd.Context(), env.runnerEnv(cmd), runner.WaitOptions{
 				Dir: dir, Timeout: timeout, Interval: interval, ConfigDir: configDir,
 			})

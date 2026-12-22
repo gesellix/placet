@@ -317,6 +317,44 @@ func TestCommandsOutsideAProject(t *testing.T) {
 	if _, err := u.run("", "vault", "list"); err == nil || !strings.Contains(err.Error(), "placet init") {
 		t.Fatalf("got %v", err)
 	}
+	// A wrong --dir must not look like an empty vault.
+	for _, c := range []string{"list", "verify"} {
+		if out, err := u.run("", "vault", c, "--dir", t.TempDir()); err == nil || !strings.Contains(err.Error(), "correct --dir") {
+			t.Errorf("%s: %v %s", c, err, out)
+		}
+	}
+}
+
+func TestInitInASubdirectory(t *testing.T) {
+	root := t.TempDir()
+	alice := newUser(t, "alice", root)
+	alice.answer(pass, pass)
+	alice.mustRun("", "keygen")
+	sub := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alice.repo = sub
+	if _, err := alice.run("", "init"); err == nil || !strings.Contains(err.Error(), "pass --dir "+root) {
+		t.Fatalf("got %v", err)
+	}
+	alice.mustRun("", "init", "--dir", root)
+	if _, err := alice.run("", "init"); err == nil || !strings.Contains(err.Error(), "set up in "+root+" already") {
+		t.Fatalf("got %v", err)
+	}
+	alice.mustRun("", "init", "--dir", sub)
+}
+
+// A missing identity is reported before the secret is typed.
+func TestVaultAddChecksTheIdentityFirst(t *testing.T) {
+	alice, _, _ := twoMaintainers(t)
+	if err := os.Rename(alice.paths.Identity, alice.paths.Identity+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := alice.run("", "vault", "add", "x", "--file", missing); err == nil || !strings.Contains(err.Error(), "placet keygen") {
+		t.Fatalf("got %v", err)
+	}
 }
 
 // writeV1Project writes what an earlier placet left behind: a format 1

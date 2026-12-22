@@ -134,17 +134,20 @@ func readRemotes(path string) (map[string]string, error) {
 // repoFromURL accepts https, ssh and git URLs and the scp-like
 // "git@github.com:owner/name.git" form, for github.com only.
 func repoFromURL(raw string) (Repo, error) {
+	shown := withoutUserinfo(raw)
 	var host, p string
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
 		if err != nil {
-			return Repo{}, fmt.Errorf("remote url %q: %w", raw, err)
+			// Without err: its text repeats parts of the URL, which may be
+			// a password.
+			return Repo{}, fmt.Errorf("remote url %q does not parse", shown)
 		}
 		host, p = u.Hostname(), u.Path
 	} else {
 		h, rest, ok := strings.Cut(raw, ":")
 		if !ok {
-			return Repo{}, fmt.Errorf("remote url %q is not a GitHub URL", raw)
+			return Repo{}, fmt.Errorf("remote url %q is not a GitHub URL", shown)
 		}
 		if i := strings.LastIndex(h, "@"); i >= 0 {
 			h = h[i+1:]
@@ -154,12 +157,30 @@ func repoFromURL(raw string) (Repo, error) {
 	switch strings.ToLower(host) {
 	case "github.com", "www.github.com", "ssh.github.com":
 	default:
-		return Repo{}, fmt.Errorf("remote url %q is not on github.com (pass --repo owner/name)", raw)
+		return Repo{}, fmt.Errorf("remote url %q is not on github.com (pass --repo owner/name)", shown)
 	}
 	p = strings.TrimSuffix(strings.Trim(p, "/"), ".git")
 	owner, name, ok := strings.Cut(p, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return Repo{}, fmt.Errorf("remote url %q has no owner/name path", raw)
+		return Repo{}, fmt.Errorf("remote url %q has no owner/name path", shown)
 	}
 	return Repo{Owner: owner, Name: name}, nil
+}
+
+// withoutUserinfo cuts what stands before the host in a remote URL, for
+// messages: it may be a token (https://<token>@github.com/...).
+func withoutUserinfo(raw string) string {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		scheme, rest = "", raw
+	}
+	// Up to the last "@", also beyond a "/": better to cut too much of a
+	// malformed URL than to show a part of a password.
+	if i := strings.LastIndex(rest, "@"); i >= 0 {
+		rest = rest[i+1:]
+	}
+	if !ok {
+		return rest
+	}
+	return scheme + "://" + rest
 }
