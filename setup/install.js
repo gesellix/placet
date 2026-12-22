@@ -43,7 +43,7 @@ async function install({ env, fetch, platform, arch, releasesText, log }) {
 // as the workflow command format requires.
 function errorAnnotation(err) {
   const msg = String(err && err.message !== undefined ? err.message : err);
-  return `::error::${msg.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`;
+  return `::error::placet setup: ${msg.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`;
 }
 
 module.exports = { install, errorAnnotation };

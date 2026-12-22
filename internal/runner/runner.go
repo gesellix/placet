@@ -173,6 +173,9 @@ func Prepare(ctx context.Context, env *Env, secrets []string) (res *PrepareResul
 	if err != nil {
 		return nil, err
 	}
+	if err := needsEnvironment(token); err != nil {
+		return nil, err
+	}
 
 	req := delivery.Request{
 		Format:    delivery.RequestFormat,
@@ -198,6 +201,20 @@ func Prepare(ctx context.Context, env *Env, secrets []string) (res *PrepareResul
 	return &PrepareResult{Dir: dir, RequestDir: reqDir, Artifact: delivery.RequestArtifact(checkRunID)}, nil
 }
 
+// needsEnvironment refuses a job without an Environment. Every delivery
+// profile names one, so deliver would refuse the request, and the job would
+// wait until its timeout.
+func needsEnvironment(token string) error {
+	claims, err := oidc.ReadUnverified(token)
+	if err != nil {
+		return err
+	}
+	if claims.Environment == "" {
+		return errors.New("the job has no environment, which every delivery profile requires: add \"environment: <name>\" to the job, with the name from .placet/delivery")
+	}
+	return nil
+}
+
 // ownCheckRunID reads the job's check run ID from its own token, which came
 // straight from the Actions runtime.
 func ownCheckRunID(token string) (string, error) {
@@ -215,42 +232,63 @@ func ownCheckRunID(token string) (string, error) {
 }
 
 // requestIDToken asks the Actions runtime for an OIDC token with the given
-// audience. The job needs "id-token: write".
+// audience. The job needs "id-token: write". Server errors and network
+// failures are tried again a few times.
 func requestIDToken(ctx context.Context, env *Env, audience string) (string, error) {
+	delay := time.Second
+	for attempt := 0; ; attempt++ {
+		token, again, err := requestIDTokenOnce(ctx, env, audience)
+		if err == nil || !again || attempt == tokenRetries {
+			return token, err
+		}
+		env.logf("::warning::%v, trying again", err)
+		if err := env.sleep(ctx, delay); err != nil {
+			return "", err
+		}
+		delay *= 2
+	}
+}
+
+// tokenRetries is how often a failed token request is repeated.
+const tokenRetries = 3
+
+// requestIDTokenOnce also reports whether another attempt may help.
+func requestIDTokenOnce(ctx context.Context, env *Env, audience string) (token string, again bool, err error) {
 	reqURL, reqToken := env.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL"), env.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
 	if reqURL == "" || reqToken == "" {
-		return "", errors.New("no OIDC token available: the job needs \"permissions: id-token: write\"")
+		return "", false, errors.New("no OIDC token available: the job needs \"permissions: id-token: write\"")
 	}
 	u, err := url.Parse(reqURL)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	q := u.Query()
 	q.Set("audience", audience)
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	req.Header.Set("Authorization", "bearer "+reqToken)
 	resp, err := env.HTTP.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("request the OIDC token: %w", err)
+		return "", ctx.Err() == nil, fmt.Errorf("request the OIDC token: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("request the OIDC token: %s", resp.Status)
+		again = resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		return "", again, fmt.Errorf("request the OIDC token: %s", resp.Status)
 	}
 	var r struct {
 		Value string `json:"value"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
-		return "", fmt.Errorf("read the OIDC token: %w", err)
+		return "", false, fmt.Errorf("read the OIDC token: %w", err)
 	}
 	if r.Value == "" {
-		return "", errors.New("the OIDC token response is empty")
+		return "", false, errors.New("the OIDC token response is empty")
 	}
-	return r.Value, nil
+	return r.Value, false, nil
 }
 
 // WaitResult tells the composite action where the secrets are and what to
@@ -557,6 +595,10 @@ func checkWorkDir(dir string) error {
 func Cleanup(env *Env, dir string) error {
 	if dir == "" {
 		env.logf("Nothing to clean up.")
+		if left := workDirs(env); len(left) > 0 {
+			env.logf("::warning::cleanup got no directory, but there are work directories of placet receive on this runner: %s. "+
+				"If this job received secrets, pass cleanup the \"dir\" output of its receive step (check the step's id).", strings.Join(left, ", "))
+		}
 		return nil
 	}
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
@@ -573,10 +615,31 @@ func Cleanup(env *Env, dir string) error {
 	return nil
 }
 
+// workDirs finds the work directories on this runner.
+func workDirs(env *Env) []string {
+	bases := []string{env.ShmDir, env.Getenv("RUNNER_TEMP")}
+	if env.ShmDir == "" {
+		bases[0] = "/dev/shm"
+	}
+	var found []string
+	for _, base := range bases {
+		if base == "" {
+			continue
+		}
+		dirs, _ := filepath.Glob(filepath.Join(base, dirPrefix+"*"))
+		for _, d := range dirs {
+			if checkWorkDir(d) == nil {
+				found = append(found, d)
+			}
+		}
+	}
+	return found
+}
+
 // SecretNamesValid checks names before anything is requested.
 func SecretNamesValid(names []string) error {
 	if len(names) == 0 {
-		return errors.New("name at least one secret")
+		return errors.New("no secrets requested: set the \"secrets\" input of the receive action to their names")
 	}
 	for _, n := range names {
 		if err := secret.ValidateName(n); err != nil {
