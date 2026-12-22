@@ -43,6 +43,8 @@ describes how a distributed team can trust it.
 - [Security model](docs/security.md): what placet protects, what it relies
   on, known limitations.
 - [Troubleshooting](docs/troubleshooting.md): messages and what to do.
+- [Changelog](CHANGELOG.md): what changes per version, and what to do when
+  you update.
 
 ## Quick start
 
