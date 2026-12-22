@@ -4,7 +4,9 @@ What changes for users, per version. **Action needed** marks what you have
 to do when you update. The [releases](https://github.com/gesellix/placet/releases)
 list every pull request.
 
-## Unreleased
+## v0.7.1 (2026-12-22)
+
+No file format or protocol change; updating the pinned actions is optional.
 
 - `deliver --tag` no longer approves the Environment of a re-run without
   asking when the re-run starts at the moment deliver looks for pending
