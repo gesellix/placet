@@ -25,9 +25,10 @@ type followed struct {
 	// error, before anything was published, it is served again. Guarded by
 	// follower.mu.
 	started map[string]bool
-	// refused holds the environments (approvalKey) whose approval was
-	// declined or failed for good; they are not tried again every round.
-	refused map[string]bool
+	// asked holds the environments (approvalKey) that are being approved
+	// or whose approval was declined or failed for good; they are not tried
+	// again every round. Guarded by follower.mu.
+	asked map[string]bool
 	// rounds counts how often the run was served.
 	rounds int
 }
@@ -43,7 +44,7 @@ type follower struct {
 	tag, sha  string
 	workflows map[string]bool
 
-	mu   sync.Mutex // guards runs
+	mu   sync.Mutex // guards runs, said and the maps in them
 	runs map[int64]*followed
 
 	wg        sync.WaitGroup
@@ -85,10 +86,10 @@ func (d *deliverer) follow(ctx context.Context) error {
 	}
 	f.cover(allowed)
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(errFollowEnded)
 	err = f.loop(ctx)
-	cancel()
+	cancel(errFollowEnded)
 	f.wg.Wait()
 	f.resMu.Lock()
 	defer f.resMu.Unlock()
@@ -101,6 +102,10 @@ func (d *deliverer) follow(ctx context.Context) error {
 	}
 	return errors.Join(append([]error{err}, f.errs...)...)
 }
+
+// errFollowEnded is why deliveries still in progress stop when following
+// ends by itself, not by Ctrl-C.
+var errFollowEnded = errors.New("deliver stopped following the tag")
 
 // cover sets what the approval at the start covers: the allowed profiles
 // and their environments, for runs of this commit in the attempt seen first.
@@ -193,7 +198,7 @@ func (f *follower) track(r github.Run) *followed {
 	fr := f.runs[r.ID]
 	switch {
 	case fr == nil:
-		fr = &followed{firstAttempt: r.Attempt, started: map[string]bool{}, refused: map[string]bool{}}
+		fr = &followed{firstAttempt: r.Attempt, started: map[string]bool{}, asked: map[string]bool{}}
 		f.runs[r.ID] = fr
 		f.d.logf("\nFollowing run %d (attempt %d): %s, %s on %s by %s\n  %s", r.ID, r.Attempt, r.Workflow(), r.Event, r.HeadBranch, r.Actor.Login, r.HTMLURL)
 	case r.Attempt != fr.run.Attempt:
@@ -219,9 +224,9 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 		f.tryAgain(fmt.Sprintf("requests/%d", run.ID), fmt.Errorf("run %d: %w", run.ID, err))
 		return
 	}
-	delete(f.said, fmt.Sprintf("requests/%d", run.ID))
+	f.worked(fmt.Sprintf("requests/%d", run.ID))
 	for _, req := range requests {
-		if !f.takeUp(fr, req.checkRunID) {
+		if !f.mark(fr.started, req.checkRunID) {
 			continue
 		}
 		d.takenUp[req.checkRunID] = true
@@ -239,12 +244,12 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 				err = fmt.Errorf("run %d, check run %s: %w", run.ID, req.checkRunID, err)
 				d.logf("%v (nothing was published, trying again)", err)
 				f.retrying[req.checkRunID] = err
-				f.release(fr, req.checkRunID)
+				f.unmark(fr.started, req.checkRunID)
 				return
 			}
 			delete(f.retrying, req.checkRunID)
 			if err != nil {
-				err = fmt.Errorf("run %d, check run %s: %w", run.ID, req.checkRunID, stopped(err, "the payload ref was removed"))
+				err = fmt.Errorf("run %d, check run %s: %w", run.ID, req.checkRunID, jobStopped(ctx, err))
 				d.logf("%v", err)
 				f.errs = append(f.errs, err)
 				return
@@ -254,31 +259,48 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 	}
 }
 
-// takeUp marks a job as served; false if it was already.
-func (f *follower) takeUp(fr *followed, checkRunID string) bool {
+// jobStopped is stopped for one job of a followed tag.
+func jobStopped(ctx context.Context, err error) error {
+	if errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), errFollowEnded) {
+		return fmt.Errorf("%w before this job was done, the payload ref was removed", errFollowEnded)
+	}
+	return stopped(err, "the payload ref was removed")
+}
+
+// mark takes something up; false if it was taken up already.
+func (f *follower) mark(taken map[string]bool, key string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if fr.started[checkRunID] {
+	if taken[key] {
 		return false
 	}
-	fr.started[checkRunID] = true
+	taken[key] = true
 	return true
 }
 
-// release lets a job be taken up again.
-func (f *follower) release(fr *followed, checkRunID string) {
+// unmark lets it be taken up again.
+func (f *follower) unmark(taken map[string]bool, key string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(fr.started, checkRunID)
+	delete(taken, key)
 }
 
 // tryAgain reports an error that is left to the next round, once while it
 // lasts.
 func (f *follower) tryAgain(topic string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if msg := err.Error(); msg != f.said[topic] {
 		f.d.logf("%v (trying again)", err)
 		f.said[topic] = msg
 	}
+}
+
+// worked ends a topic of tryAgain.
+func (f *follower) worked(topic string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.said, topic)
 }
 
 // approve approves the environments the run waits for. A temporary error is
@@ -297,39 +319,58 @@ func (f *follower) approve(ctx context.Context, fr *followed, run *github.Run) {
 	}
 	for _, p := range pending {
 		key := approvalKey(run, p.EnvironmentName)
-		if fr.refused[key] {
+		if !f.mark(fr.asked, key) {
 			continue
 		}
-		err := d.approveEnvironment(run, p)
-		if ctx.Err() != nil {
-			return
-		}
-		if err == nil {
-			delete(f.said, topic)
+		if p.CanApprove && !d.approvedEnv(run, p.EnvironmentName) {
+			// May ask: the loop goes on meanwhile.
+			f.wg.Add(1)
+			go func() {
+				defer f.wg.Done()
+				f.approveOne(ctx, fr, run, p, topic)
+			}()
 			continue
 		}
-		err = fmt.Errorf("run %d: %w", run.ID, err)
-		if _, transient := github.Transient(err); transient {
-			f.tryAgain(topic, err)
-			continue
-		}
-		fr.refused[key] = true
-		d.logf("%v\n  Not asking again; to approve it anyway: %s", err, run.HTMLURL)
-		f.resMu.Lock()
-		f.errs = append(f.errs, err)
-		f.resMu.Unlock()
+		f.approveOne(ctx, fr, run, p, topic)
 	}
 }
 
+func (f *follower) approveOne(ctx context.Context, fr *followed, run *github.Run, p github.PendingDeployment, topic string) {
+	key := approvalKey(run, p.EnvironmentName)
+	err := f.d.approveEnvironment(ctx, run, p)
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil {
+		// Another reviewer's turn, or approved: look again next round.
+		f.unmark(fr.asked, key)
+		f.worked(topic)
+		return
+	}
+	err = fmt.Errorf("run %d: %w", run.ID, err)
+	if _, transient := github.Transient(err); transient {
+		f.unmark(fr.asked, key)
+		f.tryAgain(topic, err)
+		return
+	}
+	f.d.logf("%v\n  Not asking again; to approve it anyway: %s", err, run.HTMLURL)
+	f.resMu.Lock()
+	defer f.resMu.Unlock()
+	f.errs = append(f.errs, err)
+}
+
 // forgetWhenDue wipes the kept passphrases once they have been kept for
-// KeepUnlocked. A job that is just reading its secrets finishes first.
+// KeepUnlocked. While a job is reading its secrets, that is left to the next
+// round; an open question does not delay it.
 func (f *follower) forgetWhenDue() {
 	d := f.d
 	if d.opts.KeepUnlocked <= 0 {
 		return
 	}
-	d.askMu.Lock()
-	defer d.askMu.Unlock()
+	if !d.secretsMu.TryLock() {
+		return
+	}
+	defer d.secretsMu.Unlock()
 	if d.unlockedAt.IsZero() || !d.now().After(d.unlockedAt.Add(d.opts.KeepUnlocked)) {
 		return
 	}
@@ -418,7 +459,7 @@ func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed
 		"      encrypted, in locked memory where the system allows it. A program\n"+
 		"      that can read this process's memory could still get them. Use a\n"+
 		"      vault that holds only this project's release secrets.\n", keep)
-	if err := d.confirm(fmt.Sprintf("Deliver these secrets to the jobs of these profiles for commit %s, each job once, as they ask?", sha)); err != nil {
+	if err := d.confirm(ctx, fmt.Sprintf("Deliver these secrets to the jobs of these profiles for commit %s, each job once, as they ask?", sha)); err != nil {
 		return err
 	}
 	if d.Signer != nil {
@@ -433,9 +474,9 @@ func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed
 			return fmt.Errorf("read %s: %w", name, err)
 		}
 	}
-	d.askMu.Lock()
+	d.secretsMu.Lock()
 	d.unlockedAt = d.now()
-	d.askMu.Unlock()
+	d.secretsMu.Unlock()
 	if len(readable) > 0 {
 		d.logf("Read %d secret(s) once to check them; the values were discarded.", len(readable))
 	}

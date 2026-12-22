@@ -251,7 +251,7 @@ func TestFollowAsksAgainForANewAttempt(t *testing.T) {
 	if err := <-errc; err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if len(asked) != 2 || asked[1] != "Deliver these secrets to this job?" {
+	if len(asked) != 2 || asked[1] != `Deliver these secrets to job "sign" of run 100?` {
 		t.Fatalf("asked %q", asked)
 	}
 	if !strings.Contains(out.String(), "Run 100 started attempt 2") {
@@ -570,5 +570,168 @@ func TestFollowCannotApprove(t *testing.T) {
 	}
 	if strings.Count(out.String(), note) != 1 || s.approvals() != 0 {
 		t.Fatalf("approved %d\n%s", s.approvals(), out.String())
+	}
+}
+
+// blockingConfirm answers the first question at once; every later one waits
+// until its answer is sent. It fails the test when two are open at once.
+type blockingConfirm struct {
+	t       *testing.T
+	mu      sync.Mutex
+	n, open int
+	asked   chan string
+	answers chan bool
+}
+
+func newBlockingConfirm(t *testing.T) *blockingConfirm {
+	t.Helper()
+	return &blockingConfirm{t: t, asked: make(chan string, 10), answers: make(chan bool, 10)}
+}
+
+func (b *blockingConfirm) confirm(q string) (bool, error) {
+	b.mu.Lock()
+	b.n++
+	first := b.n == 1
+	b.open++
+	if b.open > 1 {
+		b.t.Errorf("a second question is open: %s", q)
+	}
+	b.mu.Unlock()
+	defer func() { b.mu.Lock(); b.open--; b.mu.Unlock() }()
+	if first {
+		return true, nil
+	}
+	b.asked <- q
+	return <-b.answers, nil
+}
+
+// newAttempt makes run 100 a re-run once deliver follows it.
+func (s *setup) newAttempt(out *syncWriter) {
+	for !strings.Contains(out.String(), "Following run 100") {
+		time.Sleep(time.Millisecond)
+	}
+	s.gh.mu.Lock()
+	s.gh.run.Attempt = 2
+	s.gh.jobs[555] = github.Job{ID: 555, RunID: 100, RunAttempt: 2, Status: "in_progress", Name: "sign"}
+	s.gh.mu.Unlock()
+}
+
+// While a question is open, jobs that the approval at the start covers are
+// still served, and the passphrases are still forgotten in time.
+func TestFollowGoesOnWhileAQuestionIsOpen(t *testing.T) {
+	s := newSetup(t)
+	s.twoRuns(t)
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	c := newBlockingConfirm(t)
+	deps.Confirm = c.confirm
+	forgot := make(chan struct{}, 10)
+	deps.Forget = func() { forgot <- struct{}{} }
+	o := followOpts
+	o.KeepUnlocked = 700 * time.Millisecond
+	errc := make(chan error, 1)
+	go func() { errc <- deliver.Deliver(context.Background(), deps, o) }()
+
+	s.newAttempt(out)
+	first := s.startJob(t, job{"100", "2", "555", ".github/workflows/release.yml"}, "keystore")
+	if q := <-c.asked; q != `Deliver these secrets to job "sign" of run 100?` {
+		t.Fatalf("asked %q", q)
+	}
+	// Unanswered so far; the other run's job gets its secrets anyway.
+	if err := s.startJob(t, job{"101", "1", "556", ".github/workflows/second.yml"}, "keystore")(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `Still waiting for your answer: Deliver these secrets to job "sign" of run 100? [y/N]`) {
+		t.Errorf("no reminder of the open question:\n%s", out.String())
+	}
+	select {
+	case <-forgot:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the passphrases were not forgotten")
+	}
+	c.answers <- true
+	if err := first(); err != nil {
+		t.Fatal(err)
+	}
+	s.endRun(100)
+	s.endRun(101)
+	if err := <-errc; err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+// The question about a leftover ref and the one about another run's
+// Environment come one after the other.
+func TestFollowAsksOneQuestionAtATime(t *testing.T) {
+	s := newSetup(t)
+	s.twoRuns(t)
+	s.gh.refs["placet/101-1-556"] = "stale"
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	c := newBlockingConfirm(t)
+	deps.Confirm = c.confirm
+	errc := make(chan error, 1)
+	go func() { errc <- deliver.Deliver(context.Background(), deps, followOpts) }()
+
+	s.newAttempt(out)
+	s.gh.mu.Lock()
+	s.gh.run.Status = "waiting"
+	s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
+	s.gh.otherRuns[0].Status = "queued" // not asked about its approvals
+	s.gh.mu.Unlock()
+	second := s.startJob(t, job{"101", "1", "556", ".github/workflows/second.yml"}, "keystore")
+
+	var asked []string
+	for range 2 {
+		asked = append(asked, <-c.asked)
+		time.Sleep(50 * time.Millisecond) // time for a second question to show up
+		c.answers <- true
+	}
+	sort.Strings(asked)
+	if !strings.HasPrefix(asked[0], "Approve the deployment of run 10") || !strings.HasPrefix(asked[1], `refs/placet/101-1-556 for job "sign" exists already`) {
+		t.Fatalf("asked %q", asked)
+	}
+	// The runner may have read the leftover payload and failed; only the
+	// questions matter here.
+	_ = second()
+	s.gh.mu.Lock()
+	j := s.gh.jobs[556]
+	j.Status = "completed"
+	s.gh.jobs[556] = j
+	s.gh.mu.Unlock()
+	s.endRun(100)
+	s.endRun(101)
+	<-errc
+}
+
+// A question nobody answers does not outlast --follow-timeout, and that is
+// not reported as Ctrl-C.
+func TestFollowTimeoutEndsAnOpenQuestion(t *testing.T) {
+	s := newSetup(t)
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	c := newBlockingConfirm(t)
+	deps.Confirm = c.confirm
+	o := followOpts
+	o.FollowTimeout = 700 * time.Millisecond
+	errc := make(chan error, 1)
+	go func() { errc <- deliver.Deliver(context.Background(), deps, o) }()
+	s.newAttempt(out)
+	s.startJob(t, job{"100", "2", "555", ".github/workflows/release.yml"}, "keystore")
+	<-c.asked
+	select {
+	case err := <-errc:
+		if err == nil || !strings.Contains(err.Error(), "stopped following v1.2.3") || errors.Is(err, deliver.ErrStopped) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("deliver still waits for the answer")
+	}
+	c.answers <- false // let the reader go
+	if len(s.refsEver()) != 0 {
+		t.Fatal("delivered without an answer")
 	}
 }

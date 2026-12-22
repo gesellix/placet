@@ -30,7 +30,7 @@ Verified: the key belongs to job "sign" (check run 456) of run 123 attempt 1 (pr
   ref       refs/tags/v1.2.0 (tag, protected), event push, by someone
   env       release
   secrets   android-keystore
-Deliver these secrets to this job? [y/N]
+Deliver these secrets to job "sign" of run 123? [y/N]
 ```
 
 ![A terminal: the local vaults file with two pwdmgr get commands, then placet deliver finds the run, verifies that the key belongs to job receive, lists workflow, protected ref, environment and four secrets; after y, the identity passphrase and the database's master password, it publishes the payload and the job confirms receipt.](images/deliver.gif)

@@ -166,7 +166,7 @@ the Environment's secrets to a run that cannot get placet's anyway. Check
 the profile, or approve in GitHub if the run needs the Environment for
 something else.
 
-### deliver: `refs/placet/... exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?`
+### deliver: `refs/placet/... for job "<job>" exists already (left over from an interrupted delivery, or another delivery is in progress). Replace it?`
 
 A payload ref for this job exists. Answer `y` if no other maintainer is
 delivering to the same job right now; deliver replaces it. A ref nobody
