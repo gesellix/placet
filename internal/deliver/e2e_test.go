@@ -1657,3 +1657,81 @@ func TestDeliverReportsRequestsWithAnAcknowledgement(t *testing.T) {
 		t.Fatalf("want it said once:\n%s", out.String())
 	}
 }
+
+// rateLimited is GitHub's answer when the rate limit resets after d.
+func rateLimited(d time.Duration) error {
+	h := http.Header{}
+	h.Set("Retry-After", strconv.Itoa(int(d.Seconds())))
+	return &api.HTTPError{StatusCode: http.StatusTooManyRequests, Message: "rate limit", Headers: h}
+}
+
+func repeat(err error, n int) []error {
+	out := make([]error, n)
+	for i := range out {
+		out[i] = err
+	}
+	return out
+}
+
+// A rate limit that resets after the timeout does not stretch the wait.
+func TestRateLimitDoesNotOutlastTheTimeout(t *testing.T) {
+	long := rateLimited(50 * time.Minute)
+	limits := opts
+	limits.Timeout = 15 * time.Minute
+
+	t.Run("deliver", func(t *testing.T) {
+		s := newSetup(t)
+		s.gh.fail = map[string][]error{"Artifacts": repeat(long, 10)}
+		deps := s.deps(t)
+		clock := &fakeClock{now: time.Now()}
+		deps.Now, deps.Sleep = clock.Now, clock.Sleep
+		out := &syncWriter{w: &bytes.Buffer{}}
+		deps.Out = out
+		start := clock.Now()
+		err := deliver.Deliver(context.Background(), deps, limits)
+		if err == nil || !strings.Contains(err.Error(), "within 15 minutes (last error:") {
+			t.Fatalf("got %v", err)
+		}
+		if took := clock.Now().Sub(start); took != limits.Timeout {
+			t.Fatalf("took %s", took)
+		}
+		if !strings.Contains(out.String(), "GitHub API error, retrying in 15 minutes:") {
+			t.Fatalf("the wait is not reported:\n%s", out.String())
+		}
+	})
+	t.Run("follow", func(t *testing.T) {
+		s := newSetup(t)
+		s.gh.fail = map[string][]error{"CommitRuns": repeat(long, 10)}
+		deps := s.deps(t)
+		clock := &fakeClock{now: time.Now()}
+		deps.Now, deps.Sleep = clock.Now, clock.Sleep
+		start := clock.Now()
+		follow := limits
+		follow.Tag, follow.FollowTimeout, follow.ScanInterval = "v1.2.3", 2*time.Hour, 10*time.Second
+		err := deliver.Deliver(context.Background(), deps, follow)
+		if err == nil || !strings.Contains(err.Error(), "started for v1.2.3 within 15 minutes") {
+			t.Fatalf("got %v", err)
+		}
+		if took := clock.Now().Sub(start); took != limits.Timeout {
+			t.Fatalf("took %s", took)
+		}
+	})
+	t.Run("receive", func(t *testing.T) {
+		s := newSetup(t)
+		s.gh.fail = map[string][]error{"RefBlob": repeat(long, 10)}
+		prep := s.prepare(t, "keystore")
+		clock := &fakeClock{now: time.Now()}
+		s.renv.Now, s.renv.Sleep = clock.Now, clock.Sleep
+		start := clock.Now()
+		_, err := runner.Wait(context.Background(), s.renv, wait(prep.Dir, 15*time.Minute))
+		if err == nil || !strings.Contains(err.Error(), "no delivery within 15m0s (last error:") {
+			t.Fatalf("got %v", err)
+		}
+		if took := clock.Now().Sub(start); took != 15*time.Minute {
+			t.Fatalf("took %s", took)
+		}
+		if !strings.Contains(s.out.String(), "failed, retrying in 15m0s:") {
+			t.Fatalf("the wait is not reported:\n%s", s.out.String())
+		}
+	})
+}

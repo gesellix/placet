@@ -206,7 +206,8 @@ deliver removed the payload ref; rerun the job if it did not continue.
 GitHub answered with a server error or a rate limit, or the network failed.
 Both sides retry single calls a few times and keep polling until their
 timeout, waiting longer after each failure (and as long as GitHub asks with
-`Retry-After`). If the timeout passes during an outage, its message ends
+`Retry-After` or the reset time of a rate limit, but not beyond the timeout;
+the message then says `retrying in <time>`). If the timeout passes during an outage, its message ends
 with `(last error: ...)`. Other errors, such as a missing permission, end
 the command at once.
 

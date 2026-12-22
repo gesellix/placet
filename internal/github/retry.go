@@ -80,7 +80,8 @@ type Backoff struct {
 
 // Next returns how long to wait after err, and whether err is transient at
 // all. Each transient error in a row doubles the delay, up to Max; a
-// Retry-After from GitHub counts if it is longer.
+// Retry-After from GitHub counts if it is longer, so the caller has to
+// limit the delay to its own deadline.
 func (b *Backoff) Next(err error) (time.Duration, bool) {
 	after, ok := Transient(err)
 	if !ok {
@@ -113,19 +114,28 @@ func (c *Client) retry(call func() error) error {
 		if !ok || d > retryMax {
 			return err
 		}
-		c.sleep(d)
+		if err := c.sleep(d); err != nil {
+			return err
+		}
 	}
 }
 
-func (c *Client) sleep(d time.Duration) {
+func (c *Client) sleep(d time.Duration) error {
 	if c.sleepFn != nil {
 		c.sleepFn(d)
-		return
+		return nil
 	}
-	time.Sleep(d)
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-c.context().Done():
+		return c.context().Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // get is a GET with retries.
 func (c *Client) get(path string, resp any) error {
-	return c.retry(func() error { return c.rest.Get(path, resp) })
+	return c.retry(func() error { return c.rest.DoWithContext(c.context(), http.MethodGet, path, nil, resp) })
 }
