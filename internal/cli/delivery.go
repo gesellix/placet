@@ -19,6 +19,7 @@ import (
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/locked"
+	"github.com/gesellix/placet/internal/maintainers"
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/runner"
@@ -26,6 +27,27 @@ import (
 )
 
 func (p project) deliveryPath() string { return filepath.Join(p.configDir(), "delivery") }
+
+// deliversAs says which placet delivers to which repository, and as whom:
+// what a saved terminal log needs to be of use later. It reads the public
+// keys only; a problem with them is reported when the payload is signed.
+func (e *Env) deliversAs(version string, r github.Repo, l *maintainers.List) string {
+	line := fmt.Sprintf("placet %s, repository %s", version, r)
+	paths, err := e.identityPaths()
+	if err != nil {
+		return line
+	}
+	pub, err := identity.LoadPublic(paths)
+	if err != nil || pub.Signing == nil {
+		return line
+	}
+	for _, m := range l.Entries() {
+		if m.Signing != nil && m.Signing.Equal(pub.Signing) {
+			return fmt.Sprintf("%s, as %s (signing key %s)", line, m.Login, shortKey(pub.Signing.String()))
+		}
+	}
+	return fmt.Sprintf("%s, with a signing key that is not in the maintainers list (%s)", line, shortKey(pub.Signing.String()))
+}
 
 func checkDeliverFlags(cmd *cobra.Command) error {
 	if err := checkFlags(cmd, "run", "tag", "repo", "timeout", "interval", "follow-timeout", "keep-unlocked"); err != nil {
@@ -122,6 +144,8 @@ lid may still put it to sleep.`,
 			if err != nil {
 				return err
 			}
+
+			fmt.Fprintln(cmd.OutOrStdout(), env.deliversAs(cmd.Root().Version, r, l))
 
 			// The identity is unlocked once, when first needed: for a secret
 			// from the repository vault, or to sign the payload. The
@@ -257,8 +281,9 @@ func (b boundGitHub) ApproveDeployment(runID, envID int64, comment string) error
 // runnerEnv is the environment of a step in a GitHub Actions job.
 func (e *Env) runnerEnv(cmd *cobra.Command) *runner.Env {
 	return &runner.Env{
-		Getenv: e.getenv,
-		HTTP:   &http.Client{Timeout: 30 * time.Second},
+		Version: e.Version,
+		Getenv:  e.getenv,
+		HTTP:    &http.Client{Timeout: 30 * time.Second},
 		GitHub: func() (runner.GitHub, error) {
 			r, err := github.ParseRepo(e.getenv("GITHUB_REPOSITORY"))
 			if err != nil {

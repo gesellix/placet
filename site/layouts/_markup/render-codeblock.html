@@ -1,0 +1,2 @@
+{{- /* Focusable, so that wide blocks can be scrolled with the keyboard. */ -}}
+<pre tabindex="0" role="region" aria-label="Code"><code{{ with .Type }} class="language-{{ . }}"{{ end }}>{{ .Inner }}</code></pre>

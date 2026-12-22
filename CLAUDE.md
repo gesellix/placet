@@ -60,6 +60,8 @@ CI uses the same ones. Keep both places in step when changing a version.
 - `internal/runner`: the runner side (`receive prepare/wait`, `cleanup`).
 - `internal/github`: the GitHub API calls, through go-gh.
 - `internal/compat`: fixtures of every format version.
+- `internal/awake`: keeps the computer from sleeping while deliver waits.
+- `internal/locked`: values in locked memory (passphrases, the identity).
 - `internal/fsutil`: atomic and exclusive file writes.
 - `internal/sections`: the `format:` / `[section]` / `key: value` line
   format that the delivery profiles and the local vaults file share.

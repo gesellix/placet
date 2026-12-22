@@ -53,6 +53,8 @@ type Env struct {
 	Out    io.Writer // the step's stdout: logs and workflow commands
 	Now    func() time.Time
 	Sleep  func(context.Context, time.Duration) error
+	// Version is the placet version, for the log and the step summary.
+	Version string
 	// ShmDir is memory-backed storage; empty means /dev/shm.
 	ShmDir string
 }
@@ -62,6 +64,13 @@ func (e *Env) now() time.Time {
 		return e.Now()
 	}
 	return time.Now()
+}
+
+func (e *Env) version() string {
+	if e.Version == "" {
+		return "dev"
+	}
+	return e.Version
 }
 
 func (e *Env) sleep(ctx context.Context, d time.Duration) error {
@@ -197,7 +206,7 @@ func Prepare(ctx context.Context, env *Env, secrets []string) (res *PrepareResul
 	if err := os.WriteFile(filepath.Join(reqDir, delivery.RequestFile), body, 0o600); err != nil {
 		return nil, err
 	}
-	env.logf("Requesting %s for this job (check run %s).", strings.Join(secrets, ", "), checkRunID)
+	env.logf("placet %s: requesting %s for this job (check run %s).", env.version(), strings.Join(secrets, ", "), checkRunID)
 	return &PrepareResult{Dir: dir, RequestDir: reqDir, Artifact: delivery.RequestArtifact(checkRunID)}, nil
 }
 
@@ -381,19 +390,20 @@ func Wait(ctx context.Context, env *Env, o WaitOptions) (*WaitResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	env.logf("Received %s, delivered and signed by %s.", strings.Join(payload.Names(), ", "), payload.Signer)
-	env.summary(receivedSummary(payload, binding))
+	at := env.now().UTC().Format("2006-01-02 15:04:05 UTC")
+	env.logf("Received %s at %s, delivered and signed by %s.", strings.Join(payload.Names(), ", "), at, payload.Signer)
+	env.summary(receivedSummary(payload, binding, at, env.version()))
 	return res, nil
 }
 
 // receivedSummary records who delivered which secrets (names only).
-func receivedSummary(p *delivery.Payload, b delivery.Binding) string {
+func receivedSummary(p *delivery.Payload, b delivery.Binding, at, version string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "### placet: secrets received\n\nDelivered and signed by `%s` for check run %s (run %s, attempt %s):\n\n", p.Signer, b.CheckRunID, b.RunID, b.RunAttempt)
 	for _, n := range p.Names() {
 		fmt.Fprintf(&sb, "- `%s`\n", n)
 	}
-	sb.WriteString("\n")
+	fmt.Fprintf(&sb, "\nReceived at %s with placet %s.\n\n", at, version)
 	return sb.String()
 }
 

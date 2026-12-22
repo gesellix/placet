@@ -3,7 +3,8 @@ Images in docs/ are written for GitHub, relative to the page (images/x.gif).
 docs/images is mounted as assets/images (hugo.toml); an image there is
 published when a page uses it. A GIF with an .mp4 of the same name next to
 it becomes a video with controls (pause, seek), the GIF as its poster and
-fallback: autoplay on the landing page, started by the reader elsewhere.
+fallback: started on the landing page (home.html, unless the reader prefers
+reduced motion), by the reader elsewhere.
 A relative image outside docs/images fails the build; absolute URLs stay as
 written.
 */ -}}
@@ -25,7 +26,7 @@ written.
   {{- end -}}
 {{- end -}}
 {{- if $video -}}
-<video controls muted playsinline loop preload="metadata"{{ if .Page.IsHome }} autoplay{{ end }} poster="{{ $src }}" aria-label="{{ .PlainText }}">
+<video controls muted playsinline loop preload="metadata" poster="{{ $src }}" aria-label="{{ .PlainText }}">
   <source src="{{ $video }}" type="video/mp4">
   <img src="{{ $src }}" alt="{{ .PlainText }}">
 </video>

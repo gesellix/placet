@@ -1195,6 +1195,29 @@ func TestDeliveryPollsThroughTransientErrors(t *testing.T) {
 	}
 }
 
+// An artifact that never becomes downloadable is named, once while waiting
+// and in the timeout.
+func TestArtifactNeverDownloadable(t *testing.T) {
+	s := newSetup(t)
+	s.prepare(t, "keystore")
+	s.gh.fail = map[string][]error{}
+	for range 1000 {
+		s.gh.fail["ArtifactFile"] = append(s.gh.fail["ArtifactFile"], apiError(404))
+	}
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	o := opts
+	o.Timeout = 50 * time.Millisecond
+	err := deliver.Deliver(context.Background(), deps, o)
+	if err == nil || !strings.Contains(err.Error(), "artifact placet-request-555 was listed, but could not be downloaded within") {
+		t.Fatalf("got %v", err)
+	}
+	if n := strings.Count(out.String(), "is listed, but not downloadable yet"); n != 1 {
+		t.Fatalf("said %d times:\n%s", n, out.String())
+	}
+}
+
 // GitHub can list an artifact before its archive is downloadable (404 for
 // a moment). Neither the request nor the acknowledgement fails the
 // delivery for that: deliver looks again at the next poll.
@@ -1228,7 +1251,7 @@ func TestDeliveryWaitsForArtifactsToBeDownloadable(t *testing.T) {
 	if waitErr != nil {
 		t.Fatal(waitErr)
 	}
-	if !strings.Contains(out.String(), "confirmed receipt") {
+	if !strings.Contains(out.String(), "confirmed receipt at 20") || !strings.Contains(out.String(), " UTC.") {
 		t.Fatalf("no confirmation:\n%s", out.String())
 	}
 	s.gh.mu.Lock()
