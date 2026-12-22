@@ -408,12 +408,3 @@ func LoadPublic(p Paths) (*Public, error) {
 	}
 	return pub, nil
 }
-
-// LoadRecipient reads the public age recipient, which needs no passphrase.
-func LoadRecipient(p Paths) (*age.HybridRecipient, error) {
-	pub, err := LoadPublic(p)
-	if err != nil {
-		return nil, err
-	}
-	return pub.Recipient, nil
-}

@@ -23,6 +23,7 @@ import (
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/runner"
+	"github.com/gesellix/placet/internal/signing"
 	"github.com/gesellix/placet/internal/vault"
 )
 
@@ -191,10 +192,10 @@ lid may still put it to sleep.`,
 					}
 					return id.Age, nil
 				},
-				Signer: func() (vault.Signer, error) {
+				Signer: func() (signing.Signer, error) {
 					id, err := unlock()
 					if err != nil {
-						return vault.Signer{}, err
+						return signing.Signer{}, err
 					}
 					return signerFor(l, id)
 				},

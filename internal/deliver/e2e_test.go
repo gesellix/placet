@@ -72,6 +72,8 @@ type fakeGitHub struct {
 	// activeRunsCalls counts ActiveRuns calls; it lists nothing before
 	// hideActiveUntil calls.
 	activeRunsCalls, hideActiveUntil int
+	// downloads counts ArtifactFile calls that found a file, by artifact ID.
+	downloads map[int64]int
 	// loseAnswer: a planned CreateRef error comes after the ref was created.
 	loseAnswer bool
 }
@@ -231,6 +233,10 @@ func (f *fakeGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
 	for _, a := range f.artifacts {
 		if a.id == id {
 			if b, ok := a.files[file]; ok {
+				if f.downloads == nil {
+					f.downloads = map[int64]int{}
+				}
+				f.downloads[id]++
 				return b, nil
 			}
 			return nil, fmt.Errorf("%w: it holds no %s", github.ErrBadArtifact, file)
@@ -415,7 +421,7 @@ type setup struct {
 	iss         *issuer
 	vault       *vault.Vault
 	identity    *age.HybridIdentity
-	signer      vault.Signer
+	signer      signing.Signer
 	maint       *maintainers.List
 	set         *profiles.Set
 	renv        *runner.Env
@@ -441,7 +447,7 @@ func newSetup(t *testing.T) *setup {
 	if err := s.maint.Add(maintainers.Maintainer{Login: "alice", Recipient: s.identity.Recipient(), Signing: sk.Public()}); err != nil {
 		t.Fatal(err)
 	}
-	signer := vault.Signer{Login: "alice", Key: sk}
+	signer := signing.Signer{Login: "alice", Key: sk}
 	s.signer = signer
 	// The runner checks the payload's signature against the maintainers
 	// list of the run's commit.
@@ -512,7 +518,7 @@ func (s *setup) deps(t *testing.T) deliver.Deps {
 		Vault:       s.vault,
 		Maintainers: s.maint,
 		Identity:    func() (age.Identity, error) { return s.identity, nil },
-		Signer:      func() (vault.Signer, error) { return s.signer, nil },
+		Signer:      func() (signing.Signer, error) { return s.signer, nil },
 		KeySet:      func(context.Context) (oidc.KeySet, error) { return s.iss.keySet(t), nil },
 		Confirm:     func(string) (bool, error) { return true, nil },
 		Out:         &syncWriter{w: &bytes.Buffer{}},
@@ -763,7 +769,7 @@ func TestDeliverApprovesPendingDeployment(t *testing.T) {
 
 // plant publishes a payload at the job's ref the way an attacker who can
 // create refs could, before any maintainer delivers.
-func (s *setup) plant(t *testing.T, prep *runner.PrepareResult, p delivery.Payload, format int, signer *vault.Signer) {
+func (s *setup) plant(t *testing.T, prep *runner.PrepareResult, p delivery.Payload, format int, signer *signing.Signer) {
 	t.Helper()
 	req, err := os.ReadFile(filepath.Join(prep.RequestDir, delivery.RequestFile))
 	if err != nil {
@@ -788,13 +794,13 @@ func (s *setup) plant(t *testing.T, prep *runner.PrepareResult, p delivery.Paylo
 func TestRunnerRejectsPlantedPayload(t *testing.T) {
 	bind := delivery.Binding{RunID: "100", RunAttempt: "1", CheckRunID: "555"}
 	values := map[string][]byte{"keystore": []byte("attacker value")}
-	mallory := func(t *testing.T) *vault.Signer {
+	mallory := func(t *testing.T) *signing.Signer {
 		t.Helper()
 		k, err := signing.Generate()
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &vault.Signer{Login: "mallory", Key: k}
+		return &signing.Signer{Login: "mallory", Key: k}
 	}
 	cases := map[string]struct {
 		plant func(t *testing.T, s *setup, prep *runner.PrepareResult)
@@ -988,7 +994,7 @@ func TestDeliverToOlderRunner(t *testing.T) {
 	out := &bytes.Buffer{}
 	deps.Out = &syncWriter{w: out}
 	signed := false
-	deps.Signer = func() (vault.Signer, error) { signed = true; return s.signer, nil }
+	deps.Signer = func() (signing.Signer, error) { signed = true; return s.signer, nil }
 	bind := delivery.Binding{RunID: "100", RunAttempt: "1", CheckRunID: "555"}
 	var wg sync.WaitGroup
 	var got *delivery.Payload
@@ -1107,7 +1113,7 @@ func TestDeliverRefusesUnsignedSecret(t *testing.T) {
 	s := newSetup(t)
 	mallory, _ := signing.Generate()
 	if err := s.vault.Put("keystore", []byte("planted"), []age.Recipient{s.identity.Recipient()},
-		vault.Signer{Login: "mallory", Key: mallory}); err != nil {
+		signing.Signer{Login: "mallory", Key: mallory}); err != nil {
 		t.Fatal(err)
 	}
 	prep := s.prepare(t, "keystore")

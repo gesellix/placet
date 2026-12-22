@@ -14,10 +14,12 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/gesellix/placet/internal/delivery"
 	"github.com/gesellix/placet/internal/github"
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
+	"github.com/gesellix/placet/internal/signing"
 	"github.com/gesellix/placet/internal/vault"
 )
 
@@ -51,7 +53,7 @@ type Deps struct {
 	Local    *localvault.Set
 	Commands *localvault.Runner
 	// Maintainers verifies who signed a vault entry.
-	Maintainers vault.Verifier
+	Maintainers signing.Verifier
 	// Identity decrypts the maintainer's identity; called for each secret
 	// from the repository vault (it asks for the passphrase the first time,
 	// and keeps what it needs until Forget).
@@ -59,7 +61,7 @@ type Deps struct {
 	// Signer returns the maintainer's login and signing key, which sign the
 	// payload for runners that check it (request format 2). It may share
 	// the unlocked identity with Identity.
-	Signer  func() (vault.Signer, error)
+	Signer  func() (signing.Signer, error)
 	KeySet  func(context.Context) (oidc.KeySet, error)
 	Confirm func(question string) (bool, error)
 	Out     io.Writer
@@ -126,6 +128,9 @@ type deliverer struct {
 	// agreed holds the jobs, with their secrets, and the environments you
 	// said yes to; guarded by askMu.
 	agreed map[string]bool
+	// requests holds the downloaded requests by artifact ID; an artifact
+	// does not change, so following a tag need not download it every round.
+	requests map[int64]*delivery.Request
 	// unready names a request that was listed but not downloadable in the
 	// last round, "" for none.
 	unready string
@@ -258,7 +263,7 @@ func (d *deliverer) openQuestion() string {
 
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
-	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, noted: map[string]bool{}, takenUp: map[string]bool{}, agreed: map[string]bool{}}
+	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, requests: map[int64]*delivery.Request{}, noted: map[string]bool{}, takenUp: map[string]bool{}, agreed: map[string]bool{}}
 	if d.Commands != nil {
 		defer d.Commands.Close()
 	}

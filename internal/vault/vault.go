@@ -73,17 +73,6 @@ var ErrUnbound = errors.New("the secret is not bound to a repository (format 2):
 // there, or written before the repository was renamed or transferred.
 var ErrOtherRepository = errors.New("the secret is bound to another repository")
 
-// Signer signs the entries a maintainer writes.
-type Signer struct {
-	Login string
-	Key   *signing.PrivateKey
-}
-
-// Verifier knows the maintainers' signing keys (maintainers.List).
-type Verifier interface {
-	SigningKey(login string) (*signing.PublicKey, bool)
-}
-
 // Entry is a decrypted secret.
 type Entry struct {
 	Value []byte
@@ -183,7 +172,7 @@ func signedText(version int, name, repo, signer string, value []byte) []byte {
 
 // Put signs value for the vault's repository, encrypts it to recipients and
 // stores it as name, replacing an existing secret of that name.
-func (v *Vault) Put(name string, value []byte, recipients []age.Recipient, signer Signer) error {
+func (v *Vault) Put(name string, value []byte, recipients []age.Recipient, signer signing.Signer) error {
 	if err := ValidateName(name); err != nil {
 		return err
 	}
@@ -226,7 +215,7 @@ func (v *Vault) Put(name string, value []byte, recipients []age.Recipient, signe
 // it for the vault's repository. It refuses format 1 entries (ErrUnsigned),
 // format 2 entries (ErrUnbound) and entries bound to another repository
 // (ErrOtherRepository).
-func (v *Vault) Get(name string, identity age.Identity, verifier Verifier) (*Entry, error) {
+func (v *Vault) Get(name string, identity age.Identity, verifier signing.Verifier) (*Entry, error) {
 	if err := v.checkRepo(); err != nil {
 		return nil, err
 	}
@@ -246,7 +235,7 @@ func (v *Vault) Get(name string, identity age.Identity, verifier Verifier) (*Ent
 
 // verifySignature checks that a current maintainer signed the entry. It
 // refuses format 1 entries (ErrUnsigned).
-func (e *Entry) verifySignature(name string, verifier Verifier) error {
+func (e *Entry) verifySignature(name string, verifier signing.Verifier) error {
 	if e.Version < 2 {
 		return fmt.Errorf("secret %q: %w", name, ErrUnsigned)
 	}
@@ -387,9 +376,9 @@ func (v *Vault) Remove(name string) error {
 type RekeyOptions struct {
 	// Verifier checks the existing signatures: the maintainers as they were
 	// before a change to the list.
-	Verifier Verifier
+	Verifier signing.Verifier
 	// Signer signs the rewritten entries.
-	Signer Signer
+	Signer signing.Signer
 	// Vouch is asked once with the entries that are not signed for the
 	// vault's repository by a maintainer: unsigned (format 1), not bound to
 	// a repository (format 2), or bound to another repository. The rekey

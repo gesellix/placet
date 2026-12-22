@@ -124,24 +124,18 @@ func (e *Env) checkIdentity() error {
 	return nil
 }
 
-// passphraseAttempts is how often loadIdentity asks for the passphrase.
+// passphraseAttempts is how often decryptIdentity asks for the passphrase.
 const passphraseAttempts = 3
 
 // loadIdentity asks for the passphrase and decrypts the identity; a wrong
 // passphrase is asked for again, up to passphraseAttempts times.
 func (e *Env) loadIdentity() (*identity.Identity, error) {
-	paths, err := e.identityPaths()
+	plain, err := e.decryptIdentity()
 	if err != nil {
 		return nil, err
 	}
-	prompt := "Passphrase for " + paths.Identity + ": "
-	for attempt := 1; ; attempt++ {
-		id, err := e.tryIdentity(paths, prompt)
-		if !errors.Is(err, identity.ErrWrongPassphrase) || attempt == passphraseAttempts {
-			return id, err
-		}
-		prompt = "Wrong passphrase, try again: "
-	}
+	defer clear(plain)
+	return identity.Parse(plain)
 }
 
 // decryptIdentity is loadIdentity for a caller that keeps the identity:
@@ -157,6 +151,8 @@ func (e *Env) decryptIdentity() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The identity API takes a string, so one copy of the passphrase
+		// remains that cannot be wiped.
 		plain, err := identity.Decrypt(paths, string(pass))
 		clear(pass)
 		if !errors.Is(err, identity.ErrWrongPassphrase) || attempt == passphraseAttempts {
@@ -164,15 +160,4 @@ func (e *Env) decryptIdentity() ([]byte, error) {
 		}
 		prompt = "Wrong passphrase, try again: "
 	}
-}
-
-func (e *Env) tryIdentity(paths identity.Paths, prompt string) (*identity.Identity, error) {
-	pass, err := e.Prompter.ReadSecret(prompt)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(pass)
-	// The identity API takes a string, so one copy of the passphrase
-	// remains that cannot be wiped.
-	return identity.Load(paths, string(pass))
 }

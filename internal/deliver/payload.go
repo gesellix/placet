@@ -10,7 +10,7 @@ import (
 
 	"github.com/gesellix/placet/internal/delivery"
 	"github.com/gesellix/placet/internal/localvault"
-	"github.com/gesellix/placet/internal/vault"
+	"github.com/gesellix/placet/internal/signing"
 )
 
 // sealedPayload is a payload ready to be published.
@@ -117,7 +117,7 @@ func (d *deliverer) seal(ctx context.Context, v *verified, req *delivery.Request
 		Binding: delivery.Binding{RunID: claims.RunID, RunAttempt: claims.RunAttempt, CheckRunID: claims.CheckRunID},
 		Secrets: map[string][]byte{},
 	}
-	var signer *vault.Signer
+	var signer *signing.Signer
 	if format >= 2 {
 		if d.Signer == nil {
 			return nil, errors.New("signing the payload needs the maintainer's signing key")

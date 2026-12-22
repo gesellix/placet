@@ -306,7 +306,6 @@ type WaitResult struct {
 	SecretsDir string
 	AckDir     string
 	Artifact   string
-	Signer     string // the maintainer who signed the payload
 }
 
 // WaitOptions control Wait.
@@ -458,7 +457,7 @@ func writeReceived(env *Env, dir string, binding delivery.Binding, payload *deli
 	if err := os.WriteFile(filepath.Join(ackDir, delivery.AckFile), ack, 0o600); err != nil {
 		return nil, err
 	}
-	return &WaitResult{SecretsDir: secretsDir, AckDir: ackDir, Artifact: delivery.AckArtifact(binding.CheckRunID), Signer: payload.Signer}, nil
+	return &WaitResult{SecretsDir: secretsDir, AckDir: ackDir, Artifact: delivery.AckArtifact(binding.CheckRunID)}, nil
 }
 
 // loadMaintainers reads the maintainers list of the run's own commit, which
