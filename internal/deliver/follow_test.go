@@ -17,6 +17,7 @@ import (
 	"github.com/gesellix/placet/internal/deliver"
 	"github.com/gesellix/placet/internal/delivery"
 	"github.com/gesellix/placet/internal/github"
+	"github.com/gesellix/placet/internal/oidc"
 	"github.com/gesellix/placet/internal/profiles"
 	"github.com/gesellix/placet/internal/runner"
 )
@@ -403,5 +404,171 @@ func TestFollowForgetsThePassphrases(t *testing.T) {
 	}
 	if forgot != 1 {
 		t.Fatalf("forgot %d times", forgot)
+	}
+}
+
+// A temporary error before the payload is published leaves the job open: it
+// gets its secrets in a later round, without a second question.
+func TestFollowTriesAgainAfterATemporaryError(t *testing.T) {
+	for name, prepare := range map[string]func(s *setup, deps *deliver.Deps){
+		"publishing": func(s *setup, _ *deliver.Deps) {
+			s.gh.fail = map[string][]error{"CreateRef": {apiError(502)}}
+		},
+		"the issuer's keys": func(_ *setup, deps *deliver.Deps) {
+			keys, failed := deps.KeySet, false
+			deps.KeySet = func(ctx context.Context) (oidc.KeySet, error) {
+				if !failed {
+					failed = true
+					return nil, &oidc.StatusError{URL: "u", Code: 503, Status: "503 Service Unavailable"}
+				}
+				return keys(ctx)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			deps := s.deps(t)
+			out := &syncWriter{w: &bytes.Buffer{}}
+			deps.Out = out
+			asked := 0
+			deps.Confirm = func(string) (bool, error) { asked++; return true, nil }
+			prepare(s, &deps)
+			done := s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")
+			go func() {
+				if done() == nil {
+					s.endRun(100)
+				}
+			}()
+			if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+			if asked != 1 || strings.Count(out.String(), "(nothing was published, trying again)") != 1 || !strings.Contains(out.String(), "Delivered to 1 job(s)") {
+				t.Fatalf("asked %d times\n%s", asked, out.String())
+			}
+		})
+	}
+}
+
+// If the run ends before another try worked, the last error is returned.
+func TestFollowReportsAJobItCouldNotServe(t *testing.T) {
+	s := newSetup(t)
+	s.gh.fail = map[string][]error{"CreateRef": repeat(apiError(502), 1000)}
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")
+	go func() {
+		for !strings.Contains(out.String(), "trying again") {
+			time.Sleep(time.Millisecond)
+		}
+		s.endRun(100)
+	}()
+	err := deliver.Deliver(context.Background(), deps, followOpts)
+	if err == nil || !strings.Contains(err.Error(), "check run 555: publish refs/placet/100-1-555: HTTP 502") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func (s *setup) waitForApproval() {
+	s.gh.setRun(100, func(r *github.Run) { r.Status = "waiting" })
+	s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
+}
+
+func (s *setup) approvals() int {
+	s.gh.mu.Lock()
+	defer s.gh.mu.Unlock()
+	return len(s.gh.approved)
+}
+
+// The approval at the start covers the Environment of the attempt seen
+// first; temporary errors do not end the attempts to approve it.
+func TestFollowApprovesTheEnvironment(t *testing.T) {
+	for _, status := range []string{"waiting", "in_progress"} {
+		t.Run(status, func(t *testing.T) {
+			s := newSetup(t)
+			s.waitForApproval()
+			s.gh.setRun(100, func(r *github.Run) { r.Status = status })
+			s.gh.fail = map[string][]error{"PendingDeployments": {apiError(502)}, "ApproveDeployment": {apiError(502)}}
+			deps := s.deps(t)
+			out := &syncWriter{w: &bytes.Buffer{}}
+			deps.Out = out
+			asked := 0
+			deps.Confirm = func(string) (bool, error) { asked++; return true, nil }
+			go func() {
+				for s.approvals() == 0 {
+					time.Sleep(time.Millisecond)
+				}
+				s.gh.setRun(100, func(r *github.Run) { r.Status = "in_progress" })
+				if s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")() == nil {
+					s.endRun(100)
+				}
+			}()
+			if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+			if asked != 1 || s.approvals() != 1 || !strings.Contains(out.String(), "Approved environment release of run 100 (covered by your approval at the start).") {
+				t.Fatalf("asked %d, approved %d\n%s", asked, s.approvals(), out.String())
+			}
+		})
+	}
+}
+
+// A re-run's Environment is asked for; a no is final for that attempt, and
+// part of the result.
+func TestFollowAsksBeforeApprovingANewAttempt(t *testing.T) {
+	s := newSetup(t)
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) {
+		asked = append(asked, q)
+		return len(asked) == 1, nil
+	}
+	go func() {
+		for !strings.Contains(out.String(), "Following run 100") {
+			time.Sleep(time.Millisecond)
+		}
+		s.gh.setRun(100, func(r *github.Run) { r.Attempt = 2; r.Status = "waiting" })
+		s.gh.mu.Lock()
+		s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
+		s.gh.mu.Unlock()
+		for !strings.Contains(out.String(), "Not asking again") {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond) // a few more rounds
+		s.endRun(100)
+	}()
+	err := deliver.Deliver(context.Background(), deps, followOpts)
+	if err == nil || !strings.Contains(err.Error(), "run 100: stopped, nothing was delivered") {
+		t.Fatalf("got %v", err)
+	}
+	if len(asked) != 2 || !strings.Contains(asked[1], "Approve the deployment of run 100 to environment release?") || s.approvals() != 0 {
+		t.Fatalf("asked %q, approved %d", asked, s.approvals())
+	}
+}
+
+// Another reviewer has to approve: said once, no question.
+func TestFollowCannotApprove(t *testing.T) {
+	s := newSetup(t)
+	s.waitForApproval()
+	s.gh.pending[0].CanApprove = false
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	const note = "waits for approval of environment release, which you cannot give"
+	go func() {
+		for !strings.Contains(out.String(), note) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond) // a few more rounds
+		s.endRun(100)
+	}()
+	err := deliver.Deliver(context.Background(), deps, followOpts)
+	if err == nil || !strings.Contains(err.Error(), "the runs of v1.2.3 ended without asking for secrets") {
+		t.Fatalf("got %v", err)
+	}
+	if strings.Count(out.String(), note) != 1 || s.approvals() != 0 {
+		t.Fatalf("approved %d\n%s", s.approvals(), out.String())
 	}
 }

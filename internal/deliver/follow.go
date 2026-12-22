@@ -21,12 +21,21 @@ type followed struct {
 	// start covers only that one.
 	firstAttempt int
 	// started holds the check runs whose request was taken up, so that each
-	// job is served once, whatever the outcome.
+	// job is served once, whatever the outcome; only after a temporary
+	// error, before anything was published, it is served again. Guarded by
+	// follower.mu.
 	started map[string]bool
-	// approvalFailed: approving its environment was refused once; it is not
-	// tried again every round.
-	approvalFailed bool
+	// refused holds the environments (approvalKey) whose approval was
+	// declined or failed for good; they are not tried again every round.
+	refused map[string]bool
+	// rounds counts how often the run was served.
+	rounds int
 }
+
+// approvalEvery is how many rounds pass between looks for a pending
+// approval while GitHub does not call the run waiting: another job of it
+// may still be in progress.
+const approvalEvery = 3
 
 // follower follows the runs of one tag (deliver --tag).
 type follower struct {
@@ -42,8 +51,10 @@ type follower struct {
 	errs      []error
 	delivered int
 	inFlight  int
+	// retrying holds the last temporary error of jobs that are tried again.
+	retrying map[string]error
 
-	lastErr string // the last request listing error, said once
+	said map[string]string // the last error per topic, said once while it lasts
 }
 
 // follow serves every run of a profiled workflow for the tag's commit,
@@ -53,7 +64,7 @@ type follower struct {
 // asked for job by job. It ends when every run it follows has ended and
 // every delivery is done, or at FollowTimeout.
 func (d *deliverer) follow(ctx context.Context) error {
-	f := &follower{d: d, tag: d.opts.Tag, workflows: map[string]bool{}, runs: map[int64]*followed{}}
+	f := &follower{d: d, tag: d.opts.Tag, workflows: map[string]bool{}, runs: map[int64]*followed{}, retrying: map[string]error{}, said: map[string]string{}}
 	ref := "refs/tags/" + f.tag
 	sha, err := d.GitHub.TagCommit(f.tag)
 	if err != nil {
@@ -82,6 +93,12 @@ func (d *deliverer) follow(ctx context.Context) error {
 	f.resMu.Lock()
 	defer f.resMu.Unlock()
 	d.logf("\nDelivered to %d job(s) of %d run(s) of %s.", f.delivered, len(f.runs), f.tag)
+	for _, id := range sortedKeys(f.retrying) {
+		f.errs = append(f.errs, f.retrying[id])
+	}
+	if err == nil && f.delivered == 0 && len(f.errs) == 0 && !d.ackedSeen {
+		err = fmt.Errorf("the runs of %s ended without asking for secrets", f.tag)
+	}
 	return errors.Join(append([]error{err}, f.errs...)...)
 }
 
@@ -176,7 +193,7 @@ func (f *follower) track(r github.Run) *followed {
 	fr := f.runs[r.ID]
 	switch {
 	case fr == nil:
-		fr = &followed{firstAttempt: r.Attempt, started: map[string]bool{}}
+		fr = &followed{firstAttempt: r.Attempt, started: map[string]bool{}, refused: map[string]bool{}}
 		f.runs[r.ID] = fr
 		f.d.logf("\nFollowing run %d (attempt %d): %s, %s on %s by %s\n  %s", r.ID, r.Attempt, r.Workflow(), r.Event, r.HeadBranch, r.Actor.Login, r.HTMLURL)
 	case r.Attempt != fr.run.Attempt:
@@ -190,32 +207,23 @@ func (f *follower) track(r github.Run) *followed {
 // delivery for every job that asks for the first time.
 func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 	d := f.d
-	if run.Status == "waiting" && !fr.approvalFailed {
-		if err := d.approve(&run); ctx.Err() != nil {
-			return
-		} else if err != nil {
-			d.logf("Run %d: %v", run.ID, err)
-			fr.approvalFailed = true
-		}
+	if run.Status == "waiting" || fr.rounds%approvalEvery == 0 {
+		f.approve(ctx, fr, &run)
 	}
+	fr.rounds++
 	requests, err := d.openRequests(&run)
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		// Left to the next round; said once while it lasts.
-		if msg := err.Error(); msg != f.lastErr {
-			d.logf("Run %d: %v (trying again)", run.ID, err)
-			f.lastErr = msg
-		}
+		f.tryAgain(fmt.Sprintf("requests/%d", run.ID), fmt.Errorf("run %d: %w", run.ID, err))
 		return
 	}
-	f.lastErr = ""
+	delete(f.said, fmt.Sprintf("requests/%d", run.ID))
 	for _, req := range requests {
-		if fr.started[req.checkRunID] {
+		if !f.takeUp(fr, req.checkRunID) {
 			continue
 		}
-		fr.started[req.checkRunID] = true
 		d.takenUp[req.checkRunID] = true
 		f.resMu.Lock()
 		f.inFlight++
@@ -227,6 +235,14 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 			f.resMu.Lock()
 			defer f.resMu.Unlock()
 			f.inFlight--
+			if canRetry(err) && ctx.Err() == nil {
+				err = fmt.Errorf("run %d, check run %s: %w", run.ID, req.checkRunID, err)
+				d.logf("%v (nothing was published, trying again)", err)
+				f.retrying[req.checkRunID] = err
+				f.release(fr, req.checkRunID)
+				return
+			}
+			delete(f.retrying, req.checkRunID)
 			if err != nil {
 				err = fmt.Errorf("run %d, check run %s: %w", run.ID, req.checkRunID, stopped(err, "the payload ref was removed"))
 				d.logf("%v", err)
@@ -235,6 +251,73 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 			}
 			f.delivered++
 		}()
+	}
+}
+
+// takeUp marks a job as served; false if it was already.
+func (f *follower) takeUp(fr *followed, checkRunID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if fr.started[checkRunID] {
+		return false
+	}
+	fr.started[checkRunID] = true
+	return true
+}
+
+// release lets a job be taken up again.
+func (f *follower) release(fr *followed, checkRunID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(fr.started, checkRunID)
+}
+
+// tryAgain reports an error that is left to the next round, once while it
+// lasts.
+func (f *follower) tryAgain(topic string, err error) {
+	if msg := err.Error(); msg != f.said[topic] {
+		f.d.logf("%v (trying again)", err)
+		f.said[topic] = msg
+	}
+}
+
+// approve approves the environments the run waits for. A temporary error is
+// left to the next round; a refusal or another error ends it for that
+// environment and attempt.
+func (f *follower) approve(ctx context.Context, fr *followed, run *github.Run) {
+	d := f.d
+	topic := fmt.Sprintf("approvals/%d", run.ID)
+	pending, err := d.GitHub.PendingDeployments(run.ID)
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		f.tryAgain(topic, fmt.Errorf("run %d: list pending deployments: %w", run.ID, err))
+		return
+	}
+	for _, p := range pending {
+		key := approvalKey(run, p.EnvironmentName)
+		if fr.refused[key] {
+			continue
+		}
+		err := d.approveEnvironment(run, p)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			delete(f.said, topic)
+			continue
+		}
+		err = fmt.Errorf("run %d: %w", run.ID, err)
+		if _, transient := github.Transient(err); transient {
+			f.tryAgain(topic, err)
+			continue
+		}
+		fr.refused[key] = true
+		d.logf("%v\n  Not asking again; to approve it anyway: %s", err, run.HTMLURL)
+		f.resMu.Lock()
+		f.errs = append(f.errs, err)
+		f.resMu.Unlock()
 	}
 }
 
@@ -277,7 +360,7 @@ func (f *follower) done() bool {
 	return f.inFlight == 0
 }
 
-func sortedKeys(m map[string]bool) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
