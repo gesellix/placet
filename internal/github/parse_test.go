@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -34,15 +35,15 @@ func TestFileFromZip(t *testing.T) {
 	if b, err := fileFromZip(data, "request.json"); err != nil || string(b) != "{}" {
 		t.Fatalf("%q %v", b, err)
 	}
-	if _, err := fileFromZip(data, "missing.json"); err == nil || !strings.Contains(err.Error(), "holds no missing.json") {
+	if _, err := fileFromZip(data, "missing.json"); !errors.Is(err, ErrBadArtifact) || !strings.Contains(err.Error(), "holds no missing.json") {
 		t.Fatalf("got %v", err)
 	}
-	if _, err := fileFromZip([]byte("not a zip"), "request.json"); err == nil || !strings.Contains(err.Error(), "artifact archive") {
+	if _, err := fileFromZip([]byte("not a zip"), "request.json"); !errors.Is(err, ErrBadArtifact) {
 		t.Fatalf("got %v", err)
 	}
 	// A declared size beyond the limit is refused before reading.
 	crafted := setUncompressedSize(t, zipOf(t, map[string]string{"request.json": "{}"}), maxDownload+1)
-	if _, err := fileFromZip(crafted, "request.json"); err == nil || !strings.Contains(err.Error(), "too large") {
+	if _, err := fileFromZip(crafted, "request.json"); !errors.Is(err, ErrBadArtifact) || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("got %v", err)
 	}
 }

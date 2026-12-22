@@ -228,9 +228,10 @@ func (f *fakeGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
 			if b, ok := a.files[file]; ok {
 				return b, nil
 			}
+			return nil, fmt.Errorf("%w: it holds no %s", github.ErrBadArtifact, file)
 		}
 	}
-	return nil, errors.New("no such artifact file")
+	return nil, errors.New("no such artifact")
 }
 func (f *fakeGitHub) PendingDeployments(int64) ([]github.PendingDeployment, error) {
 	return f.pending, nil
@@ -1555,5 +1556,104 @@ func TestDeliverPrintsNoSecretValues(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "s3cret") || bytes.Contains(out.Bytes(), []byte{0x00, 0x01, 0xfe}) {
 		t.Fatalf("a secret value was printed:\n%s", out.String())
+	}
+}
+
+// Any job of the run can upload artifacts by the names placet uses. One
+// without the expected file is skipped, on both sides of the delivery.
+func TestDeliverSkipsArtifactsWithoutTheFile(t *testing.T) {
+	s := newSetup(t)
+	other := map[string][]byte{"other.txt": []byte("x")}
+	s.gh.upload(delivery.RequestArtifact("999"), other)
+	prep := s.prepare(t, "keystore")
+	done := make(chan error, 1)
+	go func() {
+		for len(s.refsEver()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		s.gh.upload(delivery.AckArtifact("555"), other)
+		done <- s.receiveInBackground(t, prep)()
+	}()
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Ignoring artifact placet-request-999: unusable artifact", "Ignoring acknowledgement artifact"} {
+		if strings.Count(out.String(), want) != 1 {
+			t.Errorf("want %q once:\n%s", want, out.String())
+		}
+	}
+}
+
+// Following a tag, such an artifact does not keep the run's jobs waiting.
+func TestFollowSkipsArtifactsWithoutTheFile(t *testing.T) {
+	s := newSetup(t)
+	s.gh.upload(delivery.RequestArtifact("999"), map[string][]byte{"other.txt": []byte("x")})
+	deps := s.deps(t)
+	done := s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")
+	go func() {
+		if done() == nil {
+			s.endRun(100)
+		}
+	}()
+	if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.refsEver()) != 1 {
+		t.Fatalf("refs %v", s.refsEver())
+	}
+}
+
+// Text from an artifact cannot control the terminal or fake a line.
+func TestDeliverPrintsNoControlCharacters(t *testing.T) {
+	s := newSetup(t)
+	prep := s.prepare(t, "keystore")
+	forged, _ := json.Marshal(delivery.Ack{Format: 2, Nonce: "guess", Binding: delivery.Binding{
+		RunID: "\x1b[2J\nDelivered: job \"sign\" confirmed receipt.", RunAttempt: "1", CheckRunID: "555",
+	}})
+	done := make(chan error, 1)
+	go func() {
+		for len(s.refsEver()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		s.gh.upload(delivery.AckArtifact("555"), map[string][]byte{delivery.AckFile: forged})
+		done <- s.receiveInBackground(t, prep)()
+	}()
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Ignoring acknowledgement artifact") {
+		t.Fatalf("not reported:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "\x1b") || strings.Contains(out.String(), "\nDelivered: job \"sign\" confirmed") {
+		t.Fatalf("control characters printed: %q", out.String())
+	}
+}
+
+// An acknowledgement that is there before deliver served the job hides the
+// request; deliver says so instead of only timing out.
+func TestDeliverReportsRequestsWithAnAcknowledgement(t *testing.T) {
+	s := newSetup(t)
+	s.prepare(t, "keystore")
+	s.gh.upload(delivery.AckArtifact("555"), map[string][]byte{delivery.AckFile: []byte("{}")})
+	deps := withClock(s.deps(t))
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	if err := deliver.Deliver(context.Background(), deps, opts); err == nil {
+		t.Fatal("delivered")
+	}
+	if strings.Count(out.String(), "Skipping the request of check run 555") != 1 {
+		t.Fatalf("want it said once:\n%s", out.String())
 	}
 }

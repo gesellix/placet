@@ -203,6 +203,7 @@ func (f *follower) serve(ctx context.Context, fr *followed, run github.Run) {
 			continue
 		}
 		fr.started[req.checkRunID] = true
+		d.takenUp[req.checkRunID] = true
 		f.resMu.Lock()
 		f.inFlight++
 		f.resMu.Unlock()

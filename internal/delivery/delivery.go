@@ -59,11 +59,11 @@ const (
 // A job is identified by its check run ID, which GitHub puts into the job's
 // OIDC token ("check_run_id") and which is unique per job, matrix leg and
 // attempt. It ends up in artifact and ref names.
-var checkRunPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+var numberPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 // ValidateCheckRunID checks a check run ID.
 func ValidateCheckRunID(id string) error {
-	if !checkRunPattern.MatchString(id) {
+	if !numberPattern.MatchString(id) {
 		return fmt.Errorf("invalid check run ID %q", id)
 	}
 	return nil
@@ -186,10 +186,15 @@ type Binding struct {
 	CheckRunID string `json:"check_run_id"`
 }
 
-// Validate checks the binding's fields.
+// Validate checks the binding's fields. They are numbers, and end up in ref
+// names and in messages, also when they come from an artifact anyone in the
+// run could upload.
 func (b Binding) Validate() error {
-	if b.RunID == "" || b.RunAttempt == "" {
-		return errors.New("the binding has no run or attempt")
+	if !numberPattern.MatchString(b.RunID) {
+		return fmt.Errorf("invalid run ID %q", b.RunID)
+	}
+	if !numberPattern.MatchString(b.RunAttempt) {
+		return fmt.Errorf("invalid run attempt %q", b.RunAttempt)
 	}
 	return ValidateCheckRunID(b.CheckRunID)
 }

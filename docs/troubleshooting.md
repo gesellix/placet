@@ -176,6 +176,13 @@ because an earlier job failed.
 An artifact with a request's name could not be read. deliver serves the
 other jobs; the job behind it gets nothing.
 
+### deliver: `Skipping the request of check run <id>: it has an acknowledgement already ...`
+
+Usually the job got its secrets from an earlier delivery, and there is
+nothing to do. If the job still waits, another job of the run uploaded an
+artifact with the acknowledgement's name. No secret was exposed, but find
+out which job did that before you re-run the waiting one.
+
 ### deliver: `stopped (Ctrl-C), ...`
 
 You stopped deliver. The message says what was left: nothing delivered, or
@@ -334,8 +341,9 @@ a current release of the action.
 ### deliver: `Ignoring acknowledgement artifact <id>: ...`
 
 An artifact with the acknowledgement's name did not carry the value only
-the receiving job can know, so another job of the run (or an older
-`receive`) uploaded it. deliver keeps waiting for the real one.
+the receiving job can know, or does not hold the acknowledgement at all, so
+another job of the run (or an older `receive`) uploaded it. deliver keeps
+waiting for the real one.
 
 ### A job signs with the wrong certificate, for example the CA's
 
