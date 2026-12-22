@@ -161,7 +161,16 @@ func Upgrade(p Paths, passphrase string) (*Identity, error) {
 		return nil, err
 	}
 	if id.Signing != nil {
-		return nil, ErrCurrent
+		// An upgrade that was interrupted before it wrote the public keys
+		// is finished here.
+		want := id.Public().Marshal()
+		if got, err := os.ReadFile(p.Recipient); err == nil && bytes.Equal(got, want) {
+			return nil, ErrCurrent
+		}
+		if err := fsutil.WriteFileAtomic(p.Recipient, want, 0o644); err != nil {
+			return nil, err
+		}
+		return id, nil
 	}
 	if id.Signing, err = signing.Generate(); err != nil {
 		return nil, err
@@ -177,6 +186,9 @@ func Upgrade(p Paths, passphrase string) (*Identity, error) {
 		old, err := os.ReadFile(f.path)
 		if err != nil {
 			return nil, err
+		}
+		if kept, err := os.ReadFile(f.path + ".v1"); err == nil && bytes.Equal(kept, old) {
+			continue // from an interrupted upgrade
 		}
 		if err := fsutil.WriteFileExclusive(f.path+".v1", old, f.mode); err != nil {
 			return nil, fmt.Errorf("keep a copy of the old identity: %w", err)

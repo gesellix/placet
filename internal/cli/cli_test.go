@@ -634,3 +634,76 @@ func TestEntryCopiedFromAnotherRepository(t *testing.T) {
 		t.Fatalf("verify in A: %s", out)
 	}
 }
+
+// twoMaintainers is a vault of alice and bob with one secret bob signed.
+func twoMaintainers(t *testing.T) (alice, bob *user, list string) {
+	t.Helper()
+	repo := t.TempDir()
+	alice, bob = newUser(t, "alice", repo), newUser(t, "bob", repo)
+	for _, u := range []*user{alice, bob} {
+		u.answer(pass, pass)
+		u.mustRun("", "keygen")
+	}
+	alice.mustRun("", "init")
+	alice.addMaintainer("bob", bob.keys())
+	bob.answer(pass)
+	if out := bob.mustRun("value", "vault", "add", "s"); !strings.Contains(out, "bound to ") {
+		t.Fatalf("vault add does not name the repository: %s", out)
+	}
+	return alice, bob, filepath.Join(repo, ConfigDir, "maintainers")
+}
+
+// The way back from an entry of a former maintainer that
+// docs/troubleshooting.md describes.
+func TestRecoverAnEntryOfAFormerMaintainer(t *testing.T) {
+	alice, _, list := twoMaintainers(t)
+	with, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var without []string
+	for _, l := range strings.SplitAfter(string(with), "\n") {
+		if !strings.HasPrefix(l, "bob ") {
+			without = append(without, l)
+		}
+	}
+	if err := os.WriteFile(list, []byte(strings.Join(without, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alice.answer(pass)
+	if _, err := alice.run("", "vault", "rekey"); err == nil || !strings.Contains(err.Error(), "signed by bob, who is not a maintainer") {
+		t.Fatalf("rekey: %v", err)
+	}
+
+	if err := os.WriteFile(list, with, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alice.answer(pass)
+	alice.mustRun("", "maintainers", "remove", "bob", "--yes")
+	alice.answer(pass)
+	if out := alice.mustRun("", "vault", "verify"); !strings.Contains(out, "s: ok (5 bytes, signed by alice)") {
+		t.Fatalf("verify: %s", out)
+	}
+}
+
+// Replacing a signing key re-signs what the old one signed; leaving it out
+// is refused.
+func TestReplaceASigningKey(t *testing.T) {
+	alice, bob, _ := twoMaintainers(t)
+	other := newUser(t, "other", t.TempDir())
+	other.answer(pass, pass)
+	other.mustRun("", "keygen")
+
+	if _, err := alice.run("", "maintainers", "add", "--replace", "bob", bob.keys()[0]); err == nil || !strings.Contains(err.Error(), "bob has a signing key") {
+		t.Fatalf("dropped the signing key: %v", err)
+	}
+	alice.answer(pass)
+	out := alice.mustRun("", "maintainers", "add", "--replace", "bob", bob.keys()[0], other.keys()[1])
+	if !strings.Contains(out, "Re-encrypted 1 secret(s)") {
+		t.Fatalf("not re-signed: %s", out)
+	}
+	alice.answer(pass)
+	if out := alice.mustRun("", "vault", "verify"); !strings.Contains(out, "signed by alice") {
+		t.Fatalf("verify: %s", out)
+	}
+}

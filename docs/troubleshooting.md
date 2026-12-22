@@ -111,9 +111,21 @@ Rerun the job and deliver while it waits.
 ### deliver: `secret "<name>" is signed by <login>, who is not a maintainer with a signing key`
 
 The vault entry was written by someone who is not (or no longer) in
-`.placet/maintainers` with a signing key. If that is expected (a former
-maintainer), re-sign the vault with `placet vault rekey`. If you do not
-know who wrote it, do not deliver: check the git history of the entry.
+`.placet/maintainers` with a signing key. If you do not know who wrote it,
+do not deliver: check the git history of the entry.
+
+If that is expected (a former maintainer whose entry was merged after their
+removal, or a login changed by hand in the file), `vault rekey` does not
+help: it refuses entries of unknown signers. Either write the secret again
+from its original, `placet vault add --replace <name>`. Or, without the
+original, put the signer's old line back into `.placet/maintainers` (from
+the git history) and run `placet maintainers remove <login>`: that checks
+the entries against the old line and signs them again as you.
+
+### `format 3 is newer than this placet supports (2), update placet`
+
+Another maintainer uses a newer placet and has migrated the vault. Install
+the current release.
 
 ### deliver: `the secret is unsigned (format 1): ...`
 
@@ -129,8 +141,10 @@ to their repository. See
 ### deliver: `secret "<name>": the secret is bound to another repository: <owner/old>, not <owner/name> ...`
 
 The entry was signed for another repository. Either this repository was
-called `<owner/old>` before a rename or transfer (then run `placet vault
-rekey`, which asks about it), or the file was copied from that repository's
+called `<owner/old>` before a rename or transfer (then
+[bind the vault to the new name](guide.md#after-renaming-or-transferring-the-repository)),
+or it was written in a checkout whose origin is a fork (pass `--repo
+<owner/name>` to `vault add` and `vault rekey` there), or the file was copied from that repository's
 vault. If you do not know which, do not deliver: check who committed the
 file with `git log -- .placet/vault/<name>.age`.
 

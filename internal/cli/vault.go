@@ -79,7 +79,10 @@ Every existing signature is checked first. Secrets that are not signed for
 this repository are listed, and rekey asks whether you vouch for them
 before signing them: unsigned ones and ones without a repository (written
 by an earlier placet), and ones bound to another repository (after a
-rename or transfer, or copied from there).`,
+rename or transfer, or copied from there).
+
+After a rename or transfer, update the origin remote first (git remote
+set-url), or pass --repo: placet reads the repository's name from there.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := findProject(cmd, env)
@@ -187,7 +190,7 @@ exists in both.`,
 			if err := v.Put(name, value, l.Recipients(), signer); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s).\n", name, len(value), len(l.Entries()))
+			fmt.Fprintf(cmd.OutOrStdout(), "Stored %s (%d bytes) for %d maintainer(s), bound to %s.\n", name, len(value), len(l.Entries()), v.Repo)
 			if from != "" {
 				fmt.Fprintf(cmd.OutOrStdout(), "Remove %s from [vault %s] in your local vaults file: deliver refuses a name that is in more than one vault.\n", name, from)
 			}

@@ -65,7 +65,7 @@ under `~/.config` on Linux, `~/Library/Application Support` on macOS,
 `placet recipient` prints your public keys again. They are public: share
 them with the other maintainers. Keep the passphrase and the identity file to
 yourself, and keep a backup of both: without them you cannot decrypt the
-vault, and the other maintainers have to add you again with a new identity.
+vault (see [Replace or lose a key](#replace-or-lose-a-key)).
 
 ## 3. Set up the vault
 
@@ -423,6 +423,27 @@ deliver writes to the repository with your GitHub login: it creates and
 deletes a ref under `refs/placet/` that holds only the encrypted payload,
 and it approves deployments.
 
+### Replace or lose a key
+
+placet never overwrites an identity: move the old `identity.age` and
+`identity.pub` away before `placet keygen` creates a new one.
+
+- **You lost your identity or its passphrase, or want a new one.** Create a
+  new identity and send the output of `placet recipient` to another
+  maintainer, who runs
+  `placet maintainers add --replace <login> <age-key> <signing-key>`. That
+  re-encrypts the vault to your new key and signs it again. You cannot do it
+  yourself: the old identity is no longer in the list, and the new one
+  cannot read the vault yet.
+- **You are the only maintainer.** Nobody can read the vault without your
+  identity, so keep a backup of it, and the originals of the secrets. To
+  start over, move `.placet/maintainers` and `.placet/vault/` away, run
+  `placet init` with the new identity, and add every secret again with
+  `placet vault add`. The delivery profiles stay.
+- **Someone else may have your identity and its passphrase.** Replace the key
+  as above, and also rotate every secret in the vault: whoever has the old
+  key can still read the vault's earlier versions in the git history.
+
 ## 8. Repository settings
 
 Placet relies on these; [issue #11](https://github.com/gesellix/placet/issues/11)
@@ -446,7 +467,7 @@ tracks a command that checks them.
 ## Upgrading from an earlier placet
 
 Identities, maintainer lists and vault entries written before signed vault
-entries (format 1) still work after an upgrade:
+entries (format 1) can still be read and migrated after an upgrade:
 
 1. Each maintainer runs `placet keygen --upgrade`. It adds a signing key
    and keeps the age key; the old files stay as `*.v1`.
@@ -464,7 +485,9 @@ name), so that an entry copied from another repository's vault is refused
 written before (format 2) are refused by `deliver` and `vault verify` with
 `the secret is not bound to a repository (format 2)`. To migrate:
 
-1. Update placet, then pull the default branch.
+1. Every maintainer updates placet: versions before v0.6.0 cannot read the
+   migrated vault. Then pull the default branch. The pinned `receive`
+   action does not read the vault and can stay as it is.
 2. One maintainer runs `placet vault rekey` in a checkout whose origin
    remote is the repository (or passes `--repo owner/name`). It lists the
    entries with who signed them and asks whether you vouch for them: check
@@ -472,9 +495,17 @@ written before (format 2) are refused by `deliver` and `vault verify` with
    repository, and was not copied from another one.
 3. Commit `.placet/vault/` through a reviewed pull request.
 
-After renaming or transferring the repository, run `placet vault rekey`
-again: it lists the entries as bound to the old name and asks the same
-way.
+### After renaming or transferring the repository
+
+The entries stay bound to the old name until you change that:
+
+1. Update the origin remote, since placet reads the repository's name from
+   it: `git remote set-url origin git@github.com:<owner>/<name>.git`. With
+   the old address, `vault rekey` binds the entries to the old name again.
+2. Run `placet vault rekey`. It lists the entries as bound to the old name
+   and asks whether you vouch for them. Its last line names the repository
+   they are bound to now.
+3. Commit `.placet/vault/` through a reviewed pull request.
 
 ### Signed payloads
 
