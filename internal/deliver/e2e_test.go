@@ -51,10 +51,12 @@ type fakeGitHub struct {
 	blobs     map[string][]byte
 	refs      map[string]string
 	refsEver  []string
-	pending   []github.PendingDeployment
+	pending   []github.PendingDeployment // of run, not of otherRuns
 	approved  []int64
-	jobs      map[int64]github.Job
-	files     map[string][]byte // "<commit>:<path>"
+	// beforePending runs once, before PendingDeployments answers.
+	beforePending func()
+	jobs          map[int64]github.Job
+	files         map[string][]byte // "<commit>:<path>"
 	// fail makes the next calls of a method ("Artifacts", "RefBlob") fail
 	// with the given errors, in order.
 	fail map[string][]error
@@ -244,19 +246,32 @@ func (f *fakeGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
 	}
 	return nil, errors.New("no such artifact")
 }
-func (f *fakeGitHub) PendingDeployments(int64) ([]github.PendingDeployment, error) {
+func (f *fakeGitHub) PendingDeployments(runID int64) ([]github.PendingDeployment, error) {
+	f.mu.Lock()
+	before := f.beforePending
+	f.beforePending = nil
+	f.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.failing("PendingDeployments"); err != nil {
 		return nil, err
 	}
+	if runID != f.run.ID {
+		return nil, nil
+	}
 	return append([]github.PendingDeployment(nil), f.pending...), nil
 }
-func (f *fakeGitHub) ApproveDeployment(_, envID int64, _ string) error {
+func (f *fakeGitHub) ApproveDeployment(runID, envID int64, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.failing("ApproveDeployment"); err != nil {
 		return err
+	}
+	if runID != f.run.ID {
+		return fmt.Errorf("run %d waits for no approval", runID)
 	}
 	f.approved = append(f.approved, envID)
 	f.pending = slices.DeleteFunc(f.pending, func(p github.PendingDeployment) bool { return p.EnvironmentID == envID })

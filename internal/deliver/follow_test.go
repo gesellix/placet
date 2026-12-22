@@ -704,7 +704,6 @@ func TestFollowAsksOneQuestionAtATime(t *testing.T) {
 	s.gh.mu.Lock()
 	s.gh.run.Status = "waiting"
 	s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
-	s.gh.otherRuns[0].Status = "queued" // not asked about its approvals
 	s.gh.mu.Unlock()
 	second := s.startJob(t, job{"101", "1", "556", ".github/workflows/second.yml"}, "keystore")
 
