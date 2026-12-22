@@ -108,6 +108,10 @@ CI uses the same ones. Keep both places in step when changing a version.
   `internal/compat/compat_test.go`). The one exception so far: the rename
   from release-it to placet, before the repository was public, changed the
   name strings in place and regenerated the affected fixtures.
+- **Write the maintainers file in the oldest format that fits its content.**
+  Pinned `receive` actions of earlier releases read it, so a new format
+  must not appear until someone uses what it adds. Applies from the next
+  format (3) on; format 2 is the oldest one written.
 - **Pin every action to a commit SHA** with a version comment, set
   `persist-credentials: false` on checkouts, and give jobs only the
   permissions they need. `make lint-actions` checks this.
