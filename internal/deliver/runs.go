@@ -139,6 +139,15 @@ func (d *deliverer) approveEnvironment(ctx context.Context, run *github.Run, p g
 	}
 	comment, note := "approved with placet deliver", ""
 	if d.approvedEnv != nil && d.approvedEnv(run, p.EnvironmentName) {
+		// p was read after run, so it may belong to a re-run that started in
+		// between, and the approval at the start does not cover that one.
+		current, err := d.GitHub.Run(run.ID)
+		if err != nil {
+			return fmt.Errorf("read run %d before approving environment %s: %w", run.ID, p.EnvironmentName, err)
+		}
+		if !d.approvedEnv(current, p.EnvironmentName) {
+			return nil // the next round sees the new attempt, and asks
+		}
 		comment, note = "approved with placet deliver --tag", " (covered by your approval at the start)"
 	} else if err := d.confirmEnvironment(ctx, run, p.EnvironmentName); err != nil {
 		return err

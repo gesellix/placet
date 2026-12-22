@@ -558,6 +558,40 @@ func TestFollowAsksBeforeApprovingANewAttempt(t *testing.T) {
 	}
 }
 
+// A re-run that starts after deliver listed the runs, and before it reads the
+// pending approvals, is asked for as well: the approval at the start does not
+// cover it.
+func TestFollowAsksWhenANewAttemptStartsMeanwhile(t *testing.T) {
+	s := newSetup(t)
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) {
+		asked = append(asked, q)
+		return len(asked) == 1, nil
+	}
+	s.gh.beforePending = func() {
+		s.gh.setRun(100, func(r *github.Run) { r.Attempt = 2; r.Status = "waiting" })
+		s.gh.mu.Lock()
+		defer s.gh.mu.Unlock()
+		s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
+	}
+	go func() {
+		for !strings.Contains(out.String(), "Not asking again") && s.approvals() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		s.endRun(100)
+	}()
+	err := deliver.Deliver(context.Background(), deps, followOpts)
+	if len(asked) != 2 || !strings.Contains(asked[1], "Approve the deployment of run 100 to environment release?") || s.approvals() != 0 {
+		t.Fatalf("asked %q, approved %d\n%s", asked, s.approvals(), out.String())
+	}
+	if err == nil || !strings.Contains(err.Error(), "run 100: stopped, nothing was delivered") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // Another reviewer has to approve: said once, no question.
 func TestFollowCannotApprove(t *testing.T) {
 	s := newSetup(t)

@@ -4,6 +4,13 @@ What changes for users, per version. **Action needed** marks what you have
 to do when you update. The [releases](https://github.com/gesellix/placet/releases)
 list every pull request.
 
+## Unreleased
+
+- `deliver --tag` no longer approves the Environment of a re-run without
+  asking when the re-run starts at the moment deliver looks for pending
+  approvals. Secrets that placet delivers were not affected: deliver checks
+  the attempt again before it sends them.
+
 ## v0.7.0 (2026-12-22)
 
 No file format or protocol change: vaults, profiles and pinned `receive`
