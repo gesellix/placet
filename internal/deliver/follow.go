@@ -109,6 +109,7 @@ var errFollowEnded = errors.New("deliver stopped following the tag")
 
 // cover sets what the approval at the start covers: the allowed profiles
 // and their environments, for runs of this commit in the attempt seen first.
+// A job must also run on the tag itself, not on a branch of the same name.
 func (f *follower) cover(allowed []*profiles.Profile) {
 	profileNames := map[string]bool{}
 	envs := map[string]bool{}
@@ -118,7 +119,7 @@ func (f *follower) cover(allowed []*profiles.Profile) {
 		envs[p.Environment] = true
 	}
 	f.d.covered = func(v *verified) bool {
-		return profileNames[v.profile.Name] && f.firstSeen(v.run)
+		return profileNames[v.profile.Name] && v.claims.Ref == "refs/tags/"+f.tag && f.firstSeen(v.run)
 	}
 	f.d.approvedEnv = func(run *github.Run, env string) bool {
 		return envs[env] && f.firstSeen(run)
@@ -190,7 +191,7 @@ func (f *follower) loop(ctx context.Context) error {
 // track records a run of the tag; others (other workflows, runs of the
 // same commit on a branch, pull request runs) give nil.
 func (f *follower) track(r github.Run) *followed {
-	if !f.workflows[r.Workflow()] || r.HeadBranch != f.tag || strings.HasPrefix(r.Event, "pull_request") {
+	if !f.workflows[r.Workflow()] || r.HeadBranch != f.tag || isPullRequest(r.Event) {
 		return nil
 	}
 	f.mu.Lock()

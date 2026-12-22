@@ -735,3 +735,34 @@ func TestFollowTimeoutEndsAnOpenQuestion(t *testing.T) {
 		t.Fatal("delivered without an answer")
 	}
 }
+
+// A run on a branch that is named like the tag is not what was approved.
+func TestFollowDoesNotCoverABranchNamedLikeTheTag(t *testing.T) {
+	s := newSetup(t)
+	var err error
+	s.set, err = profiles.Parse(strings.NewReader(strings.Replace(deliveryFile, "refs/tags/v*", "refs/tags/v* refs/heads/v*", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := s.iss.claims
+	s.iss.claims = func(aud string) map[string]any {
+		c := base(aud)
+		c["ref"], c["ref_type"] = "refs/heads/v1.2.3", "branch"
+		return c
+	}
+	deps := s.deps(t)
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) { asked = append(asked, q); return true, nil }
+	done := s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")
+	go func() {
+		if done() == nil {
+			s.endRun(100)
+		}
+	}()
+	if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || !strings.HasPrefix(asked[1], "Deliver these secrets to job") {
+		t.Fatalf("asked %q", asked)
+	}
+}

@@ -310,9 +310,10 @@ placet deliver
 
 deliver finds the waiting run of a workflow listed in `.placet/delivery`
 (or takes `--run <id>`), and waits up to `--timeout` for it to start if it
-is not there yet. It approves a pending deployment if the Environment
-requires reviewers (only when a profile names that workflow, Environment
-and the run's branch or tag), verifies the job's key, and shows what it
+is not there yet. Runs on a branch or tag no profile allows, and pull request
+runs, are skipped. deliver approves a pending deployment if the Environment
+requires reviewers, also one that comes up while it waits (only when a
+profile names that workflow, Environment and the run's branch or tag), verifies the job's key, and shows what it
 found:
 
 ```

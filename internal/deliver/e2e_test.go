@@ -1429,7 +1429,6 @@ func TestDeliverDoesNotApproveRunsNoProfileAllows(t *testing.T) {
 	}{
 		"branch":       {"main", "push", "release", "no profile in .placet/delivery allows .github/workflows/release.yml on main"},
 		"pull request": {"v1.2.3", "pull_request", "release", "started by pull_request"},
-		"environment":  {"v1.2.3", "push", "other", "not approving environment other"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSetup(t)
@@ -1437,7 +1436,9 @@ func TestDeliverDoesNotApproveRunsNoProfileAllows(t *testing.T) {
 			s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: tc.env, CanApprove: true}}
 			deps := s.deps(t)
 			deps.Confirm = func(q string) (bool, error) { t.Fatalf("asked %q", q); return false, nil }
-			err := deliver.Deliver(context.Background(), deps, opts)
+			o := opts
+			o.RunID = 100
+			err := deliver.Deliver(context.Background(), deps, o)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || len(s.gh.approved) != 0 {
 				t.Fatalf("got %v, approved %v", err, s.gh.approved)
 			}
@@ -1749,4 +1750,84 @@ func TestRateLimitDoesNotOutlastTheTimeout(t *testing.T) {
 			t.Fatalf("the wait is not reported:\n%s", s.out.String())
 		}
 	})
+}
+
+// An Environment that comes up while deliver waits is approved, and a
+// temporary error meanwhile does not end the wait or ask twice.
+func TestDeliverApprovesWhileWaiting(t *testing.T) {
+	s := newSetup(t)
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) { asked = append(asked, q); return true, nil }
+	received := make(chan error, 1)
+	go func() {
+		for !strings.Contains(out.String(), "for the run to ask for secrets") {
+			time.Sleep(time.Millisecond)
+		}
+		s.gh.mu.Lock()
+		s.gh.fail = map[string][]error{"ApproveDeployment": {apiError(502)}}
+		s.gh.pending = []github.PendingDeployment{
+			{EnvironmentID: 8, EnvironmentName: "docs", CanApprove: true},
+			{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true},
+		}
+		s.gh.mu.Unlock()
+		for s.approvals() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		received <- s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")()
+	}()
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if err := <-received; err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || !strings.HasPrefix(asked[0], "Approve the deployment of run 100 to environment release") {
+		t.Fatalf("asked %q", asked)
+	}
+	if fmt.Sprint(s.gh.approved) != "[7]" || strings.Count(out.String(), "Not approving environment docs: no profile") != 1 {
+		t.Fatalf("approved %v\n%s", s.gh.approved, out.String())
+	}
+}
+
+// Runs on a ref no profile allows are not picked, and named once.
+func TestDeliverSkipsRunsOnOtherRefs(t *testing.T) {
+	s := newSetup(t)
+	other := s.gh.run
+	s.gh.run.ID, s.gh.run.HeadBranch = 101, "main"
+	s.gh.otherRuns = []github.Run{other}
+	done := s.receiveInBackground(t, s.prepare(t, "keystore"))
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	if err := deliver.Deliver(context.Background(), deps, opts); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), "Skipping run 101: no profile in .placet/delivery allows .github/workflows/release.yml on main.") != 1 {
+		t.Fatalf("%s", out.String())
+	}
+}
+
+// pull_request_target runs on the base branch, so its ref can fit a profile
+// although the job may build a stranger's code.
+func TestDeliverRefusesPullRequestTarget(t *testing.T) {
+	s := newSetup(t)
+	base := s.iss.claims
+	s.iss.claims = func(aud string) map[string]any {
+		c := base(aud)
+		c["event_name"] = "pull_request_target"
+		return c
+	}
+	s.prepare(t, "keystore")
+	deps := s.deps(t)
+	deps.Confirm = func(q string) (bool, error) { t.Errorf("asked %q", q); return false, nil }
+	err := deliver.Deliver(context.Background(), deps, opts)
+	if err == nil || !strings.Contains(err.Error(), "started by pull_request_target: pull request runs get no secrets") || len(s.refsEver()) != 0 {
+		t.Fatalf("got %v, refs %v", err, s.refsEver())
+	}
 }
