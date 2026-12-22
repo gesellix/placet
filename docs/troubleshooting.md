@@ -30,6 +30,13 @@ The tag's commit has no run of a profiled workflow for that tag: the
 workflow is not triggered by the tag, or its path in the profile does not
 match the file. Runs of the same commit on a branch do not count.
 
+### deliver --tag: `Skipping run <id>: <login> started it by hand after your approval ...`
+
+The approval at the start covers runs started by hand only if deliver could
+list them for you. Check who started the run and with which inputs, then
+serve it with `placet deliver --run <id>`. For a release you start by hand,
+start the workflow first, then `placet deliver --tag <tag>`.
+
 ### deliver --tag: `read <secret>: ...`
 
 Reading the secrets once at the start failed, before any job was served: a

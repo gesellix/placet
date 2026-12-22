@@ -152,6 +152,12 @@ The two kinds are protected differently:
   memory could get them. A passphrase opens the whole vault behind it, so
   keep a project's release secrets in a vault of their own.
 
+- The approval at the start of `deliver --tag` covers profiles, for one tag
+  and commit, not single runs. Runs that someone starts by hand
+  (`workflow_dispatch`) after it are skipped: the code is the tagged one, but
+  whoever starts a run chooses its inputs. Runs started by hand before are
+  listed for the approval.
+
 ## What placet relies on
 
 - **GitHub** for the identity of runs and jobs (OIDC tokens, the jobs API),

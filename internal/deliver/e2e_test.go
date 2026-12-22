@@ -1775,23 +1775,38 @@ func TestRateLimitDoesNotOutlastTheTimeout(t *testing.T) {
 			t.Fatalf("the wait is not reported:\n%s", out.String())
 		}
 	})
-	t.Run("follow", func(t *testing.T) {
-		s := newSetup(t)
-		s.gh.fail = map[string][]error{"CommitRuns": repeat(long, 10)}
-		deps := s.deps(t)
-		clock := &fakeClock{now: time.Now()}
-		deps.Now, deps.Sleep = clock.Now, clock.Sleep
-		start := clock.Now()
-		follow := limits
-		follow.Tag, follow.FollowTimeout, follow.ScanInterval = "v1.2.3", 2*time.Hour, 10*time.Second
-		err := deliver.Deliver(context.Background(), deps, follow)
-		if err == nil || !strings.Contains(err.Error(), "started for v1.2.3 within 15 minutes") {
-			t.Fatalf("got %v", err)
-		}
-		if took := clock.Now().Sub(start); took != limits.Timeout {
-			t.Fatalf("took %s", took)
-		}
-	})
+	for name, atStart := range map[string]bool{"follow": false, "follow, first look": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			deps := s.deps(t)
+			limited := map[string][]error{"CommitRuns": repeat(long, 10)}
+			want := "started for v1.2.3 within 15 minutes"
+			if atStart {
+				s.gh.fail = limited
+				want = "the runs of v1.2.3 could not be listed within 15 minutes (last error:"
+				deps.Confirm = func(string) (bool, error) { t.Error("asked without knowing the runs"); return false, nil }
+			} else {
+				deps.Confirm = func(string) (bool, error) {
+					s.gh.mu.Lock()
+					defer s.gh.mu.Unlock()
+					s.gh.fail = limited
+					return true, nil
+				}
+			}
+			clock := &fakeClock{now: time.Now()}
+			deps.Now, deps.Sleep = clock.Now, clock.Sleep
+			start := clock.Now()
+			follow := limits
+			follow.Tag, follow.FollowTimeout, follow.ScanInterval = "v1.2.3", 2*time.Hour, 10*time.Second
+			err := deliver.Deliver(context.Background(), deps, follow)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v", err)
+			}
+			if took := clock.Now().Sub(start); took != limits.Timeout {
+				t.Fatalf("took %s", took)
+			}
+		})
+	}
 	t.Run("receive", func(t *testing.T) {
 		s := newSetup(t)
 		s.gh.fail = map[string][]error{"RefBlob": repeat(long, 10)}

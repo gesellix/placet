@@ -102,13 +102,15 @@ refs/placet/<run>-<attempt>-<check run>, which holds only the encrypted
 payload.
 
 With --tag, deliver follows a release: every run of a workflow listed in
-.placet/delivery for the tag's commit, also runs that start later, until
+.placet/delivery for the tag's commit, also runs that events start later, until
 all of them have ended (or --follow-timeout). It shows the profiles that
 allow the tag and asks once; then it asks for the passphrases and reads
 each secret once, so that a mistake shows before any job waits. That one
 approval covers those profiles, that commit, and the attempt of each run
 it sees first, each job once; a re-run and anything else is asked for job
-by job. Jobs are served as they ask, side by side.
+by job. Jobs are served as they ask, side by side. Runs started by hand
+(workflow_dispatch) count only if they are there when deliver starts, which
+then lists them; later ones are skipped (serve them with --run).
 
 While it waits, deliver keeps the computer from sleeping where the system
 allows it (macOS, Windows, Linux with logind or elogind); a closed laptop
