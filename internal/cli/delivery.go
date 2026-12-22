@@ -308,7 +308,7 @@ environment, and GITHUB_TOKEN in the step's environment.`,
 	prepare := &cobra.Command{
 		Use:   "prepare <secret>...",
 		Short: "Create the ephemeral key, request the OIDC token, write the request",
-		Args:  cobra.MinimumNArgs(1),
+		Args:  cobra.ArbitraryArgs, // none is reported below, naming the action's input
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := splitNames(args)
 			if err := runner.SecretNamesValid(names); err != nil {

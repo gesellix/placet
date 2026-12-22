@@ -312,6 +312,32 @@ The payload was made for another job key or another run, attempt or job,
 for example a ref left over from an earlier attempt. Nothing was written.
 Rerun the job and deliver again.
 
+### receive: `the job has no environment, which every delivery profile requires: ...`
+
+Add `environment: <name>` to the job, with the Environment its profile in
+`.placet/delivery` names. Without one, deliver could never serve the job, so
+it fails at once instead of waiting for its timeout.
+
+### receive: `no secrets requested: set the "secrets" input of the receive action ...`
+
+The `secrets` input is missing or empty, for example because an expression
+in it gave an empty string.
+
+### receive: `placet setup: release <version> of gesellix/placet: ...`, `placet setup: download of <file>: ...`
+
+The setup step could not download the release, also after a few more
+attempts for server errors and network failures. The end of the message is
+the reason. Re-run the job; for `HTTP 403` or `HTTP 429`, the token's rate
+limit may be used up, so wait first.
+
+### cleanup: `::warning::cleanup got no directory, but there are work directories of placet receive ...`
+
+The `dir` input was empty. Usually the step ID in
+`${{ steps.<id>.outputs.dir }}` does not match the `receive` step. The
+secrets of this job may still be on the runner, which matters on
+self-hosted ones: fix the ID and remove the directory. The directory can
+also belong to another job that runs on the same machine.
+
 ### receive: `<version> was released before the rename to placet and cannot be installed by this action; choose a later release`
 
 The `version` input names a release from before the project was renamed.

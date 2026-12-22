@@ -114,3 +114,31 @@ test('download checks the size also without content-length', async () => {
   const big = Buffer.alloc(lib.MAX_BINARY + 1);
   await assert.rejects(lib.download({ ...args, fetch: fakeFetch({ body: big }) }), /larger than/);
 });
+
+test('download tries again after temporary failures and names the cause', async () => {
+  const release = JSON.stringify({ assets: [{ name: 'a', url: 'https://api.github.com/repos/o/r/releases/assets/7' }] });
+  const run = async (answers) => {
+    let calls = 0;
+    const fetch = async () => {
+      const a = answers[Math.min(calls, answers.length - 1)];
+      calls += 1;
+      if (a instanceof Error) throw a;
+      return new Response(a.body, { status: a.status || 200 });
+    };
+    const result = lib.download({ fetch, repository: 'o/r', version: 'v1.0.0', asset: 'a', retryDelaysMs: [1, 1, 1] });
+    return { data: await result.catch((err) => err), calls };
+  };
+  const offline = Object.assign(new TypeError('fetch failed'), { cause: new Error('connect ECONNREFUSED') });
+
+  const ok = await run([offline, { body: release }, { status: 502 }, { body: 'binary' }]);
+  assert.strictEqual(String(ok.data), 'binary');
+  assert.strictEqual(ok.calls, 4);
+
+  const down = await run([offline]);
+  assert.strictEqual(down.data.message, 'release v1.0.0 of o/r: fetch failed: connect ECONNREFUSED');
+  assert.strictEqual(down.calls, 4);
+
+  const missing = await run([{ status: 404 }]);
+  assert.match(missing.data.message, /release v1.0.0 of o\/r: HTTP 404/);
+  assert.strictEqual(missing.calls, 1);
+});

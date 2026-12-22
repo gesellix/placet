@@ -78,21 +78,59 @@ function verify(data, want, asset) {
   }
 }
 
+function tooLarge(bytes, limit) {
+  return Object.assign(new Error(`download of ${bytes} bytes is larger than ${limit}`), { tooLarge: true });
+}
+
 async function readLimited(res, limit) {
   const len = Number(res.headers.get('content-length') || 0);
   if (len > limit) {
-    throw new Error(`download of ${len} bytes is larger than ${limit}`);
+    throw tooLarge(len, limit);
   }
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > limit) {
-    throw new Error(`download of ${buf.length} bytes is larger than ${limit}`);
+    throw tooLarge(buf.length, limit);
   }
   return buf;
 }
 
+const RETRY_DELAYS_MS = [1000, 2000, 4000];
+
+// attempt runs one request and reads its answer; what names it in errors.
+// Network failures, server errors and 429 are tried again, since one blip
+// would otherwise fail a release job. The checksum is checked afterwards,
+// so repeating a download is safe.
+async function attempt(what, request, read, delays) {
+  for (let n = 0; ; n += 1) {
+    let failure;
+    let again = true;
+    try {
+      const res = await request();
+      if (res.ok) {
+        return await read(res);
+      }
+      failure = `HTTP ${res.status}`;
+      again = res.status >= 500 || res.status === 429;
+      if (res.status === 403 || res.status === 429) {
+        failure += ' (rate limit, or the token may not read the repository)';
+      }
+    } catch (err) {
+      if (err.tooLarge) {
+        throw err;
+      }
+      // Node's fetch says only "fetch failed" and keeps the reason in cause.
+      failure = err.cause ? `${err.message}: ${err.cause.message || err.cause.code || err.cause}` : err.message;
+    }
+    if (!again || n >= delays.length) {
+      throw new Error(`${what}: ${failure}`);
+    }
+    await new Promise((resolve) => { setTimeout(resolve, delays[n]); });
+  }
+}
+
 // download fetches an asset through the GitHub API, which works for public
 // and (with a token that can read the repository) private repositories.
-async function download({ fetch, repository, version, asset, token, timeoutMs = 120000 }) {
+async function download({ fetch, repository, version, asset, token, timeoutMs = 120000, retryDelaysMs = RETRY_DELAYS_MS }) {
   const api = 'https://api.github.com';
   const headers = { 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'placet-setup' };
   if (token) {
@@ -100,20 +138,23 @@ async function download({ fetch, repository, version, asset, token, timeoutMs = 
   }
   const signal = () => AbortSignal.timeout(timeoutMs);
   const relURL = `${api}/repos/${repository}/releases/tags/${encodeURIComponent(version)}`;
-  const rel = await fetch(relURL, { headers: { ...headers, Accept: 'application/vnd.github+json' }, signal: signal() });
-  if (!rel.ok) {
-    throw new Error(`release ${version} of ${repository}: HTTP ${rel.status}`);
-  }
-  const info = JSON.parse((await readLimited(rel, 4 * 1024 * 1024)).toString('utf8'));
+  const rel = await attempt(
+    `release ${version} of ${repository}`,
+    () => fetch(relURL, { headers: { ...headers, Accept: 'application/vnd.github+json' }, signal: signal() }),
+    (res) => readLimited(res, 4 * 1024 * 1024),
+    retryDelaysMs,
+  );
+  const info = JSON.parse(rel.toString('utf8'));
   const found = (info.assets || []).find((a) => a.name === asset);
   if (!found || typeof found.url !== 'string' || !found.url.startsWith(`${api}/repos/${repository}/releases/assets/`)) {
     throw new Error(`release ${version} of ${repository} has no asset ${asset}`);
   }
-  const res = await fetch(found.url, { headers: { ...headers, Accept: 'application/octet-stream' }, signal: signal(), redirect: 'follow' });
-  if (!res.ok) {
-    throw new Error(`download of ${asset}: HTTP ${res.status}`);
-  }
-  return readLimited(res, MAX_BINARY);
+  return attempt(
+    `download of ${asset}`,
+    () => fetch(found.url, { headers: { ...headers, Accept: 'application/octet-stream' }, signal: signal(), redirect: 'follow' }),
+    (res) => readLimited(res, MAX_BINARY),
+    retryDelaysMs,
+  );
 }
 
 module.exports = { parseReleases, resolveVersion, assetName, expectedSum, verify, download, MAX_BINARY };

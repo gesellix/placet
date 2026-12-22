@@ -59,6 +59,6 @@ test('install needs RUNNER_TEMP before downloading', async () => {
 });
 
 test('errorAnnotation escapes the message', () => {
-  assert.strictEqual(errorAnnotation(new Error('100% bad\r\nnext')), '::error::100%25 bad%0D%0Anext');
-  assert.strictEqual(errorAnnotation('plain'), '::error::plain');
+  assert.strictEqual(errorAnnotation(new Error('100% bad\r\nnext')), '::error::placet setup: 100%25 bad%0D%0Anext');
+  assert.strictEqual(errorAnnotation('plain'), '::error::placet setup: plain');
 });
