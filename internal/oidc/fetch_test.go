@@ -2,10 +2,12 @@ package oidc
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // routes answers requests by URL; anything else is a 404.
@@ -28,6 +30,7 @@ func discovery(issuer, jwks string) string {
 }
 
 func TestFetchKeySet(t *testing.T) {
+	fastRetries(t)
 	s := newSigner(t)
 	disc := Issuer + "/.well-known/openid-configuration"
 	jwksURL := Issuer + "/.well-known/jwks"
@@ -59,5 +62,53 @@ func TestFetchKeySet(t *testing.T) {
 				t.Fatalf("got %v", err)
 			}
 		})
+	}
+}
+
+// fastRetries makes the waits between attempts short.
+func fastRetries(t *testing.T) {
+	t.Helper()
+	old := retryDelays
+	retryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { retryDelays = old })
+}
+
+type flaky struct {
+	http.RoundTripper
+	failures int // answers 503 this often first
+	calls    int
+}
+
+func (f *flaky) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.calls++
+	if f.calls <= f.failures {
+		return &http.Response{StatusCode: 503, Status: "503 Service Unavailable", Body: http.NoBody, Request: r}, nil
+	}
+	return f.RoundTripper.RoundTrip(r)
+}
+
+func TestFetchKeySetRetries(t *testing.T) {
+	fastRetries(t)
+	jwksURL := Issuer + "/.well-known/jwks"
+	ok := routes{
+		Issuer + "/.well-known/openid-configuration": {200, discovery(Issuer, jwksURL)},
+		jwksURL: {200, string(newSigner(t).jwks(t))},
+	}
+	f := &flaky{RoundTripper: ok, failures: 3}
+	if _, err := FetchKeySet(context.Background(), &http.Client{Transport: f}); err != nil || f.calls != 5 {
+		t.Fatalf("%d calls, %v", f.calls, err)
+	}
+
+	f = &flaky{RoundTripper: ok, failures: 100}
+	_, err := FetchKeySet(context.Background(), &http.Client{Transport: f})
+	var status *StatusError
+	if !errors.As(err, &status) || !status.Transient() || f.calls != 4 {
+		t.Fatalf("%d calls, %v", f.calls, err)
+	}
+
+	// Other answers are final.
+	f = &flaky{RoundTripper: routes{}}
+	if _, err := FetchKeySet(context.Background(), &http.Client{Transport: f}); err == nil || f.calls != 1 {
+		t.Fatalf("%d calls, %v", f.calls, err)
 	}
 }

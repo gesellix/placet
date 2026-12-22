@@ -145,6 +145,18 @@ vault. Fix the profile or the workflow; deliver would refuse the same.
 The run was re-run after the job asked for secrets, so the request belongs
 to an older attempt. Deliver to the current attempt once its job asks.
 
+### deliver: `run <run>, check run <id>: ... (nothing was published, trying again)`
+
+With `--tag`, a temporary error (GitHub or the network) stopped a delivery
+before anything was sent. deliver tries again in the next round, without
+asking twice. If the run ends first, the last error is part of the result.
+
+### deliver: `the runs of <tag> ended without asking for secrets`
+
+Every run deliver followed has ended, and none of their jobs published a
+request: an earlier job failed, the receiving job was skipped, or nobody
+approved its Environment. Look at the runs.
+
 ### deliver: `not approving environment <env>: ... (approve it in GitHub if you mean to)`
 
 The run waits for an Environment, but no profile in `.placet/delivery`

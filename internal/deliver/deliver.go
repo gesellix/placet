@@ -119,11 +119,16 @@ type deliverer struct {
 	// unlockedAt is when the passphrases were entered while following a
 	// tag, zero when they are not kept; guarded by askMu.
 	unlockedAt time.Time
+	// agreed holds the jobs, with their secrets, you said yes to; guarded
+	// by askMu.
+	agreed map[string]bool
+	// ackedSeen: a request had an acknowledgement before deliver served it.
+	ackedSeen bool
 }
 
 // confirmJob asks whether to deliver to the job, unless the approval at
 // the start covers it. Called under askMu.
-func (d *deliverer) confirmJob(v *verified) error {
+func (d *deliverer) confirmJob(v *verified, requested []string) error {
 	if d.covered != nil && d.unlockedAt.IsZero() {
 		// Forgotten after --keep-unlocked: this job asks for them again.
 		d.unlockedAt = d.now()
@@ -132,7 +137,17 @@ func (d *deliverer) confirmJob(v *verified) error {
 		d.logf("  approved  by your approval at the start")
 		return nil
 	}
-	return d.confirm("Deliver these secrets to this job?")
+	// A delivery that is tried again after a temporary error does not ask
+	// twice for the same secrets.
+	key := v.claims.CheckRunID + " " + strings.Join(requested, " ")
+	if d.agreed[key] {
+		return nil
+	}
+	if err := d.confirm("Deliver these secrets to this job?"); err != nil {
+		return err
+	}
+	d.agreed[key] = true
+	return nil
 }
 
 // forget wipes the kept passphrases and identity; the next use asks again.
@@ -202,7 +217,7 @@ func (d *deliverer) confirm(question string) error {
 
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
-	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, noted: map[string]bool{}, takenUp: map[string]bool{}}
+	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, noted: map[string]bool{}, takenUp: map[string]bool{}, agreed: map[string]bool{}}
 	if d.Commands != nil {
 		defer d.Commands.Close()
 	}
@@ -335,36 +350,45 @@ func (d *deliverer) approve(run *github.Run) error {
 		return fmt.Errorf("list pending deployments: %w", err)
 	}
 	for _, p := range pending {
-		if !p.CanApprove {
-			// Following a tag asks again every round: say it once per run.
-			key := fmt.Sprintf("%d/%d/%s", run.ID, run.Attempt, p.EnvironmentName)
-			if !d.noted[key] {
-				d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
-				d.noted[key] = true
-			}
-			continue
-		}
-		// The job's request, and with it the OIDC check, only comes after
-		// the approval. Approving also releases the Environment's own
-		// secrets, so check first what can be known about the run.
-		if err := d.approvalFits(run, p.EnvironmentName); err != nil {
-			return fmt.Errorf("not approving environment %s: %w (approve it in GitHub if you mean to)", p.EnvironmentName, err)
-		}
-		if d.approvedEnv != nil && d.approvedEnv(run, p.EnvironmentName) {
-			if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, "approved with placet deliver --tag"); err != nil {
-				return fmt.Errorf("approve environment %s: %w", p.EnvironmentName, err)
-			}
-			d.logf("Approved environment %s of run %d (covered by your approval at the start).", p.EnvironmentName, run.ID)
-			continue
-		}
-		if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
+		if err := d.approveEnvironment(run, p); err != nil {
 			return err
 		}
-		if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, "approved with placet deliver"); err != nil {
-			return fmt.Errorf("approve environment %s: %w", p.EnvironmentName, err)
-		}
-		d.logf("Approved environment %s.", p.EnvironmentName)
 	}
+	return nil
+}
+
+// approvalKey names one Environment of one attempt of a run.
+func approvalKey(run *github.Run, env string) string {
+	return fmt.Sprintf("%d/%d/%s", run.ID, run.Attempt, env)
+}
+
+// approveEnvironment approves one pending deployment, if you can.
+func (d *deliverer) approveEnvironment(run *github.Run, p github.PendingDeployment) error {
+	if !p.CanApprove {
+		// Asked again every round: say it once per attempt.
+		key := approvalKey(run, p.EnvironmentName)
+		if !d.noted[key] {
+			d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
+			d.noted[key] = true
+		}
+		return nil
+	}
+	// The job's request, and with it the OIDC check, only comes after the
+	// approval. Approving also releases the Environment's own secrets, so
+	// check first what can be known about the run.
+	if err := d.approvalFits(run, p.EnvironmentName); err != nil {
+		return fmt.Errorf("not approving environment %s: %w (approve it in GitHub if you mean to)", p.EnvironmentName, err)
+	}
+	comment, note := "approved with placet deliver", ""
+	if d.approvedEnv != nil && d.approvedEnv(run, p.EnvironmentName) {
+		comment, note = "approved with placet deliver --tag", " (covered by your approval at the start)"
+	} else if err := d.confirm(fmt.Sprintf("Approve the deployment of run %d to environment %s?", run.ID, p.EnvironmentName)); err != nil {
+		return err
+	}
+	if err := d.GitHub.ApproveDeployment(run.ID, p.EnvironmentID, comment); err != nil {
+		return fmt.Errorf("approve environment %s: %w", p.EnvironmentName, err)
+	}
+	d.logf("Approved environment %s of run %d%s.", p.EnvironmentName, run.ID, note)
 	return nil
 }
 
@@ -539,6 +563,7 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 				d.logf("Skipping the request of check run %s: it has an acknowledgement already, from an earlier delivery.\n"+
 					"  If that job still waits, another job uploaded the acknowledgement: check the run, then re-run the job.", id)
 				d.noted[key] = true
+				d.ackedSeen = true
 			}
 			continue
 		}
@@ -569,11 +594,28 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 	return out, nil
 }
 
+// notPublished marks a failure before the payload was published: nothing
+// happened yet, so the delivery can be tried again.
+type notPublished struct{ error }
+
+func (e notPublished) Unwrap() error { return e.error }
+
+// canRetry reports whether a failed delivery may work a moment later: a
+// temporary error, before anything was published.
+func canRetry(err error) bool {
+	var early notPublished
+	if !errors.As(err, &early) {
+		return false
+	}
+	_, transient := github.Transient(err)
+	return transient
+}
+
 func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) error {
 	req := p.req
 	v, err := d.checkRequest(ctx, run, p)
 	if err != nil {
-		return err
+		return notPublished{err}
 	}
 	job := v.job
 	// One job's summary, question and secret reading stay together; the
@@ -582,7 +624,7 @@ func (d *deliverer) deliverOne(ctx context.Context, run *github.Run, p pending) 
 	sealed, nonce, binding, err := d.prepare(ctx, v, req)
 	d.askMu.Unlock()
 	if err != nil {
-		return err
+		return notPublished{err}
 	}
 	return d.publish(ctx, run, job, binding, nonce, sealed)
 }
@@ -625,7 +667,7 @@ func (d *deliverer) prepare(ctx context.Context, v *verified, req *delivery.Requ
 		d.logf("  warning   this job runs an older receive action (request format %d), which does not check\n"+
 			"            who delivered; update gesellix/placet/receive in the workflow", req.Format)
 	}
-	if err := d.confirmJob(v); err != nil {
+	if err := d.confirmJob(v, req.Secrets); err != nil {
 		return nil, "", delivery.Binding{}, err
 	}
 
@@ -828,11 +870,11 @@ func (d *deliverer) secret(ctx context.Context, name string, local *localvault.E
 func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Job, b delivery.Binding, nonce string, sealed []byte) (err error) {
 	sha, err := d.GitHub.CreateBlob(sealed)
 	if err != nil {
-		return fmt.Errorf("upload the payload: %w", err)
+		return notPublished{fmt.Errorf("upload the payload: %w", err)}
 	}
 	ref := delivery.PayloadRef(b)
 	if err := d.createRef(ref, sha); err != nil {
-		return err
+		return notPublished{err}
 	}
 	defer func() {
 		if delErr := d.GitHub.DeleteRef(ref); delErr != nil {

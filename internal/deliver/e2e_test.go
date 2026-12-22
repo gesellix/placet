@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -234,10 +235,21 @@ func (f *fakeGitHub) ArtifactFile(id int64, file string) ([]byte, error) {
 	return nil, errors.New("no such artifact")
 }
 func (f *fakeGitHub) PendingDeployments(int64) ([]github.PendingDeployment, error) {
-	return f.pending, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.failing("PendingDeployments"); err != nil {
+		return nil, err
+	}
+	return append([]github.PendingDeployment(nil), f.pending...), nil
 }
 func (f *fakeGitHub) ApproveDeployment(_, envID int64, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.failing("ApproveDeployment"); err != nil {
+		return err
+	}
 	f.approved = append(f.approved, envID)
+	f.pending = slices.DeleteFunc(f.pending, func(p github.PendingDeployment) bool { return p.EnvironmentID == envID })
 	return nil
 }
 func (f *fakeGitHub) CreateBlob(data []byte) (string, error) {
@@ -251,6 +263,9 @@ func (f *fakeGitHub) CreateBlob(data []byte) (string, error) {
 func (f *fakeGitHub) CreateRef(ref, sha string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.failing("CreateRef"); err != nil {
+		return err
+	}
 	if _, ok := f.refs[ref]; ok {
 		return &api.HTTPError{StatusCode: http.StatusUnprocessableEntity, Message: "Reference already exists", Headers: http.Header{}}
 	}

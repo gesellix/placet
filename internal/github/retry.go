@@ -46,6 +46,11 @@ func Transient(err error) (after time.Duration, ok bool) {
 		}
 		return 0, false
 	}
+	// Errors of other clients (the OIDC keys) say so themselves.
+	var other interface{ Transient() bool }
+	if errors.As(err, &other) {
+		return 0, other.Transient()
+	}
 	var netErr net.Error
 	if errors.As(err, &netErr) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded) {
 		return 0, true

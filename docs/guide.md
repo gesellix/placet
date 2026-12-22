@@ -380,7 +380,10 @@ the question.
 
 The approval covers those profiles, that commit, and the attempt of each
 run that deliver sees first, each job once. A re-run (a new attempt), or a
-job that fits none of those profiles, is asked for job by job. deliver
+job that fits none of those profiles, is asked for job by job. If GitHub
+does not answer for a moment before anything was sent to a job, deliver
+tries that job again by itself, and the same goes for approving an
+Environment. deliver
 ends when every run it follows has ended and every delivery is done, or
 after `--follow-timeout` (default 2 hours); Ctrl-C stops it and removes
 any payload that is still published.
