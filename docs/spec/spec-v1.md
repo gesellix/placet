@@ -129,6 +129,7 @@ infrastructure.
 | Cloud KMS signing via workload identity federation | No key material on the runner | Needs cloud infrastructure. apksigner can use PKCS#11 keystores ([apksigner docs](https://developer.android.com/tools/apksigner)); PGP and Apple codesign with cloud KMS keys are impractical **(unverified)**. |
 | Secret managers with GitHub OIDC (HashiCorp Vault JWT auth, 1Password, Infisical and others) | Secrets released to runs that match OIDC claims, such as the environment | External vault infrastructure or a hosted service, which goal 5 excludes. |
 | fastlane match, SOPS, git-crypt | Encrypted secrets in git | CI still needs a long-lived decryption key or passphrase. |
+| [OpenSesam](https://opensesam.org/) (`sesam`, added 2026-12-22) | Encrypted secrets in git for teams: age (post-quantum optional), hybrid signatures, a signed audit log | CI uses a long-lived age or SSH identity of its own ([FAQ](https://opensesam.org/docs/faq.html)). Its documentation describes no approval per run and no OIDC binding. |
 | Bintray and Keybase era (vendor-held keys, out-of-band signing) | Inspiration for v0 | Bintray shut down in 2021. |
 | [OpenPubkey](https://github.com/openpubkey/openpubkey) | Binds a workload's public key to a GitHub OIDC ID token through the `aud` claim | Binds signing keys and delivers no secrets. placet uses the same binding idea for an encryption key (section 6.3). |
 
