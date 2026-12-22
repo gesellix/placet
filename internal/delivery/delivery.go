@@ -136,8 +136,23 @@ func (r *Request) Validate() error {
 	return nil
 }
 
+// checkFormat refuses a newer format by its number, before the strict
+// parsing below would only name the first field it does not know.
+func checkFormat(data []byte, what string, newest int) error {
+	var v struct {
+		Format int `json:"format"`
+	}
+	if err := json.Unmarshal(data, &v); err == nil && v.Format > newest {
+		return fmt.Errorf("%s format %d, this placet reads up to %d (update placet)", what, v.Format, newest)
+	}
+	return nil // anything else is reported by the parser
+}
+
 // ParseRequest reads and validates a request.
 func ParseRequest(data []byte) (*Request, error) {
+	if err := checkFormat(data, "request", RequestFormat); err != nil {
+		return nil, err
+	}
 	var r Request
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -161,6 +176,9 @@ type Ack struct {
 
 // ParseAck reads and checks an acknowledgement.
 func ParseAck(data []byte) (*Ack, error) {
+	if err := checkFormat(data, "acknowledgement", AckFormat); err != nil {
+		return nil, err
+	}
 	var a Ack
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

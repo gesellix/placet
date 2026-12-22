@@ -31,3 +31,14 @@ func TestInterruptibleReturnsTheRead(t *testing.T) {
 		t.Fatalf("%q %v", b, err)
 	}
 }
+
+func TestIsYes(t *testing.T) {
+	for line, want := range map[string]bool{
+		"y\n": true, "Y\r\n": true, " yes \n": true, "YES": true,
+		"": false, "\n": false, "n\n": false, "no\n": false, "yy\n": false, "ye\n": false, "sure\n": false,
+	} {
+		if isYes(line) != want {
+			t.Errorf("%q: want %v", line, want)
+		}
+	}
+}

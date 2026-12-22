@@ -127,8 +127,13 @@ func (TerminalPrompter) Confirm(question string) (bool, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}
-	answer := strings.ToLower(strings.TrimSpace(string(line)))
-	return answer == "y" || answer == "yes", nil
+	return isYes(string(line)), nil
+}
+
+// isYes reports whether a line answers a yes/no question with yes.
+func isYes(line string) bool {
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes"
 }
 
 // withYes adds --yes to a command that asks before changing something.
