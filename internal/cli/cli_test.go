@@ -16,6 +16,7 @@ import (
 	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
+	"github.com/gesellix/placet/internal/secret"
 )
 
 type fixedPrompter struct {
@@ -705,5 +706,32 @@ func TestReplaceASigningKey(t *testing.T) {
 	alice.answer(pass)
 	if out := alice.mustRun("", "vault", "verify"); !strings.Contains(out, "signed by alice") {
 		t.Fatalf("verify: %s", out)
+	}
+}
+
+// vault add --file stores the file unchanged, and refuses one that is too
+// large before storing anything.
+func TestVaultAddFile(t *testing.T) {
+	alice, _, _ := twoMaintainers(t)
+	path := filepath.Join(t.TempDir(), "key.p12")
+	if err := os.WriteFile(path, []byte{0, 0xff, '\n'}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alice.answer(pass)
+	alice.mustRun("", "vault", "add", "key", "--file", path)
+	alice.answer(pass)
+	if out := alice.mustRun("", "vault", "verify"); !strings.Contains(out, "key: ok (3 bytes, signed by alice)") {
+		t.Fatalf("verify: %s", out)
+	}
+
+	if err := os.Truncate(path, secret.MaxValueSize+1); err != nil {
+		t.Fatal(err)
+	}
+	alice.answer(pass)
+	if out, err := alice.run("", "vault", "add", "big", "--file", path); err == nil {
+		t.Fatalf("stored a file that is too large: %s", out)
+	}
+	if out := alice.mustRun("", "vault", "list"); strings.Contains(out, "big") {
+		t.Fatalf("list: %s", out)
 	}
 }

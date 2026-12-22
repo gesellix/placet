@@ -237,7 +237,11 @@ func TestFollowAsksAgainForANewAttempt(t *testing.T) {
 		if seen >= 2 {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case err := <-errc:
+			t.Fatalf("deliver ended early: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	s.gh.setRun(100, func(r *github.Run) { r.Attempt = 2 })
 	s.gh.mu.Lock()
@@ -605,10 +609,25 @@ func (b *blockingConfirm) confirm(q string) (bool, error) {
 	return <-b.answers, nil
 }
 
+// next returns the next question, or fails the test if none comes.
+func (b *blockingConfirm) next() string {
+	b.t.Helper()
+	select {
+	case q := <-b.asked:
+		return q
+	case <-time.After(10 * time.Second):
+		b.t.Fatal("no question was asked")
+		return ""
+	}
+}
+
 // newAttempt makes run 100 a re-run once deliver follows it.
-func (s *setup) newAttempt(out *syncWriter) {
-	for !strings.Contains(out.String(), "Following run 100") {
-		time.Sleep(time.Millisecond)
+func (s *setup) newAttempt(t *testing.T, out *syncWriter) {
+	t.Helper()
+	for start := time.Now(); !strings.Contains(out.String(), "Following run 100"); time.Sleep(time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("run 100 is not followed:\n%s", out.String())
+		}
 	}
 	s.gh.mu.Lock()
 	s.gh.run.Attempt = 2
@@ -633,9 +652,9 @@ func TestFollowGoesOnWhileAQuestionIsOpen(t *testing.T) {
 	errc := make(chan error, 1)
 	go func() { errc <- deliver.Deliver(context.Background(), deps, o) }()
 
-	s.newAttempt(out)
+	s.newAttempt(t, out)
 	first := s.startJob(t, job{"100", "2", "555", ".github/workflows/release.yml"}, "keystore")
-	if q := <-c.asked; q != `Deliver these secrets to job "sign" of run 100?` {
+	if q := c.next(); q != `Deliver these secrets to job "sign" of run 100?` {
 		t.Fatalf("asked %q", q)
 	}
 	// Unanswered so far; the other run's job gets its secrets anyway.
@@ -675,7 +694,7 @@ func TestFollowAsksOneQuestionAtATime(t *testing.T) {
 	errc := make(chan error, 1)
 	go func() { errc <- deliver.Deliver(context.Background(), deps, followOpts) }()
 
-	s.newAttempt(out)
+	s.newAttempt(t, out)
 	s.gh.mu.Lock()
 	s.gh.run.Status = "waiting"
 	s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
@@ -685,7 +704,7 @@ func TestFollowAsksOneQuestionAtATime(t *testing.T) {
 
 	var asked []string
 	for range 2 {
-		asked = append(asked, <-c.asked)
+		asked = append(asked, c.next())
 		time.Sleep(50 * time.Millisecond) // time for a second question to show up
 		c.answers <- true
 	}
@@ -719,9 +738,9 @@ func TestFollowTimeoutEndsAnOpenQuestion(t *testing.T) {
 	o.FollowTimeout = 700 * time.Millisecond
 	errc := make(chan error, 1)
 	go func() { errc <- deliver.Deliver(context.Background(), deps, o) }()
-	s.newAttempt(out)
+	s.newAttempt(t, out)
 	s.startJob(t, job{"100", "2", "555", ".github/workflows/release.yml"}, "keystore")
-	<-c.asked
+	c.next()
 	select {
 	case err := <-errc:
 		if err == nil || !strings.Contains(err.Error(), "stopped following v1.2.3") || errors.Is(err, deliver.ErrStopped) {

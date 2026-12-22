@@ -491,3 +491,18 @@ func TestSealRefusesPayloadsTheRunnerWouldRefuse(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A newer format is named as such, also when it brings fields this version
+// does not know.
+func TestNewerFormatAsksForAnUpdate(t *testing.T) {
+	newer := []byte(`{"format": 99, "something_new": true}`)
+	if _, err := ParseRequest(newer); err == nil || !strings.Contains(err.Error(), "request format 99") || !strings.Contains(err.Error(), "update placet") {
+		t.Errorf("request: %v", err)
+	}
+	if _, err := ParseAck(newer); err == nil || !strings.Contains(err.Error(), "acknowledgement format 99") || !strings.Contains(err.Error(), "update placet") {
+		t.Errorf("acknowledgement: %v", err)
+	}
+	if _, err := ParseRequest([]byte(`{"format": 2, "something_new": true}`)); err == nil || !strings.Contains(err.Error(), "something_new") {
+		t.Errorf("unknown field in a known format: %v", err)
+	}
+}

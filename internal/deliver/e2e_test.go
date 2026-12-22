@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1312,7 +1313,11 @@ func TestDeliverReplacesStaleRef(t *testing.T) {
 		if sha != "" && sha != stale {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case err := <-errc:
+			t.Fatalf("deliver ended early: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	waitDone := s.receiveInBackground(t, prep)
 	if err := <-errc; err != nil {
@@ -1934,5 +1939,37 @@ func TestDeliverLeavesAnotherDeliverysRef(t *testing.T) {
 	}
 	if left := s.refsLeft(); left["placet/100-1-555"] != "another" {
 		t.Fatalf("refs left: %v", left)
+	}
+}
+
+// GitHub replaces its signing key while deliver runs: the keys are fetched
+// again once, and the next job is served.
+func TestFollowSurvivesAKeyRotation(t *testing.T) {
+	s := newSetup(t)
+	s.twoRuns(t)
+	deps := s.deps(t)
+	var fetched atomic.Int32
+	keys := deps.KeySet
+	deps.KeySet = func(ctx context.Context) (oidc.KeySet, error) { fetched.Add(1); return keys(ctx) }
+	errc := make(chan error, 1)
+	go func() { errc <- deliver.Deliver(context.Background(), deps, followOpts) }()
+	if err := s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")(); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.iss.key = fresh
+	if err := s.startJob(t, job{"101", "1", "556", ".github/workflows/second.yml"}, "keystore")(); err != nil {
+		t.Fatal(err)
+	}
+	s.endRun(100)
+	s.endRun(101)
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if n := fetched.Load(); n != 2 {
+		t.Fatalf("fetched the keys %d times, want 2", n)
 	}
 }
