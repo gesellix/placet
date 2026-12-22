@@ -43,6 +43,9 @@ type follower struct {
 	d         *deliverer
 	tag, sha  string
 	workflows map[string]bool
+	// atStart holds the attempt of every run of the tag that was there
+	// before the question at the start.
+	atStart map[int64]int
 
 	mu   sync.Mutex // guards runs, said and the maps in them
 	runs map[int64]*followed
@@ -62,10 +65,12 @@ type follower struct {
 // each job once, as it asks: one approval at the start covers the profiles
 // that allow the tag, for this commit and the attempt of each run seen
 // first. A newer attempt (a re-run) and a profile outside that list are
-// asked for job by job. It ends when every run it follows has ended and
+// asked for job by job. Runs started by hand after that question are not
+// followed: whoever starts one chooses its inputs, and the maintainer may
+// have left the terminal, so asking would not help. It ends when every run it follows has ended and
 // every delivery is done, or at FollowTimeout.
 func (d *deliverer) follow(ctx context.Context) error {
-	f := &follower{d: d, tag: d.opts.Tag, workflows: map[string]bool{}, runs: map[int64]*followed{}, retrying: map[string]error{}, said: map[string]string{}}
+	f := &follower{d: d, tag: d.opts.Tag, workflows: map[string]bool{}, atStart: map[int64]int{}, runs: map[int64]*followed{}, retrying: map[string]error{}, said: map[string]string{}}
 	ref := "refs/tags/" + f.tag
 	sha, err := d.GitHub.TagCommit(f.tag)
 	if err != nil {
@@ -76,12 +81,17 @@ func (d *deliverer) follow(ctx context.Context) error {
 	for _, p := range d.Profiles.Profiles() {
 		if p.MatchesRef(ref) {
 			allowed = append(allowed, p)
+			f.workflows[p.Workflow] = true
 		}
 	}
 	if len(allowed) == 0 {
 		return fmt.Errorf("no profile in .placet/delivery allows %s", ref)
 	}
-	if err := d.approveUpFront(ctx, f.tag, sha, allowed); err != nil {
+	manual, err := f.listAtStart(ctx)
+	if err != nil {
+		return err
+	}
+	if err := d.approveUpFront(ctx, f.tag, sha, allowed, manual); err != nil {
 		return err
 	}
 	f.cover(allowed)
@@ -114,7 +124,6 @@ func (f *follower) cover(allowed []*profiles.Profile) {
 	profileNames := map[string]bool{}
 	envs := map[string]bool{}
 	for _, p := range allowed {
-		f.workflows[p.Workflow] = true
 		profileNames[p.Name] = true
 		envs[p.Environment] = true
 	}
@@ -188,18 +197,73 @@ func (f *follower) loop(ctx context.Context) error {
 	}
 }
 
-// track records a run of the tag; others (other workflows, runs of the
-// same commit on a branch, pull request runs) give nil.
+// byHand is the event of a run someone started by hand (or through the API)
+// with inputs of their choice.
+const byHand = "workflow_dispatch"
+
+// ofTag reports whether r is a run of the tag that a profile may serve, not
+// one of another workflow, of the same commit on a branch, or of a pull
+// request.
+func (f *follower) ofTag(r *github.Run) bool {
+	return f.workflows[r.Workflow()] && r.HeadBranch == f.tag && !isPullRequest(r.Event)
+}
+
+// listAtStart notes the runs that are there before the question at the
+// start, and returns the active ones that were started by hand.
+func (f *follower) listAtStart(ctx context.Context) ([]github.Run, error) {
+	d := f.d
+	poll := d.poller(d.now().Add(d.opts.Timeout))
+	for {
+		list, err := d.GitHub.CommitRuns(f.sha)
+		if err == nil {
+			var manual []github.Run
+			for _, r := range list {
+				if !f.ofTag(&r) {
+					continue
+				}
+				f.atStart[r.ID] = r.Attempt
+				if r.Event == byHand && r.Active() {
+					manual = append(manual, r)
+				}
+			}
+			return manual, nil
+		}
+		wait, err := poll.next(fmt.Errorf("list the runs of commit %s: %w", f.sha, err))
+		if err != nil {
+			return nil, stopped(err, "nothing was delivered")
+		}
+		if poll.expired() {
+			return nil, poll.timeout(fmt.Errorf("the runs of %s could not be listed within %s", f.tag, words(d.opts.Timeout)))
+		}
+		if err := d.sleep(ctx, wait); err != nil {
+			return nil, stopped(err, "nothing was delivered")
+		}
+	}
+}
+
+// track records a run of the tag; others, and runs started by hand since
+// the question at the start, give nil.
 func (f *follower) track(r github.Run) *followed {
-	if !f.workflows[r.Workflow()] || r.HeadBranch != f.tag || isPullRequest(r.Event) {
+	if !f.ofTag(&r) {
 		return nil
+	}
+	first, known := f.atStart[r.ID]
+	if !known {
+		if r.Event == byHand {
+			if key := fmt.Sprintf("byhand/%d", r.ID); r.Active() && !f.d.noted[key] {
+				f.d.noted[key] = true
+				f.d.logf("\nSkipping run %d: %s started it by hand after your approval. To serve it: placet deliver --run %d\n  %s", r.ID, r.Actor.Login, r.ID, r.HTMLURL)
+			}
+			return nil
+		}
+		first = r.Attempt
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fr := f.runs[r.ID]
 	switch {
 	case fr == nil:
-		fr = &followed{firstAttempt: r.Attempt, started: map[string]bool{}, asked: map[string]bool{}}
+		fr = &followed{firstAttempt: first, started: map[string]bool{}, asked: map[string]bool{}}
 		f.runs[r.ID] = fr
 		f.d.logf("\nFollowing run %d (attempt %d): %s, %s on %s by %s\n  %s", r.ID, r.Attempt, r.Workflow(), r.Event, r.HeadBranch, r.Actor.Login, r.HTMLURL)
 	case r.Attempt != fr.run.Attempt:
@@ -415,7 +479,7 @@ func sortedKeys[V any](m map[string]V) []string {
 // then unlocks everything that needs a passphrase and reads each secret once
 // (the values are discarded), so that a wrong passphrase or a broken vault
 // command shows now and not while a job waits.
-func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed []*profiles.Profile) error {
+func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed []*profiles.Profile, manual []github.Run) error {
 	d.logf("Tag %s, commit %s. These profiles allow it:", tag, sha)
 	seen := map[string]bool{}
 	var names []string
@@ -448,6 +512,13 @@ func (d *deliverer) approveUpFront(ctx context.Context, tag, sha string, allowed
 		}
 		readable = append(readable, name)
 	}
+	if len(manual) > 0 {
+		d.logf("\nStarted by hand already, and covered by your approval:")
+		for _, r := range manual {
+			d.logf("  run %d by %s: %s\n    %s", r.ID, r.Actor.Login, r.Workflow(), r.HTMLURL)
+		}
+	}
+	d.logf("\nRuns that someone starts by hand from now on are skipped.")
 	keep := "until it ends"
 	if d.opts.KeepUnlocked > 0 {
 		keep = fmt.Sprintf("for up to %s (--keep-unlocked), or until it ends", words(d.opts.KeepUnlocked))

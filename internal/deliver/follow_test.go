@@ -183,8 +183,8 @@ func TestFollowWaitsForRunsAndReadsSecretsFirst(t *testing.T) {
 		mu.Lock()
 		first := !strings.Contains(strings.Join(order, ","), "identity")
 		mu.Unlock()
-		if first && runs() != 0 {
-			t.Error("first unlocked after listing runs")
+		if first && runs() != 1 {
+			t.Error("first unlocked after following began")
 		}
 		note("identity")
 		return identity()
@@ -196,8 +196,8 @@ func TestFollowWaitsForRunsAndReadsSecretsFirst(t *testing.T) {
 		}
 	}()
 	deps.Confirm = func(string) (bool, error) {
-		if runs() != 0 {
-			t.Error("asked after listing runs")
+		if runs() != 1 {
+			t.Error("asked before the runs were looked at, or after following began")
 		}
 		note("confirm")
 		return true, nil
@@ -206,7 +206,7 @@ func TestFollowWaitsForRunsAndReadsSecretsFirst(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	// The question first, then the identity (once per secret read: the CLI
-	// keeps it unlocked), all before any run was listed.
+	// keeps it unlocked), all before deliver follows any run.
 	if len(order) < 2 || order[0] != "confirm" || strings.Count(strings.Join(order, ","), "confirm") != 1 {
 		t.Fatalf("order %v", order)
 	}
@@ -302,7 +302,7 @@ func TestFollowRefuses(t *testing.T) {
 		deps := s.deps(t)
 		deps.Identity = func() (age.Identity, error) { return nil, errors.New("wrong passphrase") }
 		err := deliver.Deliver(context.Background(), deps, followOpts)
-		if err == nil || !strings.Contains(err.Error(), "read keystore: wrong passphrase") || s.gh.commitRunsCalls != 0 {
+		if err == nil || !strings.Contains(err.Error(), "read keystore: wrong passphrase") || s.gh.commitRunsCalls != 1 {
 			t.Fatalf("got %v after %d listings", err, s.gh.commitRunsCalls)
 		}
 	})
@@ -808,5 +808,93 @@ func TestWaitingForARunUsesTheScanInterval(t *testing.T) {
 	}
 	if got := s.gh.activeRunsCalls; got != 11 {
 		t.Fatalf("listed %d times in 95s, want 11", got)
+	}
+}
+
+// Runs started by hand count only if the question at the start could list
+// them: the inputs of a later one are someone else's choice.
+func TestFollowRunsStartedByHand(t *testing.T) {
+	setUp := func(t *testing.T) (*setup, deliver.Deps, *syncWriter, *[]string) {
+		t.Helper()
+		s := newSetup(t)
+		s.twoRuns(t)
+		s.gh.otherRuns[0].Event = "workflow_dispatch"
+		s.gh.otherRuns[0].Actor.Login = "bob"
+		deps := s.deps(t)
+		out := &syncWriter{w: &bytes.Buffer{}}
+		deps.Out = out
+		asked := &[]string{}
+		deps.Confirm = func(q string) (bool, error) { *asked = append(*asked, q); return true, nil }
+		return s, deps, out, asked
+	}
+	t.Run("before", func(t *testing.T) {
+		s, deps, out, asked := setUp(t)
+		s.endRun(100)
+		done := s.startJob(t, job{"101", "1", "556", ".github/workflows/second.yml"}, "keystore")
+		go func() {
+			if done() == nil {
+				s.endRun(101)
+			}
+		}()
+		if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		if len(*asked) != 1 || !strings.Contains(out.String(), "run 101 by bob: .github/workflows/second.yml") {
+			t.Fatalf("asked %q\n%s", *asked, out.String())
+		}
+	})
+	t.Run("after", func(t *testing.T) {
+		s, deps, out, asked := setUp(t)
+		later := s.gh.otherRuns
+		s.gh.otherRuns = nil
+		deps.Confirm = func(q string) (bool, error) {
+			*asked = append(*asked, q)
+			s.gh.mu.Lock()
+			s.gh.otherRuns = later // while the question is open
+			s.gh.mu.Unlock()
+			return true, nil
+		}
+		s.startJob(t, job{"101", "1", "556", ".github/workflows/second.yml"}, "keystore")
+		first := s.startJob(t, job{"100", "1", "555", ".github/workflows/release.yml"}, "keystore")
+		go func() {
+			if first() == nil {
+				s.endRun(100)
+			}
+		}()
+		if err := deliver.Deliver(context.Background(), deps, followOpts); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		if refs := s.refsEver(); len(refs) != 1 || refs[0] != "placet/100-1-555" {
+			t.Fatalf("refs %v", refs)
+		}
+		if n := strings.Count(out.String(), "Skipping run 101: bob started it by hand"); n != 1 || len(*asked) != 1 {
+			t.Fatalf("said %d times, asked %q\n%s", n, *asked, out.String())
+		}
+	})
+}
+
+// A re-run that starts while the question at the start is open is not the
+// attempt that question was about.
+func TestFollowReRunDuringTheQuestion(t *testing.T) {
+	s := newSetup(t)
+	deps := s.deps(t)
+	var asked []string
+	deps.Confirm = func(q string) (bool, error) {
+		asked = append(asked, q)
+		if len(asked) == 1 {
+			s.gh.setRun(100, func(r *github.Run) { r.Attempt = 2; r.Status = "waiting" })
+			s.gh.mu.Lock()
+			s.gh.pending = []github.PendingDeployment{{EnvironmentID: 7, EnvironmentName: "release", CanApprove: true}}
+			s.gh.mu.Unlock()
+			return true, nil
+		}
+		s.endRun(100)
+		return false, nil
+	}
+	if err := deliver.Deliver(context.Background(), deps, followOpts); err == nil {
+		t.Fatal("no error after a no")
+	}
+	if len(asked) != 2 || !strings.Contains(asked[1], "Approve the deployment of run 100") || s.approvals() != 0 {
+		t.Fatalf("asked %q, approved %d", asked, s.approvals())
 	}
 }

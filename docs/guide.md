@@ -373,15 +373,35 @@ Deliver these secrets to the jobs of these profiles for commit <sha>, each job o
 Then it asks for your passphrases and reads every secret once, discarding
 the values, so a wrong passphrase or a broken vault command shows now
 rather than while a job waits. From then on it follows every run of those
-workflows for that tag, also runs that start later, and serves each job
-when it asks, side by side: one job waiting for its confirmation does not
-hold up the others. Each job is still verified as above, and the summary is
+workflows for that tag, also runs that a tag push or a published release
+starts later, and serves each job when it asks, side by side: one job
+waiting for its confirmation does not hold up the others. Each job is still verified as above, and the summary is
 printed, followed by `approved  by your approval at the start` instead of
 the question.
 
 deliver asks one question at a time. While one is open, it goes on serving
 the jobs your approval at the start covers, and reminds you of the open
 question.
+
+**You can leave the terminal after that.** What a later run may get is
+decided by the profiles you approved, not by the run: its workflow file, job
+and Environment must match one of them, on that tag and commit. Workflows
+without a profile get nothing.
+
+| Run on the tag | With `--tag` |
+|---|---|
+| Started by an event (tag push, release) | Served, also one that starts later while deliver still follows another. |
+| Started by hand (`workflow_dispatch`) before deliver | Listed before the question at the start, then served. |
+| Started by hand after that | Skipped, with a hint. Serve it with `placet deliver --run <id>`. |
+
+Whoever starts a run by hand chooses its inputs, so deliver does not serve
+one you have not seen. That includes runs which another workflow starts
+through the API (`gh workflow run`). Runs of `workflow_run` triggers belong to
+the default branch, not to the tag, so `--tag` never serves them.
+
+Two things still ask later, and wait if you are away: re-runs, and any job
+after the passphrases were forgotten (`--keep-unlocked`, default 30 minutes).
+For a longer release, set it to cover all of it.
 
 The approval covers those profiles, that commit, and the attempt of each
 run that deliver sees first, each job once. A re-run (a new attempt), or a

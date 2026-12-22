@@ -19,6 +19,9 @@ actions of v0.6.0 keep working.
   served them.
 - `deliver` no longer serves runs of `pull_request` and
   `pull_request_target` events.
+- `deliver --tag` skips runs started by hand (`workflow_dispatch`) after your
+  approval. If you start releases by hand, start the workflow first. Runs
+  that are there already are listed before the question.
 
 Maintainer side:
 
@@ -35,7 +38,6 @@ Maintainer side:
   in several local vaults.
 - `init` in a subdirectory of a checkout asks for an explicit `--dir`.
 - Error messages leave out tokens in the URL of the git remote.
-
 - `deliver` says which version delivers to which repository and as whom, and
   when each job got its secrets.
 
