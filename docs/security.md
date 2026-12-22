@@ -197,7 +197,8 @@ The two kinds are protected differently:
   transfer, the entries are bound to the old name until a maintainer runs
   `vault rekey`, which asks about them, naming the old repository. Until
   then, someone who can create a repository under the old name could copy
-  those entries into it. Run `vault rekey` soon after a rename.
+  those entries into it. Soon after a rename, update your origin remote
+  (placet takes the name from there) and run `vault rekey`.
 - **deliver trusts your checkout.** It reads `.placet/delivery`,
   `.placet/maintainers` and `.placet/vault/` from the directory you run it
   in, not from the run's commit. That is intended: the run's commit is what

@@ -138,7 +138,7 @@ func newMaintainersAddCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "add <login> <age-key> [<signing-key>]",
 		Example: `  placet maintainers add octocat age1pq1... placet-sig1:...
-  placet maintainers add --replace octocat $(placet recipient)   # your own new keys`,
+  placet maintainers add --replace octocat $(placet recipient)   # after placet keygen --upgrade`,
 		Short: "Add a maintainer and re-encrypt the vault to include them",
 		Long: `Add a maintainer with the public keys "placet recipient" prints, and
 re-encrypt the vault to include them:
@@ -147,7 +147,9 @@ re-encrypt the vault to include them:
 
 --replace changes the keys of an existing maintainer, for example after
 "placet keygen --upgrade" added a signing key. The vault is re-encrypted
-only if the age key changes.`,
+and re-signed only if the age key or an existing signing key changes. You
+need an identity the vault is encrypted to, so another maintainer has to
+replace keys you lost.`,
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := findProject(cmd, env)
@@ -168,6 +170,9 @@ only if the age key changes.`,
 				}
 			}
 			if replace {
+				if old, ok := l.Find(m.Login); ok && old.Signing != nil && m.Signing == nil {
+					return fmt.Errorf("%s has a signing key, which this would remove: pass the new signing key (placet-sig1:...) as well", old.Login)
+				}
 				err = l.Replace(m)
 			} else {
 				err = l.Add(m)
@@ -193,8 +198,9 @@ only if the age key changes.`,
 // saveAndRekey re-encrypts the vault to the changed list before saving the
 // list, so that a failed re-encryption leaves both unchanged. Existing
 // signatures are checked against the list as it was; the entries are signed
-// again by the maintainer running the command. If the age keys did not
-// change, nothing is re-encrypted.
+// again by the maintainer running the command. If neither the age keys nor
+// the signing keys that may have signed entries change, the vault stays as
+// it is.
 func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, done string) error {
 	old, err := p.maintainers()
 	if err != nil {
@@ -204,7 +210,7 @@ func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, 
 	if err != nil {
 		return err
 	}
-	rekey := len(names) > 0 && !sameRecipients(old, l)
+	rekey := len(names) > 0 && (!sameRecipients(old, l) || signingKeyChanged(old, l))
 	if rekey {
 		v, err := p.boundVault(cmd)
 		if err != nil {
@@ -234,6 +240,20 @@ func saveAndRekey(cmd *cobra.Command, env *Env, p project, l *maintainers.List, 
 	}
 	fmt.Fprintln(out, "Commit the change through a reviewed pull request.")
 	return nil
+}
+
+// signingKeyChanged reports whether someone in old has another signing key,
+// or none, in l: what they signed would not verify any more.
+func signingKeyChanged(old, l *maintainers.List) bool {
+	for _, m := range old.Entries() {
+		if m.Signing == nil {
+			continue
+		}
+		if now, ok := l.SigningKey(m.Login); !ok || !now.Equal(m.Signing) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameRecipients(a, b *maintainers.List) bool {

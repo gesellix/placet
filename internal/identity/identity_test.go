@@ -235,3 +235,56 @@ func TestParseIdentityErrors(t *testing.T) {
 		}
 	}
 }
+
+// An upgrade that stopped halfway is finished by running it again.
+func TestUpgradeResumes(t *testing.T) {
+	t.Run("public keys not written", func(t *testing.T) {
+		p := PathsFor(filepath.Join(t.TempDir(), "identity.age"))
+		writeV1(t, p)
+		old, err := os.ReadFile(p.Recipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, err := Upgrade(p, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.Recipient, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		again, err := Upgrade(p, pass)
+		if err != nil || again.Signing.String() != up.Signing.String() {
+			t.Fatalf("resume: %v", err)
+		}
+		if pub, err := LoadPublic(p); err != nil || pub.Signing == nil || !pub.Signing.Equal(up.Signing.Public()) {
+			t.Fatalf("public keys after resuming: %+v %v", pub, err)
+		}
+		if _, err := Upgrade(p, pass); !errors.Is(err, ErrCurrent) {
+			t.Fatalf("third run: %v", err)
+		}
+	})
+	t.Run("one copy made", func(t *testing.T) {
+		p := PathsFor(filepath.Join(t.TempDir(), "identity.age"))
+		writeV1(t, p)
+		old, err := os.ReadFile(p.Identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.Identity+".v1", old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Upgrade(p, pass); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("another copy is kept", func(t *testing.T) {
+		p := PathsFor(filepath.Join(t.TempDir(), "identity.age"))
+		writeV1(t, p)
+		if err := os.WriteFile(p.Identity+".v1", []byte("something else"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Upgrade(p, pass); err == nil {
+			t.Fatal("overwrote another copy")
+		}
+	})
+}
