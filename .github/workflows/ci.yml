@@ -120,3 +120,68 @@ jobs:
         run: go vet ./...
       - name: Tests
         run: go test -count=1 ./...
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Tests of the setup action
+        run: node --test setup/lib.test.js setup/install.test.js
+
+  # The composite actions themselves (inputs, paths, shell), which the Go
+  # tests do not see. The job has no environment, so receive has to refuse
+  # it, before it asks anyone for secrets: its error annotation on this job
+  # is expected. A complete delivery is delivery-test.yml, by hand.
+  actions:
+    name: Composite actions
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # receive asks for a token to learn about its job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Receive without an environment (fails, as it should)
+        id: receive
+        continue-on-error: true
+        uses: $/receive
+        with:
+          secrets: test-text
+          version: source
+          timeout: 10s
+      - name: Check that receive refused the job and left nothing
+        env:
+          OUTCOME: ${{ steps.receive.outcome }}
+          DIR: ${{ steps.receive.outputs.dir }}
+        run: |
+          [ "$OUTCOME" = failure ] || { echo "::error::receive: $OUTCOME, want failure"; exit 1; }
+          [ -x "$RUNNER_TEMP/placet-bin/placet" ] || { echo "::error::receive did not build placet"; exit 1; }
+          [ -z "$DIR" ] || { echo "::error::receive went on to $DIR"; exit 1; }
+          if compgen -G '/dev/shm/placet-*'; then echo "::error::left behind"; exit 1; fi
+      - name: Clean up after the failed receive
+        uses: $/cleanup
+        with:
+          dir: ${{ steps.receive.outputs.dir }}
+      - name: Make up work directories
+        id: dirs
+        run: |
+          for n in with without; do
+            dir=$(mktemp -d /dev/shm/placet-XXXXXX)
+            touch "$dir/.placet-receive" "$dir/secret"
+            echo "$n=$dir" >> "$GITHUB_OUTPUT"
+          done
+      - name: Clean up with the binary
+        uses: $/cleanup
+        with:
+          dir: ${{ steps.dirs.outputs.with }}
+      - name: Remove the binary
+        run: rm "$RUNNER_TEMP/placet-bin/placet"
+      - name: Clean up without the binary
+        uses: $/cleanup
+        with:
+          dir: ${{ steps.dirs.outputs.without }}
+      - name: Check that both are gone
+        run: |
+          if compgen -G '/dev/shm/placet-*'; then echo "::error::cleanup left them"; exit 1; fi

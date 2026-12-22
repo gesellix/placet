@@ -1,0 +1,97 @@
+# Changelog
+
+What changes for users, per version. **Action needed** marks what you have
+to do when you update. The [releases](https://github.com/gesellix/placet/releases)
+list every pull request.
+
+## Unreleased
+
+No file format or protocol change: vaults, profiles and pinned `receive`
+actions of v0.6.0 keep working.
+
+**Action needed, only if it applies to you:**
+
+- Scripts that call placet: conflicting flags, `--keep-unlocked` or
+  `--follow-timeout` without `--tag`, an empty `--tag` or `--file`, zero
+  durations and mistyped subcommands now fail with exit code 2. They were
+  ignored before.
+- Jobs without an `environment` fail at once in `receive`. deliver never
+  served them.
+- `deliver` no longer serves runs of `pull_request` and
+  `pull_request_target` events.
+
+Maintainer side:
+
+- `deliver --tag` keeps going after temporary errors, asks one question at a
+  time, and fails when every run ended without asking for secrets.
+- `deliver` skips artifacts it cannot use instead of stopping, prints no
+  control characters from GitHub, and removes its payload ref also after
+  Ctrl-C, SIGTERM or a closed terminal.
+- `maintainers add --replace` refuses to drop a signing key, and signs the
+  vault again when one changes. `keygen --upgrade` can be repeated after an
+  interruption.
+- `vault list` and `vault verify` fail when `--dir` has no `.placet`.
+- `profiles check` finds jobs that fit several profiles, and secrets that are
+  in several local vaults.
+- `init` in a subdirectory of a checkout asks for an explicit `--dir`.
+- Error messages leave out tokens in the URL of the git remote.
+
+Runner side:
+
+- `receive` and the setup action try network steps again after temporary
+  errors, and name what failed.
+- `cleanup` warns when it gets no directory although one is left.
+
+Documentation: what to do after renaming a repository, and when a key is
+lost or suspect.
+
+## v0.6.0 (2026-12-21)
+
+- **Action needed:** run `placet vault rekey` once and commit
+  `.placet/vault/`; `deliver` and `vault verify` refuse older entries. Every
+  maintainer updates first. See
+  [Vault entries bound to the repository](docs/guide.md#vault-entries-bound-to-the-repository).
+- Security fix: vault entries are signed for their repository (vault format
+  3), so an entry copied from another repository's vault is refused.
+- The repository comes from the origin remote, or from `--repo`.
+
+## v0.5.2 (2026-12-21)
+
+- `deliver` waits for artifacts that are listed but cannot be downloaded yet.
+- `profiles check` follows the jobs of called workflows.
+
+## v0.5.1 (2026-12-20)
+
+The code of v0.5.0, with binaries.
+
+## v0.5.0 (2026-12-20)
+
+No binaries; use v0.5.1.
+
+- `deliver --tag` follows a whole release with one approval.
+- Passphrases are kept in locked memory, and forgotten in time.
+- `deliver` waits for a run to start, and keeps the computer awake.
+
+## v0.4.0 (2026-12-13)
+
+- **Action needed:** update the pinned `receive` action, so that it checks
+  who signed the payload. Older pins still receive, with a warning.
+- **Action needed:** `--dir` goes after the command
+  (`placet vault list --dir …`).
+- Payloads are signed by the delivering maintainer (protocol format 2).
+- New: `placet profiles check`, `--json` for the lists, shell completion,
+  exit codes 2 and 130.
+
+## v0.3.0 (2026-12-12)
+
+- New: local vaults. A maintainer can provide secrets from a command, such as
+  a password manager's, instead of the repository vault.
+
+## v0.2.0 (2026-12-12)
+
+- The project is called placet (before: release-it), and so are its binary,
+  its directory `.placet` and its actions.
+
+## v0.1.0 (2026-12-12)
+
+First release, as release-it.

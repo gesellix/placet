@@ -44,6 +44,18 @@ test('install writes the binary and the step outputs', async () => {
   assert.match(logs[0], /Installed placet v0.2.0 \(placet-linux-amd64, sha256 /);
 });
 
+test('install names the binary placet.exe on Windows', async () => {
+  const { tmp, env } = tempEnv();
+  const name = 'placet-windows-amd64.exe';
+  const text = JSON.stringify({ format: 1, repository: 'o/r', default: 'v0.2.0', releases: { 'v0.2.0': { [name]: sha('binary') } } });
+  const fetch = async (url) => (url.includes('/releases/tags/')
+    ? new Response(JSON.stringify({ assets: [{ name, url: 'https://api.github.com/repos/o/r/releases/assets/7' }] }))
+    : new Response('binary'));
+  const bin = await install({ env, fetch, platform: 'win32', arch: 'x64', releasesText: text, log: () => {} });
+  assert.strictEqual(bin, path.join(tmp, 'placet-bin', 'placet.exe'));
+  assert.strictEqual(fs.readFileSync(bin, 'utf8'), 'binary');
+});
+
 test('install refuses a binary with another checksum and writes nothing', async () => {
   const { tmp, env } = tempEnv();
   await assert.rejects(install({ env, fetch: fetchServing('evil'), platform: 'linux', arch: 'x64', releasesText, log: () => {} }), /differs from the recorded/);

@@ -53,6 +53,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # The tag can be pushed before CI has finished on the commit, and a
+      # release cannot be taken back.
+      - name: Tests
+        run: go test -count=1 ./...
       - name: Build and compare with the recorded checksums
         env:
           VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
@@ -100,7 +104,11 @@ jobs:
         # its tag): stop before creating anything.
         run: |
           existing=$(gh api "repos/$GH_REPO/releases" --paginate \
-            --jq ".[] | select(.tag_name == \"$TAG\") | .html_url")
+            --jq ".[] | select(.tag_name == \"$TAG\") | (if .draft then \"draft \" else \"\" end) + .html_url")
+          if [[ "$existing" == draft\ * ]]; then
+            echo "::error::a draft release of $TAG exists (${existing#draft }), probably from an earlier run of this workflow that failed while publishing. Look at it, delete the draft but keep the tag (gh release delete $TAG), then re-run this job"
+            exit 1
+          fi
           if [[ -n "$existing" ]]; then
             echo "::error::a release of $TAG exists already ($existing); this workflow creates the release itself, do not create it by hand"
             exit 1

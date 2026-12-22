@@ -116,7 +116,10 @@ CI uses the same ones. Keep both places in step when changing a version.
 
 ## Releases
 
-1. `make release-record VERSION=vX.Y.Z` builds the committed HEAD (a `git
+1. In `CHANGELOG.md`, rename "Unreleased" to the version and date. User
+   visible changes add their line there as they are made, with "Action
+   needed" for what users have to do.
+   `make release-record VERSION=vX.Y.Z` builds the committed HEAD (a `git
    archive` export, so uncommitted changes do not count) in the pinned Go
    image and adds the checksums to `setup/releases.json` as the new default. Entries
    are never changed or removed, also not by hand.
