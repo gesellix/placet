@@ -28,6 +28,12 @@ func (c *Client) WithContext(ctx context.Context) *Client {
 	return &bound
 }
 
+// cleanup returns the client for steps that must also run after the
+// command's context has ended; the request timeout still bounds them.
+func (c *Client) cleanup() *Client {
+	return c.WithContext(context.WithoutCancel(c.context()))
+}
+
 func (c *Client) context() context.Context {
 	if c.ctx == nil {
 		return context.Background()

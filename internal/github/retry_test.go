@@ -147,17 +147,15 @@ func TestClientGivesUpAfterRetries(t *testing.T) {
 
 func TestClientDoesNotRetryFinalErrors(t *testing.T) {
 	c, ft, _ := newFakeClient(t, map[string][]int{
-		"GET /repos/o/r":                          {404},
-		"POST /repos/o/r/git/refs":                {502},
-		"DELETE /repos/o/r/git/refs/placet/1-1-2": {502},
+		"GET /repos/o/r":           {404},
+		"POST /repos/o/r/git/refs": {502},
 	})
 	if _, err := c.RepoID(testRepo); err == nil {
 		t.Fatal("404 accepted")
 	}
-	// Creating and deleting refs are not retried: after an unclear failure
-	// a retry could report a misleading conflict.
+	// Creating a ref is not retried: after an unclear failure a retry could
+	// report a misleading conflict.
 	_ = c.CreateRef(testRepo, "placet/1-1-2", "abc")
-	_ = c.DeleteRef(testRepo, "placet/1-1-2")
 	for k, n := range ft.calls {
 		if n != 1 {
 			t.Errorf("%s called %d times", k, n)

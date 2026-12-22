@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -69,14 +70,25 @@ func (TerminalPrompter) ReadSecret(prompt string) ([]byte, error) {
 // ErrInterrupted is returned when the user presses Ctrl-C at a prompt.
 var ErrInterrupted = errors.New("interrupted")
 
+// stopSignals are the signals that stop a command in an orderly way: Ctrl-C,
+// a request to terminate, and a closed terminal (unless it was started to
+// outlive that, with nohup).
+func stopSignals() []os.Signal {
+	s := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		s = append(s, syscall.SIGHUP)
+	}
+	return s
+}
+
 // interruptible runs a blocking terminal read and returns ErrInterrupted
-// as soon as SIGINT arrives, after restore. Without this, Ctrl-C is lost
+// as soon as SIGINT (or another of stopSignals) arrives, after restore. Without this, Ctrl-C is lost
 // while deliver handles SIGINT itself (to remove its payload ref), and
 // other commands would end with the terminal's echo still off. The read
 // goes on in the background until the process ends.
 func interruptible(read func() ([]byte, error), restore func()) ([]byte, error) {
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
+	signal.Notify(sig, stopSignals()...)
 	defer signal.Stop(sig)
 	type result struct {
 		b   []byte

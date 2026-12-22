@@ -3,7 +3,6 @@ package github
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -363,10 +362,36 @@ func RefExists(err error) bool {
 		strings.Contains(strings.ToLower(httpErr.Message), "already exists")
 }
 
-// DeleteRef deletes ref (without "refs/"). It cleans up, so it also runs
-// when the client's context has ended; the request timeout still bounds it.
+// DeleteRef deletes ref (without "refs/"); one that does not exist (any
+// more) is fine. It also runs when the client's context has ended.
 func (c *Client) DeleteRef(repo Repo, ref string) error {
-	return c.rest.DoWithContext(context.WithoutCancel(c.context()), http.MethodDelete, repoPath(repo, "git/refs/%s", ref), nil, nil)
+	c = c.cleanup()
+	err := c.retry(func() error {
+		return c.rest.DoWithContext(c.context(), http.MethodDelete, repoPath(repo, "git/refs/%s", ref), nil, nil)
+	})
+	var httpErr *api.HTTPError
+	if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusNotFound ||
+		httpErr.StatusCode == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(httpErr.Message), "does not exist")) {
+		return nil
+	}
+	return err
+}
+
+// RefSHA returns what ref (without "refs/") points at, empty if it does not
+// exist. Like DeleteRef, it also runs when the client's context has ended.
+func (c *Client) RefSHA(repo Repo, ref string) (string, error) {
+	var r struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := c.cleanup().get(repoPath(repo, "git/ref/%s", ref), &r); err != nil {
+		if NotFound(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return r.Object.SHA, nil
 }
 
 // RefBlob returns the content of the blob ref (without "refs/") points at.

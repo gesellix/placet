@@ -134,7 +134,7 @@ lid may still put it to sleep.`,
 			}
 			commands := env.localRunner(cmd)
 
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+			ctx, stop := signal.NotifyContext(cmd.Context(), stopSignals()...)
 			defer stop()
 			httpClient := &http.Client{Timeout: 30 * time.Second}
 			return env.deliver(ctx, deliver.Deps{
@@ -218,6 +218,7 @@ func (b boundGitHub) TagCommit(tag string) (string, error)   { return b.c.TagCom
 func (b boundGitHub) CreateBlob(data []byte) (string, error) { return b.c.CreateBlob(b.repo, data) }
 func (b boundGitHub) CreateRef(ref, sha string) error        { return b.c.CreateRef(b.repo, ref, sha) }
 func (b boundGitHub) DeleteRef(ref string) error             { return b.c.DeleteRef(b.repo, ref) }
+func (b boundGitHub) RefSHA(ref string) (string, error)      { return b.c.RefSHA(b.repo, ref) }
 func (b boundGitHub) RefBlob(ref string) ([]byte, bool, error) {
 	return b.c.RefBlob(b.repo, ref)
 }

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,8 @@ type fakeGitHub struct {
 	// activeRunsCalls counts ActiveRuns calls; it lists nothing before
 	// hideActiveUntil calls.
 	activeRunsCalls, hideActiveUntil int
+	// loseAnswer: a planned CreateRef error comes after the ref was created.
+	loseAnswer bool
 }
 
 // failing returns the next planned error of a method; f.mu must be held.
@@ -264,6 +267,10 @@ func (f *fakeGitHub) CreateRef(ref, sha string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.failing("CreateRef"); err != nil {
+		if f.loseAnswer {
+			f.refs[ref] = sha
+			f.refsEver = append(f.refsEver, ref)
+		}
 		return err
 	}
 	if _, ok := f.refs[ref]; ok {
@@ -276,8 +283,16 @@ func (f *fakeGitHub) CreateRef(ref, sha string) error {
 func (f *fakeGitHub) DeleteRef(ref string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.failing("DeleteRef"); err != nil {
+		return err
+	}
 	delete(f.refs, ref)
 	return nil
+}
+func (f *fakeGitHub) RefSHA(ref string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refs[ref], nil
 }
 func (f *fakeGitHub) FileAt(path, ref string) ([]byte, error) {
 	f.mu.Lock()
@@ -1829,5 +1844,95 @@ func TestDeliverRefusesPullRequestTarget(t *testing.T) {
 	err := deliver.Deliver(context.Background(), deps, opts)
 	if err == nil || !strings.Contains(err.Error(), "started by pull_request_target: pull request runs get no secrets") || len(s.refsEver()) != 0 {
 		t.Fatalf("got %v, refs %v", err, s.refsEver())
+	}
+}
+
+func (s *setup) refsLeft() map[string]string {
+	s.gh.mu.Lock()
+	defer s.gh.mu.Unlock()
+	return maps.Clone(s.gh.refs)
+}
+
+// waitForRef returns once a payload ref was published.
+func (s *setup) waitForRef() {
+	for len(s.refsEver()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// Ctrl-C while a job has not confirmed yet removes the published payload.
+func TestDeliverCancelRemovesThePayloadRef(t *testing.T) {
+	for name, o := range map[string]deliver.Options{"one run": opts, "tag": followOpts} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			s.prepare(t, "keystore")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() { s.waitForRef(); cancel() }()
+			err := deliver.Deliver(ctx, s.deps(t), o)
+			if !errors.Is(err, deliver.ErrStopped) || !strings.Contains(err.Error(), "the payload ref was removed") {
+				t.Fatalf("got %v", err)
+			}
+			if left := s.refsLeft(); len(left) != 0 {
+				t.Fatalf("refs left: %v", left)
+			}
+		})
+	}
+}
+
+func TestDeliverReportsARefItCouldNotDelete(t *testing.T) {
+	s := newSetup(t)
+	s.gh.fail = map[string][]error{"DeleteRef": {apiError(403)}}
+	done := s.receiveInBackground(t, s.prepare(t, "keystore"))
+	deps := s.deps(t)
+	out := &syncWriter{w: &bytes.Buffer{}}
+	deps.Out = out
+	if err := deliver.Deliver(context.Background(), deps, opts); err == nil {
+		t.Fatal("a ref that stays behind is not reported")
+	}
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Could not delete refs/placet/100-1-555: HTTP 403") {
+		t.Fatalf("%s", out.String())
+	}
+}
+
+// GitHub created the ref, but its answer got lost: the delivery goes on.
+func TestDeliverFindsARefWhoseAnswerWasLost(t *testing.T) {
+	s := newSetup(t)
+	s.gh.loseAnswer = true
+	s.gh.fail = map[string][]error{"CreateRef": {apiError(502)}}
+	done := s.receiveInBackground(t, s.prepare(t, "keystore"))
+	if err := deliver.Deliver(context.Background(), s.deps(t), opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := done(); err != nil {
+		t.Fatal(err)
+	}
+	if left := s.refsLeft(); len(left) != 0 {
+		t.Fatalf("refs left: %v", left)
+	}
+}
+
+// A maintainer who stops does not remove the payload another one has put in
+// place of theirs.
+func TestDeliverLeavesAnotherDeliverysRef(t *testing.T) {
+	s := newSetup(t)
+	s.prepare(t, "keystore")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		s.waitForRef()
+		s.gh.mu.Lock()
+		s.gh.refs["placet/100-1-555"] = "another"
+		s.gh.mu.Unlock()
+		cancel()
+	}()
+	if err := deliver.Deliver(ctx, s.deps(t), opts); !errors.Is(err, deliver.ErrStopped) {
+		t.Fatalf("got %v", err)
+	}
+	if left := s.refsLeft(); left["placet/100-1-555"] != "another" {
+		t.Fatalf("refs left: %v", left)
 	}
 }

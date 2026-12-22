@@ -39,6 +39,7 @@ type GitHub interface {
 	CreateBlob(data []byte) (string, error)
 	CreateRef(ref, sha string) error
 	DeleteRef(ref string) error
+	RefSHA(ref string) (string, error) // empty: no such ref
 }
 
 // Deps are deliver's collaborators, replaceable in tests.
@@ -1018,7 +1019,7 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 		return notPublished{err}
 	}
 	defer func() {
-		if delErr := d.GitHub.DeleteRef(ref); delErr != nil {
+		if delErr := d.removeRef(ref, sha); delErr != nil {
 			d.logf("Could not delete refs/%s: %v (delete it by hand)", ref, delErr)
 			if err == nil {
 				err = delErr
@@ -1058,12 +1059,45 @@ func (d *deliverer) publish(ctx context.Context, run *github.Run, job *github.Jo
 	}
 }
 
+// removeRef deletes the payload ref, unless it holds another payload by
+// now: another maintainer replaced it to deliver to the same job.
+func (d *deliverer) removeRef(ref, sha string) error {
+	if now, err := d.GitHub.RefSHA(ref); err == nil && now != "" && now != sha {
+		d.logf("Leaving refs/%s: another delivery to this job has replaced it.", ref)
+		return nil
+	}
+	return d.GitHub.DeleteRef(ref)
+}
+
+// putRef creates the ref. After a failure that does not say whether GitHub
+// created it (a lost answer, Ctrl-C), it looks: nothing may stay behind
+// unnoticed.
+func (d *deliverer) putRef(ctx context.Context, ref, sha string) error {
+	err := d.GitHub.CreateRef(ref, sha)
+	if err == nil || github.RefExists(err) {
+		return err
+	}
+	if _, transient := github.Transient(err); !transient && !errors.Is(err, context.Canceled) {
+		return err
+	}
+	if now, readErr := d.GitHub.RefSHA(ref); readErr != nil || now != sha {
+		return err
+	}
+	if ctx.Err() == nil {
+		return nil // it was created
+	}
+	if delErr := d.GitHub.DeleteRef(ref); delErr != nil {
+		d.logf("Could not delete refs/%s: %v (delete it by hand)", ref, delErr)
+	}
+	return err
+}
+
 // createRef publishes the payload ref. The ref name follows from the job,
 // so one that exists is left over from an interrupted delivery, or belongs
 // to another delivery in progress, or was planted (the runner refuses
 // payloads no maintainer signed): deliver offers to replace it.
 func (d *deliverer) createRef(ctx context.Context, job *github.Job, ref, sha string) error {
-	err := d.GitHub.CreateRef(ref, sha)
+	err := d.putRef(ctx, ref, sha)
 	if err == nil {
 		return nil
 	}
@@ -1079,7 +1113,7 @@ func (d *deliverer) createRef(ctx context.Context, job *github.Job, ref, sha str
 	if err := d.GitHub.DeleteRef(ref); err != nil {
 		return fmt.Errorf("delete the old refs/%s: %w", ref, err)
 	}
-	if err := d.GitHub.CreateRef(ref, sha); err != nil {
+	if err := d.putRef(ctx, ref, sha); err != nil {
 		return fmt.Errorf("publish refs/%s: %w", ref, err)
 	}
 	d.logf("Replaced the old refs/%s.", ref)
