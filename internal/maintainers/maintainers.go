@@ -259,7 +259,9 @@ func Load(path string) (*List, error) {
 	return l, nil
 }
 
-// Marshal renders the list in the current format.
+// Marshal renders the list in the current format. Pinned receive actions of
+// earlier releases read this file: once there is a format 3, write it only
+// for a list that format 2 cannot express.
 func (l *List) Marshal() []byte {
 	var b bytes.Buffer
 	b.WriteString("# placet maintainers: GitHub login, post-quantum age public key,\n")
