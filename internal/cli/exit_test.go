@@ -20,6 +20,17 @@ func TestExecuteExitCodes(t *testing.T) {
 		"unknown command": {[]string{"nonsense"}, ExitUsage},
 		"unknown flag":    {[]string{"recipient", "--nonsense"}, ExitUsage},
 		"arguments":       {[]string{"vault", "remove"}, ExitUsage},
+		"group":           {[]string{"vault"}, ExitOK},
+		"subcommand":      {[]string{"vault", "lits"}, ExitUsage},
+		"nested runner":   {[]string{"receive", "prepaer"}, ExitUsage},
+		"exclusive flags": {[]string{"deliver", "--tag", "v1", "--run", "4"}, ExitUsage},
+		"without effect":  {[]string{"deliver", "--keep-unlocked", "1m"}, ExitUsage},
+		"empty tag":       {[]string{"deliver", "--tag", ""}, ExitUsage},
+		"zero run":        {[]string{"deliver", "--run", "0"}, ExitUsage},
+		"zero interval":   {[]string{"deliver", "--interval", "0s"}, ExitUsage},
+		"wait interval":   {[]string{"receive", "wait", "--interval", "0s"}, ExitUsage},
+		"empty file":      {[]string{"vault", "add", "x", "--file", ""}, ExitUsage},
+		"file and from":   {[]string{"vault", "add", "x", "--file", "a", "--from", "b"}, ExitUsage},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out, errOut bytes.Buffer

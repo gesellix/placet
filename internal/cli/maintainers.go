@@ -18,6 +18,33 @@ import (
 	"github.com/gesellix/placet/internal/vault"
 )
 
+// initHere refuses the working directory for init when the repository's root
+// is above it, or placet is set up above it: the other commands would then
+// find another .placet depending on where they run.
+func initHere(wd string) error {
+	above := ""
+	for d := wd; ; {
+		if d != wd {
+			if fi, err := os.Stat(filepath.Join(d, ConfigDir)); err == nil && fi.IsDir() {
+				return fmt.Errorf("placet is set up in %s already (to set up another one here, pass --dir .)", d)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			above = d
+			break
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			break
+		}
+		d = parent
+	}
+	if above != "" && above != wd {
+		return fmt.Errorf("%s is a subdirectory of the checkout %s: pass --dir %s for its root, or --dir . to set up placet here", wd, above, above)
+	}
+	return nil
+}
+
 func newInitCommand(env *Env) *cobra.Command {
 	var login string
 	cmd := &cobra.Command{
@@ -25,13 +52,18 @@ func newInitCommand(env *Env) *cobra.Command {
 		Short: "Set up placet in this repository, with you as the first maintainer",
 		Long: `Create ` + ConfigDir + `/maintainers in the repository directory (--dir, default:
 the working directory), listing you with your public key from placet keygen.
-Your GitHub login comes from the gh login unless --login is given.`,
+Your GitHub login comes from the gh login unless --login is given.
+In a subdirectory of a checkout, or below a directory that has
+` + ConfigDir + ` already, init asks for an explicit --dir.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir, _ := cmd.Flags().GetString("dir")
 			if dir == "" {
 				wd, err := env.getwd()
 				if err != nil {
+					return err
+				}
+				if err := initHere(wd); err != nil {
 					return err
 				}
 				dir = wd
@@ -87,10 +119,10 @@ Your GitHub login comes from the gh login unless --login is given.`,
 }
 
 func newMaintainersCommand(env *Env) *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := group(&cobra.Command{
 		Use:   "maintainers",
 		Short: "List and change the maintainers who can decrypt the vault",
-	}
+	})
 	remove := withYes(&cobra.Command{
 		Use:               "remove <login>",
 		ValidArgsFunction: completeLogins(env),

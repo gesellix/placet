@@ -255,6 +255,9 @@ func findProject(cmd *cobra.Command, env *Env) (project, error) {
 		if err != nil {
 			return project{}, err
 		}
+		if fi, err := os.Stat(filepath.Join(abs, ConfigDir)); err != nil || !fi.IsDir() {
+			return project{}, fmt.Errorf("no %s directory in %s (run placet init there first, or correct --dir)", ConfigDir, abs)
+		}
 		return project{root: abs}, nil
 	}
 	wd, err := env.getwd()

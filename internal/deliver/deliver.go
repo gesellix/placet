@@ -141,6 +141,9 @@ func (d *deliverer) confirmJob(ctx context.Context, v *verified, requested []str
 		return nil
 	}
 	if err := d.confirm(ctx, fmt.Sprintf("Deliver these secrets to job %q of run %d?", v.job.Name, v.run.ID)); err != nil {
+		if errors.Is(err, errDeclined) {
+			return fmt.Errorf("you declined job %q of run %d, nothing was delivered. It still waits, until its timeout: placet deliver --run %d serves it after all, or cancel the run", v.job.Name, v.run.ID, v.run.ID)
+		}
 		return err
 	}
 	d.agreed[key] = true
@@ -198,6 +201,9 @@ func (d *deliverer) sleep(ctx context.Context, dur time.Duration) error {
 	}
 }
 
+// errDeclined is the answer "no" to one of deliver's questions.
+var errDeclined = errors.New("stopped, nothing was delivered")
+
 // confirm asks a question; called under askMu. It returns when ctx ends, so
 // that a question nobody answers does not outlast deliver's own deadline;
 // the read from the terminal then ends with the process.
@@ -227,7 +233,7 @@ func (d *deliverer) confirm(ctx context.Context, question string) error {
 			return a.err
 		}
 		if !a.ok {
-			return errors.New("stopped, nothing was delivered")
+			return errDeclined
 		}
 		return nil
 	}

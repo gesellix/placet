@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -41,13 +42,19 @@ func (c *Client) context() context.Context {
 	return c.ctx
 }
 
-// NewClient uses the gh CLI's authentication (gh auth login, or GH_TOKEN).
+// host is the only GitHub host placet works with: the runner's tokens are
+// checked against github.com's issuer.
+const host = "github.com"
+
+// NewClient uses the gh CLI's authentication for github.com (gh auth login,
+// GH_TOKEN or GITHUB_TOKEN), also when GH_HOST or the gh configuration name
+// another host.
 func NewClient() (*Client, error) {
 	// The options are completed from the gh configuration, as with
 	// api.DefaultRESTClient, which sets no timeout.
-	rest, err := api.NewRESTClient(api.ClientOptions{Timeout: apiTimeout})
+	rest, err := api.NewRESTClient(api.ClientOptions{Host: host, Timeout: apiTimeout})
 	if err != nil {
-		return nil, fmt.Errorf("GitHub authentication (run gh auth login): %w", err)
+		return nil, fmt.Errorf("GitHub authentication (run gh auth login, or set GH_TOKEN): %w", err)
 	}
 	return &Client{rest: rest}, nil
 }
@@ -73,9 +80,12 @@ func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
 // ParseRepo parses "owner/name".
 func ParseRepo(s string) (Repo, error) {
-	r, err := repository.Parse(s)
+	r, err := repository.ParseWithHost(s, host)
 	if err != nil {
 		return Repo{}, err
+	}
+	if !strings.EqualFold(r.Host, host) {
+		return Repo{}, fmt.Errorf("repository on %s: placet works with github.com only", r.Host)
 	}
 	return Repo{Owner: r.Owner, Name: r.Name}, nil
 }
