@@ -4,6 +4,24 @@ What changes for users, per version. **Action needed** marks what you have
 to do when you update. The [releases](https://github.com/gesellix/placet/releases)
 list every pull request.
 
+## Unreleased
+
+Documentation only; placet itself did not change.
+
+**Action needed, only if** a registry (trusted publishing) or cloud provider
+accepts GitHub's OIDC token from the same Environment as your receiving job:
+
+- **The risk:** a compromised build script or third-party action in the
+  receiving job could publish a package in your name, or log in to your
+  cloud account, even if no maintainer delivers anything. The job needs
+  `id-token: write` for placet, and GitHub grants that to all of its steps.
+  Each of them can therefore request a token that the registry or provider
+  accepts, and placet's confirmation does not cover that.
+- **What to do:** publish or log in from a separate job with its own
+  Environment, and have the service accept only that Environment. A token
+  from the receiving job is then refused. The
+  [guide](docs/guide.md#8-repository-settings) has the steps.
+
 ## v0.7.1 (2026-12-22)
 
 No file format or protocol change; updating the pinned actions is optional.

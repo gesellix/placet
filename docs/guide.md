@@ -473,6 +473,14 @@ tracks a command that checks them.
   and limited to the release refs. Without required reviewers, every run of
   the workflow starts the job, which then waits until its timeout if nobody
   delivers.
+- **A separate job and Environment for trusted publishing**, if you use
+  it or another service that accepts GitHub's OIDC token. Every step of the
+  receiving job can request such tokens (see
+  [security.md](security.md#known-limitations)). So publish from another job
+  with an Environment of its own, for example `publish`, protected like the
+  first one, and have the service's trust rule require that Environment. If
+  both jobs share an Environment today, create the second one, move the
+  publishing job to it, and then change the rule at the service.
 - **Rulesets for the refs in your profiles.** Protect release tags (only
   maintainers create them, nobody moves or deletes them) and the default
   branch. Protected refs are required by default (`protected-ref`).

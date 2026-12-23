@@ -218,6 +218,18 @@ The two kinds are protected differently:
   lifetime of a few minutes. Its audience is bound to the job's ephemeral
   key (`placet:<sha256 of the recipient>`), so services that check the
   audience do not accept it; one that skips that check would.
+- **Every step of the receiving job can request OIDC tokens of its own.**
+  `receive` needs `id-token: write`, and GitHub grants that to the whole job,
+  not to one step. So a build script or third-party action in it can request
+  a token for any audience, carrying the job's repository, workflow, ref and
+  environment. If a registry (trusted publishing) or a cloud provider trusts
+  those, a compromised step can publish or log in there, also without any
+  delivered secret. Actions may use the permission on purpose, too:
+  `gradle/actions/setup-gradle` from v6.5.0 on logs in to Develocity when
+  `develocity-url` is set without an access key, and passes the short-lived
+  access token to the later steps. Placet cannot limit this; separate the
+  jobs and their Environments (see the
+  [guide](guide.md#8-repository-settings)).
 - **Text secrets with bytes that are not valid UTF-8 are not masked**, like
   binary secrets.
 - **Every step of the receiving job can read the secrets**, including build
