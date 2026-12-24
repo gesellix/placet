@@ -314,7 +314,28 @@ func (f *fakeGitHub) DeleteRef(ref string) error {
 func (f *fakeGitHub) RefSHA(ref string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if tag, ok := strings.CutPrefix(ref, "tags/"); ok {
+		if err := f.failing("RefSHA"); err != nil {
+			return "", err
+		}
+		return f.tags[tag], nil
+	}
 	return f.refs[ref], nil
+}
+func (f *fakeGitHub) CommitTags(sha string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.failing("CommitTags"); err != nil {
+		return nil, err
+	}
+	var out []string
+	for tag, commit := range f.tags {
+		if commit == sha {
+			out = append(out, tag)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 func (f *fakeGitHub) FileAt(path, ref string) ([]byte, error) {
 	f.mu.Lock()

@@ -37,6 +37,16 @@ list them for you. Check who started the run and with which inputs, then
 serve it with `placet deliver --run <id>`. For a release you start by hand,
 start the workflow first, then `placet deliver --tag <tag>`.
 
+### deliver --tag: `Skipping run <id>: its release is of <tag> or <tag> (GitHub does not say which) ...`
+
+GitHub sometimes lists the run of a published release with the release's
+target branch instead of its tag. deliver then takes the tag of the run's
+commit. This commit has several tags, so the run may belong to another one
+than you approved. Check the run, then serve it with `placet deliver --run
+<id>`: the job's token names the tag, and deliver checks it against the
+profile. deliver approves the Environment of such a run only if the profiles
+allow every one of these tags.
+
 ### deliver --tag: `read <secret>: ...`
 
 Reading the secrets once at the start failed, before any job was served: a

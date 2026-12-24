@@ -6,7 +6,13 @@ list every pull request.
 
 ## Unreleased
 
-Documentation only; placet itself did not change.
+No file format or protocol change; updating the pinned actions is optional.
+
+- `deliver` recognizes a run of a published release (`on: release`) also when
+  GitHub lists it with the release's target branch instead of its tag. Before,
+  `--tag` did not see such a run, and `--run` refused it. If the commit has
+  several tags and GitHub does not say which one was released, `--tag` skips
+  the run and names the `--run` command for it.
 
 **Action needed, only if** a registry (trusted publishing) or cloud provider
 accepts GitHub's OIDC token from the same Environment as your receiving job:

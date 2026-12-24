@@ -160,11 +160,8 @@ func (f *follower) loop(ctx context.Context) error {
 		poll.deadline = deadline
 	}
 	for {
-		list, err := d.GitHub.CommitRuns(f.sha)
-		if err != nil {
-			err = fmt.Errorf("list the runs of commit %s: %w", f.sha, err)
-		}
-		wait, err := poll.next(err)
+		list, listErr := f.tagRuns()
+		wait, err := poll.next(listErr)
 		if err != nil {
 			return stopped(err, stoppedFollowing)
 		}
@@ -182,7 +179,7 @@ func (f *follower) loop(ctx context.Context) error {
 			if poll.expired() {
 				return poll.timeout(fmt.Errorf("no run of a workflow in .placet/delivery started for %s within %s", f.tag, words(d.opts.Timeout)))
 			}
-		case f.done():
+		case listErr == nil && f.done():
 			return nil
 		default:
 			poll.deadline = deadline
@@ -203,9 +200,50 @@ const byHand = "workflow_dispatch"
 
 // ofTag reports whether r is a run of the tag that a profile may serve, not
 // one of another workflow, of the same commit on a branch, or of a pull
-// request.
-func (f *follower) ofTag(r *github.Run) bool {
-	return f.workflows[r.Workflow()] && r.HeadBranch == f.tag && !isPullRequest(r.Event)
+// request. A release run that may belong to another tag of the commit is not:
+// the approval at the start is for this tag only.
+func (f *follower) ofTag(r *github.Run) (bool, error) {
+	if !f.workflows[r.Workflow()] || isPullRequest(r.Event) {
+		return false, nil
+	}
+	if r.Event != releaseEvent {
+		return r.HeadBranch == f.tag, nil
+	}
+	tags, err := f.d.tagsOfRelease(r)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(tags, f.tag) {
+		return false, nil
+	}
+	if len(tags) > 1 {
+		if key := fmt.Sprintf("unclear/%d", r.ID); r.Active() && !f.d.noted[key] {
+			f.d.noted[key] = true
+			f.d.logf("\nSkipping run %d: its release is of %s. To serve it: placet deliver --run %d\n  %s", r.ID, f.d.shownRef(r), r.ID, r.HTMLURL)
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
+// tagRuns lists the runs of the tag. With an error, it returns those it
+// could tell.
+func (f *follower) tagRuns() ([]github.Run, error) {
+	list, err := f.d.GitHub.CommitRuns(f.sha)
+	if err != nil {
+		return nil, fmt.Errorf("list the runs of commit %s: %w", f.sha, err)
+	}
+	var runs []github.Run
+	for _, r := range list {
+		ok, e := f.ofTag(&r)
+		if e != nil {
+			err = e
+		}
+		if ok {
+			runs = append(runs, r)
+		}
+	}
+	return runs, err
 }
 
 // listAtStart notes the runs that are there before the question at the
@@ -214,13 +252,10 @@ func (f *follower) listAtStart(ctx context.Context) ([]github.Run, error) {
 	d := f.d
 	poll := d.poller(d.now().Add(d.opts.Timeout))
 	for {
-		list, err := d.GitHub.CommitRuns(f.sha)
+		list, err := f.tagRuns()
 		if err == nil {
 			var manual []github.Run
 			for _, r := range list {
-				if !f.ofTag(&r) {
-					continue
-				}
 				f.atStart[r.ID] = r.Attempt
 				if r.Event == byHand && r.Active() {
 					manual = append(manual, r)
@@ -228,7 +263,7 @@ func (f *follower) listAtStart(ctx context.Context) ([]github.Run, error) {
 			}
 			return manual, nil
 		}
-		wait, err := poll.next(fmt.Errorf("list the runs of commit %s: %w", f.sha, err))
+		wait, err := poll.next(err)
 		if err != nil {
 			return nil, stopped(err, "nothing was delivered")
 		}
@@ -241,12 +276,9 @@ func (f *follower) listAtStart(ctx context.Context) ([]github.Run, error) {
 	}
 }
 
-// track records a run of the tag; others, and runs started by hand since
-// the question at the start, give nil.
+// track records a run of the tag; runs started by hand since the question at
+// the start give nil.
 func (f *follower) track(r github.Run) *followed {
-	if !f.ofTag(&r) {
-		return nil
-	}
 	first, known := f.atStart[r.ID]
 	if !known {
 		if r.Event == byHand {
@@ -265,7 +297,7 @@ func (f *follower) track(r github.Run) *followed {
 	case fr == nil:
 		fr = &followed{firstAttempt: first, started: map[string]bool{}, asked: map[string]bool{}}
 		f.runs[r.ID] = fr
-		f.d.logf("\nFollowing run %d (attempt %d): %s, %s on %s by %s\n  %s", r.ID, r.Attempt, r.Workflow(), r.Event, r.HeadBranch, r.Actor.Login, r.HTMLURL)
+		f.d.logf("\nFollowing run %d (attempt %d): %s, %s on %s by %s\n  %s", r.ID, r.Attempt, r.Workflow(), r.Event, f.d.shownRef(&r), r.Actor.Login, r.HTMLURL)
 	case r.Attempt != fr.run.Attempt:
 		f.d.logf("\nRun %d started attempt %d; its jobs are asked for one by one.", r.ID, r.Attempt)
 	}
