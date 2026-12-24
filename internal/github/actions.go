@@ -462,7 +462,7 @@ func (c *Client) RefBlob(repo Repo, ref string) (data []byte, found bool, err er
 }
 
 // ErrNotFound is returned by FileAt for a file that does not exist at the
-// given commit.
+// given commit, and by Environment and BranchProtection.
 var ErrNotFound = errors.New("not found")
 
 // maxFile bounds a file read through the contents API, which answers with

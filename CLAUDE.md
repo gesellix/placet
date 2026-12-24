@@ -52,6 +52,9 @@ CI uses the same ones. Keep both places in step when changing a version.
   file per secret.
 - `internal/profiles`: `.placet/delivery`, which job may receive which
   secrets.
+- `internal/workflows`: reading workflow files (jobs, events, permissions).
+- `internal/settings`: comparing the repository settings with what the
+  profiles need (`settings check` and `settings plan`); reads only.
 - `internal/localvault`: the maintainer's local vaults file (secrets from
   a command at delivery time) and running those commands.
 - `internal/oidc`: verifying the runner's GitHub OIDC token.

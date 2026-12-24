@@ -17,6 +17,7 @@ import (
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/localvault/fakecmd"
 	"github.com/gesellix/placet/internal/secret"
+	"github.com/gesellix/placet/internal/settings"
 )
 
 type fixedPrompter struct {
@@ -49,10 +50,11 @@ func (p *fixedPrompter) Confirm(q string) (bool, error) {
 }
 
 type fakeGitHub struct {
-	login string
-	roles map[string]string
-	files map[string]string // path on the default branch
-	envs  map[string]bool
+	login           string
+	roles           map[string]string
+	files           map[string]string // path on the default branch
+	envs            map[string]bool
+	settings.GitHub // for the settings commands; FileAt is the one below
 }
 
 func (f fakeGitHub) FileAt(_ github.Repo, path string) ([]byte, error) {

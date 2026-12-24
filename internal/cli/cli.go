@@ -17,6 +17,7 @@ import (
 	"github.com/gesellix/placet/internal/identity"
 	"github.com/gesellix/placet/internal/localvault"
 	"github.com/gesellix/placet/internal/maintainers"
+	"github.com/gesellix/placet/internal/settings"
 	"github.com/gesellix/placet/internal/vault"
 )
 
@@ -39,6 +40,8 @@ type GitHub interface {
 	// it does not exist.
 	FileAt(repo github.Repo, path string) ([]byte, error)
 	EnvironmentExists(repo github.Repo, name string) (bool, error)
+	// The settings commands read more, on top of FileAt.
+	settings.GitHub
 }
 
 // Env carries everything the commands touch outside of their arguments, so
@@ -140,14 +143,14 @@ The guide: https://github.com/gesellix/placet/blob/main/docs/guide.md`,
 			root.AddCommand(c)
 		}
 	}
-	initCmd, maintainersCmd, vaultCmd, profilesCmd, deliverCmd := newInitCommand(env), newMaintainersCommand(env), newVaultCommand(env), newProfilesCommand(env), newDeliverCommand(env)
+	initCmd, maintainersCmd, vaultCmd, profilesCmd, settingsCmd, deliverCmd := newInitCommand(env), newMaintainersCommand(env), newVaultCommand(env), newProfilesCommand(env), newSettingsCommand(env), newDeliverCommand(env)
 	// --dir only where a repository is used: not for the identity or the
 	// runner commands.
-	for _, c := range []*cobra.Command{initCmd, maintainersCmd, vaultCmd, profilesCmd, deliverCmd} {
+	for _, c := range []*cobra.Command{initCmd, maintainersCmd, vaultCmd, profilesCmd, settingsCmd, deliverCmd} {
 		c.PersistentFlags().String("dir", "", "repository directory (default: the nearest directory with "+ConfigDir+")")
 	}
 	add("setup", newKeygenCommand(env), newRecipientCommand(env), initCmd)
-	add("repo", maintainersCmd, vaultCmd, profilesCmd)
+	add("repo", maintainersCmd, vaultCmd, profilesCmd, settingsCmd)
 	add("release", deliverCmd)
 	add("runner", newReceiveCommand(env), newCleanupCommand(env))
 	root.AddGroup(&cobra.Group{ID: "other", Title: "Other:"})

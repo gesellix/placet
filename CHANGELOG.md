@@ -8,6 +8,13 @@ list every pull request.
 
 No file format or protocol change; updating the pinned actions is optional.
 
+- New: `placet settings check` compares the repository's settings with what
+  the delivery profiles need (Environments, rulesets, the default
+  `GITHUB_TOKEN` permission, what starts the workflows), and exits with 1 if
+  something required is missing or could not be read. `placet settings plan`
+  shows what to change, with current and new values. Both only read; run them
+  as an admin of the repository. See the
+  [guide](docs/guide.md#8-repository-settings).
 - `deliver` recognizes a run of a published release (`on: release`) also when
   GitHub lists it with the release's target branch instead of its tag. Before,
   `--tag` did not see such a run, and `--run` refused it. If the commit has

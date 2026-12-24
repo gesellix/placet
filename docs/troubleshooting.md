@@ -184,6 +184,15 @@ pattern, a job in another environment, an Environment missing in the
 repository settings, or a secret in both the repository vault and a local
 vault. Fix the profile or the workflow; deliver would refuse the same.
 
+### settings check: `<setting>: could not read it: ...`
+
+GitHub did not show a required setting, so the check counts it as a problem.
+With `you are not an admin of <repository>`, have an admin run it: GitHub shows
+the default `GITHUB_TOKEN` permission, classic branch protection and who may
+bypass a ruleset only to those with enough rights. For an admin, the message
+quotes GitHub's reason, for example a token without the needed scope, or a
+GitHub plan without rulesets for private repositories.
+
 ### deliver: `job <id> belongs to run <run> attempt <a>, not run <run> attempt <b>`
 
 The run was re-run after the job asked for secrets, so the request belongs
