@@ -36,7 +36,7 @@ make recordings     # re-record docs/images/setup.* (Docker)
 make recording-deliver              # re-record a real delivery (asks for your passphrase)
 ```
 
-Tool versions are pinned in the Makefile and in `.github/tools/Dockerfile`;
+Tool versions are pinned in the Makefile and in `tools/images/Dockerfile`;
 CI uses the same ones. Keep both places in step when changing a version.
 
 ## Structure
@@ -140,7 +140,7 @@ CI uses the same ones. Keep both places in step when changing a version.
    release made first takes the tag and cannot get binaries; v0.5.0 went
    that way).
 3. The Go version in `go.mod` and the `golang` image in
-   `.github/tools/Dockerfile` must match; `tools/release` refuses otherwise.
+   `tools/images/Dockerfile` must match; `tools/release` refuses otherwise.
 
 ## What never goes into this repo
 

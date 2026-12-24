@@ -31,7 +31,7 @@ to the repository's history.
 - **The PwdMgr CLI**, from its public `pwdmgr-peer` image, for the local
   vault in the delivery recording.
 
-The images are pinned in `.github/tools/Dockerfile`, like the other tools.
+The images are pinned in `tools/images/Dockerfile`, like the other tools.
 
 ## The delivery recording
 

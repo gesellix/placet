@@ -11,3 +11,4 @@
 
 # Workflows and their pinned tools decide what runs with which permissions.
 /.github/ @gesellix
+/tools/images/ @gesellix

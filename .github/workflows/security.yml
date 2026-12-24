@@ -14,7 +14,7 @@ permissions:
 jobs:
   # actionlint (syntax, expressions, shellcheck of run steps) and zizmor
   # (security of the workflows: injection, credentials, permissions). The
-  # images are pinned in .github/tools/Dockerfile; "make lint-actions" runs
+  # images are pinned in tools/images/Dockerfile; "make lint-actions" runs
   # the same.
   workflows:
     name: Workflow lint
@@ -28,7 +28,7 @@ jobs:
         run: make lint-actions
 
   # Semgrep from its own image, not the deprecated semgrep-action wrapper. The
-  # image is pinned in .github/tools/Dockerfile, where Dependabot keeps it
+  # image is pinned in tools/images/Dockerfile, where Dependabot keeps it
   # current. Findings fail the job (--error), so they are visible in a private
   # repository too, where code scanning is not available.
   semgrep:
