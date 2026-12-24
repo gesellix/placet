@@ -474,15 +474,30 @@ them once `.placet/delivery` has its profiles, and again when you change those:
 ```sh
 placet settings check   # are they safe for deliveries?
 placet settings plan    # what to change, with current and new values
+placet settings apply   # show the plan, ask, and make the changes
 ```
 
-Both only read, and derive what is needed from the profiles. `check` exits with
+They derive what is needed from the profiles. `check` and `plan` only read. `check` exits with
 1 if something required is missing or too loose; `advice` lines do not change
 that. `plan` lists what to create or tighten, what needs a decision or a change
 in your files, and what stays as it is. Rules of yours with the same effect
-count, whatever their name, and the plan never removes or loosens one. placet
-cannot make the changes for you yet
-([issue #11](https://github.com/gesellix/placet/issues/11)).
+count, whatever their name, and the plan never removes or loosens one.
+
+`apply` makes the changes under "To create or tighten" and then runs the check
+again. Everything else in the plan stays with you. It stops before changing
+anything if a required setting cannot be read, or if the settings changed while
+it asked. Know before you say yes:
+
+- Nobody can move or delete a release tag then, not even an admin. To remove a
+  wrong tag, switch the ruleset `release tags: keep` off for a moment. The same
+  goes for a force push to the default branch.
+- Workflows without a `permissions:` block get a read-only `GITHUB_TOKEN`. The
+  plan names them. You can switch the default back in the repository's settings
+  (Actions, General).
+
+In a repository that is in use already, `apply` keeps your rules, and the
+reviewers and wait timer of an Environment that it limits. If admins cannot
+bypass such an Environment, it leaves the limit to you.
 
 Run them as an admin of the repository. GitHub shows some settings, such as who
 may bypass a ruleset, only to admins. If a required setting cannot be read,
@@ -603,6 +618,7 @@ working directory).
 | `profiles check [--repo owner/name]` | Check `.placet/delivery` against the workflow files, the Environments and the vaults ([section 5](#5-describe-which-job-gets-which-secrets)). |
 | `settings check [--repo owner/name]` | Check that the repository's settings are safe for deliveries to the profiles; exits with 1 on problems ([section 8](#8-repository-settings)). |
 | `settings plan [--repo owner/name]` | Show which settings to create or tighten, and what is left to you; changes nothing. |
+| `settings apply [--repo owner/name] [--yes]` | Show the plan, ask, make its changes and check again; exits with 1 if a problem remains. |
 | `deliver [--run <id> \| --tag <tag>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--follow-timeout 2h] [--keep-unlocked 30m] [--yes]` | Deliver to a waiting run, or with `--tag` to every job of a release with one approval; `--timeout` applies to the wait for a run to start, for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 | `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |

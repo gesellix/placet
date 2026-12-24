@@ -1,8 +1,10 @@
 package github
 
-// Reading the repository settings placet relies on. Nothing here writes.
+// The repository settings placet relies on.
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -100,6 +102,20 @@ type Environment struct {
 	Limited               bool
 	ProtectedBranchesOnly bool
 	Refs                  []string // patterns such as refs/tags/v*
+
+	// What LimitEnvironment has to send again to keep it.
+	Reviewers         []Reviewer
+	PreventSelfReview bool
+	WaitTimer         int // minutes
+	// NoAdminBypass: admins cannot skip the rules either. The API to change
+	// an Environment does not document this one.
+	NoAdminBypass bool
+}
+
+// Reviewer is a user or team that approves deployments.
+type Reviewer struct {
+	Type string `json:"type"`
+	ID   int64  `json:"id"`
 }
 
 // Environment reads an Environment; ErrNotFound if there is none of that
@@ -108,9 +124,18 @@ func (c *Client) Environment(repo Repo, name string) (*Environment, error) {
 	path := repoPath(repo, "environments/%s", url.PathEscape(name))
 	var r struct {
 		Rules []struct {
-			Type string `json:"type"`
+			Type              string `json:"type"`
+			WaitTimer         int    `json:"wait_timer"`
+			PreventSelfReview bool   `json:"prevent_self_review"`
+			Reviewers         []struct {
+				Type     string `json:"type"`
+				Reviewer struct {
+					ID int64 `json:"id"`
+				} `json:"reviewer"`
+			} `json:"reviewers"`
 		} `json:"protection_rules"`
-		Policy *struct {
+		AdminsBypass *bool `json:"can_admins_bypass"`
+		Policy       *struct {
 			Protected bool `json:"protected_branches"`
 			Custom    bool `json:"custom_branch_policies"`
 		} `json:"deployment_branch_policy"`
@@ -121,9 +146,18 @@ func (c *Client) Environment(repo Repo, name string) (*Environment, error) {
 		}
 		return nil, err
 	}
-	env := &Environment{Name: name}
+	env := &Environment{Name: name, NoAdminBypass: r.AdminsBypass != nil && !*r.AdminsBypass}
 	for _, rule := range r.Rules {
-		env.RequiredReviewers = env.RequiredReviewers || rule.Type == "required_reviewers"
+		switch rule.Type {
+		case "required_reviewers":
+			env.RequiredReviewers = true
+			env.PreventSelfReview = rule.PreventSelfReview
+			for _, v := range rule.Reviewers {
+				env.Reviewers = append(env.Reviewers, Reviewer{Type: v.Type, ID: v.Reviewer.ID})
+			}
+		case "wait_timer":
+			env.WaitTimer = rule.WaitTimer
+		}
 	}
 	if r.Policy == nil {
 		return env, nil
@@ -230,4 +264,86 @@ func (c *Client) Files(repo Repo, dir string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// send writes a setting. Only a call that may run twice is retried.
+func (c *Client) send(method, path string, body any, again bool) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	call := func() error {
+		return c.rest.DoWithContext(c.context(), method, path, bytes.NewReader(data), nil)
+	}
+	if again {
+		return c.retry(call)
+	}
+	return call()
+}
+
+// LimitEnvironment creates the Environment, or limits an existing one, so
+// that only env.Refs may deploy. The reviewers and the wait timer in env are
+// sent again: GitHub does not document that it keeps what is left out.
+func (c *Client) LimitEnvironment(repo Repo, env *Environment) error {
+	path := repoPath(repo, "environments/%s", url.PathEscape(env.Name))
+	body := map[string]any{
+		"deployment_branch_policy": map[string]bool{"protected_branches": false, "custom_branch_policies": true},
+	}
+	if len(env.Reviewers) > 0 {
+		body["reviewers"] = env.Reviewers
+		body["prevent_self_review"] = env.PreventSelfReview
+	}
+	if env.WaitTimer > 0 {
+		body["wait_timer"] = env.WaitTimer
+	}
+	// From here until its refs are added, nothing can deploy to it.
+	if err := c.send(http.MethodPut, path, body, true); err != nil {
+		return err
+	}
+	for i, ref := range env.Refs {
+		kind, name := "branch", strings.TrimPrefix(ref, "refs/heads/")
+		if t, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
+			kind, name = "tag", t
+		}
+		err := c.send(http.MethodPost, path+"/deployment-branch-policies", map[string]string{"name": name, "type": kind}, true)
+		var httpErr *api.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusSeeOther {
+			continue // it is there already, for example from a first attempt
+		}
+		if err != nil {
+			return fmt.Errorf("the environment is limited now, but these refs are still to be allowed in it by hand: %s: %w", strings.Join(env.Refs[i:], ", "), err)
+		}
+	}
+	return nil
+}
+
+// NewRuleset is a ruleset to create.
+type NewRuleset struct {
+	Name         string
+	Target       string   // "branch" or "tag"
+	Include      []string // ref patterns, or ~DEFAULT_BRANCH
+	Rules        []string // rule types without parameters
+	BypassActors []BypassActor
+}
+
+// CreateRuleset creates an active ruleset.
+func (c *Client) CreateRuleset(repo Repo, r NewRuleset) error {
+	rules := make([]map[string]string, 0, len(r.Rules))
+	for _, t := range r.Rules {
+		rules = append(rules, map[string]string{"type": t})
+	}
+	return c.send(http.MethodPost, repoPath(repo, "rulesets"), map[string]any{
+		"name":          r.Name,
+		"target":        r.Target,
+		"enforcement":   "active",
+		"conditions":    map[string]any{"ref_name": map[string][]string{"include": r.Include, "exclude": {}}},
+		"rules":         rules,
+		"bypass_actors": append([]BypassActor{}, r.BypassActors...),
+	}, false)
+}
+
+// SetDefaultTokenPermission sets what GITHUB_TOKEN may do in workflows
+// without a permissions block: "read" or "write".
+func (c *Client) SetDefaultTokenPermission(repo Repo, permission string) error {
+	return c.send(http.MethodPut, repoPath(repo, "actions/permissions/workflow"), map[string]string{"default_workflow_permissions": permission}, true)
 }

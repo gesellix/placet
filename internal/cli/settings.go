@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 
 	"github.com/spf13/cobra"
 
@@ -16,9 +17,9 @@ import (
 func newSettingsCommand(env *Env) *cobra.Command {
 	cmd := group(&cobra.Command{
 		Use:   "settings",
-		Short: "Check the repository settings placet relies on",
+		Short: "Check and apply the repository settings placet relies on",
 	})
-	cmd.AddCommand(newSettingsCheckCommand(env), newSettingsPlanCommand(env))
+	cmd.AddCommand(newSettingsCheckCommand(env), newSettingsPlanCommand(env), newSettingsApplyCommand(env))
 	return cmd
 }
 
@@ -42,11 +43,15 @@ admin should run this. Lines marked "advice" do not change the exit code.
   placet settings check --repo owner/name`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, findings, err := readSettings(cmd, env, repo)
+			r, err := settingsOf(cmd, env, repo)
 			if err != nil {
 				return err
 			}
-			return printCheck(cmd.OutOrStdout(), r, findings)
+			findings, err := r.read()
+			if err != nil {
+				return err
+			}
+			return printCheck(cmd.OutOrStdout(), r.repo, findings)
 		},
 	}
 	addSettingsFlags(cmd, &repo)
@@ -72,14 +77,47 @@ check" in scripts.`,
   placet settings plan --repo owner/name`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, findings, err := readSettings(cmd, env, repo)
+			r, err := settingsOf(cmd, env, repo)
 			if err != nil {
 				return err
 			}
-			printPlan(cmd.OutOrStdout(), r, findings)
+			findings, err := r.read()
+			if err != nil {
+				return err
+			}
+			if n := printPlan(cmd.OutOrStdout(), r.repo, findings); n > 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "Nothing was changed; placet settings apply creates or tightens these.")
+			}
 			return nil
 		},
 	}
+	addSettingsFlags(cmd, &repo)
+	return cmd
+}
+
+func newSettingsApplyCommand(env *Env) *cobra.Command {
+	var repo string
+	cmd := withYes(&cobra.Command{
+		Use:   "apply",
+		Short: "Create or tighten the settings that safe deliveries need",
+		Long: `Show the same plan as "placet settings plan", ask, make its changes, and check
+the settings again. It exits with 1 if a problem remains.
+
+It only creates or tightens settings, and never removes or loosens a rule.
+What the plan leaves to you stays as it is. If a required setting cannot be
+read, or the settings change while it asks, it stops before changing
+anything. Run it as an admin of the repository.`,
+		Example: `  placet settings apply
+  placet settings apply --repo owner/name`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r, err := settingsOf(cmd, env, repo)
+			if err != nil {
+				return err
+			}
+			return r.apply(cmd, env)
+		},
+	})
 	addSettingsFlags(cmd, &repo)
 	return cmd
 }
@@ -97,25 +135,87 @@ func loadProfiles(p project) (*profiles.Set, error) {
 	return set, err
 }
 
-func readSettings(cmd *cobra.Command, env *Env, repo string) (github.Repo, []settings.Finding, error) {
+// repoSettings are the settings of a repository and what they have to fit.
+type repoSettings struct {
+	gh   GitHub
+	repo github.Repo
+	set  *profiles.Set
+}
+
+func settingsOf(cmd *cobra.Command, env *Env, repo string) (*repoSettings, error) {
 	p, err := findProject(cmd, env)
 	if err != nil {
-		return github.Repo{}, nil, err
+		return nil, err
 	}
 	set, err := loadProfiles(p)
 	if err != nil {
-		return github.Repo{}, nil, err
+		return nil, err
 	}
 	r, err := p.repo(repo)
 	if err != nil {
-		return github.Repo{}, nil, err
+		return nil, err
 	}
 	gh, err := env.github()
 	if err != nil {
-		return github.Repo{}, nil, err
+		return nil, err
 	}
-	findings, err := settings.Check(gh, r, set)
-	return r, findings, err
+	return &repoSettings{gh: gh, repo: r, set: set}, nil
+}
+
+func (r *repoSettings) read() ([]settings.Finding, error) {
+	return settings.Check(r.gh, r.repo, r.set)
+}
+
+func (r *repoSettings) apply(cmd *cobra.Command, env *Env) error {
+	out := cmd.OutOrStdout()
+	findings, err := r.read()
+	if err != nil {
+		return err
+	}
+	n := printPlan(out, r.repo, findings)
+	// It might be there already, only not visible.
+	if u := unreadCount(findings); u > 0 {
+		return fmt.Errorf("%d required setting(s) of %s could not be read; nothing was changed", u, r.repo)
+	}
+	if n > 0 {
+		fmt.Fprintln(out)
+		if err := env.confirm(cmd, fmt.Sprintf("Make %d change(s) to the settings of %s?", n, r.repo)); err != nil {
+			return err
+		}
+		now, err := r.read()
+		if err != nil {
+			return fmt.Errorf("%w; nothing was changed", err)
+		}
+		if !reflect.DeepEqual(findings, now) {
+			return fmt.Errorf("the settings of %s changed since the plan was made; nothing was changed, run the command again", r.repo)
+		}
+		made := 0
+		for _, f := range findings {
+			if f.Change == nil {
+				continue
+			}
+			if err := f.Change.Apply(r.gh, r.repo); err != nil {
+				return fmt.Errorf("%s: %w (%d of %d changes were made before it; placet settings plan shows what is left)", f.Change.What, err, made, n)
+			}
+			made++
+			fmt.Fprintf(out, "  done  %s\n", f.Change.What)
+		}
+		if findings, err = r.read(); err != nil {
+			return fmt.Errorf("the changes were made, but checking them failed: %w", err)
+		}
+	}
+	fmt.Fprintln(out)
+	return printCheck(out, r.repo, findings)
+}
+
+func unreadCount(findings []settings.Finding) int {
+	n := 0
+	for _, f := range findings {
+		if f.Level == settings.Unread {
+			n++
+		}
+	}
+	return n
 }
 
 func printCheck(out io.Writer, repo github.Repo, findings []settings.Finding) error {
@@ -141,7 +241,8 @@ func printCheck(out io.Writer, repo github.Repo, findings []settings.Finding) er
 	return nil
 }
 
-func printPlan(out io.Writer, repo github.Repo, findings []settings.Finding) {
+// printPlan returns the number of changes in the plan.
+func printPlan(out io.Writer, repo github.Repo, findings []settings.Finding) int {
 	var changes []*settings.Change
 	var unread, byHand, advice, stays []settings.Finding
 	for _, f := range findings {
@@ -158,9 +259,9 @@ func printPlan(out io.Writer, repo github.Repo, findings []settings.Finding) {
 			stays = append(stays, f)
 		}
 	}
-	fmt.Fprintf(out, "Plan for the settings of %s (nothing was changed)\n", repo)
+	fmt.Fprintf(out, "Plan for the settings of %s\n", repo)
 	if len(changes) > 0 {
-		fmt.Fprintln(out, "\nTo create or tighten (in GitHub: Settings, Environments and Rules):")
+		fmt.Fprintln(out, "\nTo create or tighten:")
 		for _, c := range changes {
 			fmt.Fprintf(out, "  + %s\n      now:  %s\n      new:  %s\n", c.What, c.Now, c.New)
 			if c.Note != "" {
@@ -185,4 +286,5 @@ func printPlan(out io.Writer, repo github.Repo, findings []settings.Finding) {
 	list("Advice, not required", "-", advice)
 	list("Stays as it is", "=", stays)
 	fmt.Fprintf(out, "\n%d to create or tighten, %d unknown, %d to do by hand.\n", len(changes), len(unread), len(byHand))
+	return len(changes)
 }

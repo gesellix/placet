@@ -193,6 +193,19 @@ bypass a ruleset only to those with enough rights. For an admin, the message
 quotes GitHub's reason, for example a token without the needed scope, or a
 GitHub plan without rulesets for private repositories.
 
+### settings apply: `<n> required setting(s) of <repository> could not be read; nothing was changed`
+
+placet stops, because a rule it cannot see may exist already. The plan above
+the message lists the settings under "Unknown"; see the previous entry for the
+reasons.
+
+### settings apply: `... (<n> of <m> changes were made before it; ...)`
+
+GitHub refused one change. The ones before it stay, and running the command
+again continues with the rest. If the message says that refs are still to be
+allowed in an Environment by hand, add them in the repository's settings
+(Environments): until then, its jobs cannot start.
+
 ### deliver: `job <id> belongs to run <run> attempt <a>, not run <run> attempt <b>`
 
 The run was re-run after the job asked for secrets, so the request belongs

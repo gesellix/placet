@@ -32,7 +32,8 @@ func TestEnvironment(t *testing.T) {
 	const uri = "/repos/o/r/environments/release"
 	c := scripted(t,
 		exchange{"GET", uri, "", 404, `{"message": "Not Found"}`},
-		exchange{"GET", uri, "", 200, `{"protection_rules": [{"type": "required_reviewers"}], "deployment_branch_policy": null}`},
+		exchange{"GET", uri, "", 200, `{"can_admins_bypass": false, "protection_rules": [{"type": "wait_timer", "wait_timer": 5},
+			{"type": "required_reviewers", "prevent_self_review": true, "reviewers": [{"type": "Team", "reviewer": {"id": 3}}]}], "deployment_branch_policy": null}`},
 		exchange{"GET", uri, "", 200, `{"deployment_branch_policy": {"protected_branches": true, "custom_branch_policies": false}}`},
 		exchange{"GET", uri, "", 200, `{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}`},
 		exchange{"GET", uri + "/deployment-branch-policies?page=1&per_page=100", "", 200,
@@ -43,7 +44,7 @@ func TestEnvironment(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	for i, want := range []*Environment{
-		{Name: "release", RequiredReviewers: true},
+		{Name: "release", RequiredReviewers: true, Reviewers: []Reviewer{{"Team", 3}}, PreventSelfReview: true, WaitTimer: 5, NoAdminBypass: true},
 		{Name: "release", Limited: true, ProtectedBranchesOnly: true},
 		{Name: "release", Limited: true, Refs: []string{"refs/heads/main", "refs/tags/v*"}},
 	} {
@@ -103,5 +104,53 @@ func TestRepositorySettings(t *testing.T) {
 	}
 	if f, err := c.Files(testRepo, ".github/workflows"); err != nil || len(f) != 0 {
 		t.Errorf("%v %v", f, err)
+	}
+}
+
+func TestLimitEnvironment(t *testing.T) {
+	const uri = "/repos/o/r/environments/release"
+	const limit = `"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}`
+	c := scripted(t,
+		exchange{"PUT", uri, `{` + limit + `}`, 200, `{}`},
+		exchange{"POST", uri + "/deployment-branch-policies", `{"name": "v*", "type": "tag"}`, 200, `{}`},
+		exchange{"POST", uri + "/deployment-branch-policies", `{"name": "main", "type": "branch"}`, 303, ``}, // there already
+
+		exchange{"PUT", uri, `{` + limit + `, "reviewers": [{"type": "Team", "id": 3}], "prevent_self_review": true, "wait_timer": 5}`, 200, `{}`},
+		exchange{"POST", uri + "/deployment-branch-policies", `{"name": "v*", "type": "tag"}`, 404, `{"message": "Not Found"}`},
+
+		exchange{"PUT", uri, `{` + limit + `}`, 422, `{"message": "no"}`},
+	)
+	env := &Environment{Name: "release", Refs: []string{"refs/tags/v*", "refs/heads/main"}}
+	if err := c.LimitEnvironment(testRepo, env); err != nil {
+		t.Fatal(err)
+	}
+	kept := &Environment{Name: "release", Refs: env.Refs, Reviewers: []Reviewer{{"Team", 3}}, PreventSelfReview: true, WaitTimer: 5}
+	if err := c.LimitEnvironment(testRepo, kept); err == nil || !strings.Contains(err.Error(), "by hand: refs/tags/v*, refs/heads/main: ") {
+		t.Errorf("got %v", err)
+	}
+	if err := c.LimitEnvironment(testRepo, env); err == nil || strings.Contains(err.Error(), "by hand") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestCreateRulesetAndTokenPermission(t *testing.T) {
+	c := scripted(t,
+		exchange{"POST", "/repos/o/r/rulesets", `{"name": "n", "target": "tag", "enforcement": "active",
+			"conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}}, "rules": [{"type": "creation"}],
+			"bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}`, 201, `{}`},
+		// Not tried again: the first attempt may have created it.
+		exchange{"POST", "/repos/o/r/rulesets", `{"name": "m", "target": "branch", "enforcement": "active",
+			"conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [{"type": "deletion"}], "bypass_actors": []}`, 502, `{}`},
+		exchange{"PUT", "/repos/o/r/actions/permissions/workflow", `{"default_workflow_permissions": "read"}`, 204, ``},
+	)
+	if err := c.CreateRuleset(testRepo, NewRuleset{Name: "n", Target: "tag", Include: []string{"refs/tags/v*"}, Rules: []string{"creation"},
+		BypassActors: []BypassActor{{ID: 5, Type: "RepositoryRole", Mode: "always"}}}); err != nil {
+		t.Error(err)
+	}
+	if err := c.CreateRuleset(testRepo, NewRuleset{Name: "m", Target: "branch", Include: []string{"~DEFAULT_BRANCH"}, Rules: []string{"deletion"}}); err == nil {
+		t.Error("no error for a 502")
+	}
+	if err := c.SetDefaultTokenPermission(testRepo, "read"); err != nil {
+		t.Error(err)
 	}
 }

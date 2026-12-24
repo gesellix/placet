@@ -625,6 +625,7 @@ a name in both vaults is refused (section 5.2).
 | `maintainers add [--replace]/remove [--yes]/list [--json]/check [--repo]` | maintainer | Edit the maintainer list, re-encrypt the vault |
 | `profiles check [--repo]` | maintainer | Check the delivery profiles against the workflow files, the Environments and the vaults |
 | `settings check/plan [--repo]` | maintainer (admin) | Compare the repository's settings with what the profiles need: `check` exits with 1 on problems, also when a required setting cannot be read; `plan` shows what to change. Both only read |
+| `settings apply [--repo] [--yes]` | maintainer (admin) | Show the plan, ask, create or tighten those settings, and check again. Never removes or loosens a rule; stops if a required setting cannot be read |
 | `vault add/remove [--yes]/list [--json]/verify/rekey` | maintainer | Edit the repository vault; entries are signed for the repository, rekey vouches for entries that are not. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
 | `deliver [--run <id> \| --tag <tag>] [--yes] [--repo] [--timeout] [--interval] [--follow-timeout] [--keep-unlocked]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref; with `--tag`, for every job of every run of the tag's commit after one approval, except runs started by hand after it |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |

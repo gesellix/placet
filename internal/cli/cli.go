@@ -42,6 +42,7 @@ type GitHub interface {
 	EnvironmentExists(repo github.Repo, name string) (bool, error)
 	// The settings commands read more, on top of FileAt.
 	settings.GitHub
+	settings.Writer
 }
 
 // Env carries everything the commands touch outside of their arguments, so

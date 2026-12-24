@@ -12,8 +12,9 @@ No file format or protocol change; updating the pinned actions is optional.
   the delivery profiles need (Environments, rulesets, the default
   `GITHUB_TOKEN` permission, what starts the workflows), and exits with 1 if
   something required is missing or could not be read. `placet settings plan`
-  shows what to change, with current and new values. Both only read; run them
-  as an admin of the repository. See the
+  shows what to change, with current and new values. Both only read.
+  `placet settings apply` shows the plan, asks, and makes the changes; it never
+  removes or loosens a rule. Run them as an admin of the repository. See the
   [guide](docs/guide.md#8-repository-settings).
 - `deliver` recognizes a run of a published release (`on: release`) also when
   GitHub lists it with the release's target branch instead of its tag. Before,

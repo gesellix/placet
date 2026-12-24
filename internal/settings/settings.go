@@ -1,6 +1,7 @@
 // Package settings compares the repository settings placet relies on with
-// what the delivery profiles need. It only reads. "placet settings check"
-// and "placet settings plan" show the same findings in two ways.
+// what the delivery profiles need. Check only reads: "placet settings check"
+// and "placet settings plan" show its findings in two ways. Apply makes one
+// of the changes it found, for "placet settings apply".
 package settings
 
 import (
@@ -56,6 +57,31 @@ type Change struct {
 	What     string // "environment release"
 	Now, New string
 	Note     string // what to know before making it
+
+	// What to send; exactly one is set.
+	environment *github.Environment
+	ruleset     *github.NewRuleset
+	token       string
+}
+
+// Writer is the part of the GitHub API that changes settings.
+type Writer interface {
+	LimitEnvironment(repo github.Repo, env *github.Environment) error
+	CreateRuleset(repo github.Repo, r github.NewRuleset) error
+	SetDefaultTokenPermission(repo github.Repo, permission string) error
+}
+
+// Apply makes the change.
+func (c *Change) Apply(gh Writer, repo github.Repo) error {
+	switch {
+	case c.environment != nil:
+		return gh.LimitEnvironment(repo, c.environment)
+	case c.ruleset != nil:
+		return gh.CreateRuleset(repo, *c.ruleset)
+	case c.token != "":
+		return gh.SetDefaultTokenPermission(repo, c.token)
+	}
+	return fmt.Errorf("%s: nothing to send", c.What)
 }
 
 // adminRole is the ID of the admin role in a ruleset's bypass list.
@@ -70,6 +96,7 @@ type checker struct {
 
 	rulesets    []github.Ruleset
 	rulesetsErr error
+	names       []string // of the rulesets, also of planned ones
 	files       map[string]*workflows.File
 }
 
@@ -82,6 +109,9 @@ func Check(gh GitHub, repo github.Repo, set *profiles.Set) ([]Finding, error) {
 	}
 	c := &checker{gh: gh, repo: repo, info: info, set: set, files: map[string]*workflows.File{}}
 	c.rulesets, c.rulesetsErr = gh.Rulesets(repo)
+	for _, r := range c.rulesets {
+		c.names = append(c.names, r.Name)
+	}
 	c.environments()
 	c.tags()
 	c.branches()
@@ -104,6 +134,17 @@ func (c *checker) advise(byHand, format string, args ...any) {
 // unread notes a setting that could not be read.
 func (c *checker) unread(level Level, what string, err error) {
 	c.add(Finding{Level: level, Text: fmt.Sprintf("%s: could not read it: %v%s", what, err, c.adminHint())})
+}
+
+// newRuleset plans a ruleset under a name that is still free: GitHub refuses
+// a second one of the same name, and a switched-off one keeps its name.
+func (c *checker) newRuleset(name, target string, include []string, bypass []github.BypassActor, rules ...string) *github.NewRuleset {
+	free := name
+	for i := 2; slices.Contains(c.names, free); i++ {
+		free = fmt.Sprintf("%s (%d)", name, i)
+	}
+	c.names = append(c.names, free)
+	return &github.NewRuleset{Name: free, Target: target, Include: include, Rules: rules, BypassActors: bypass}
 }
 
 func (c *checker) adminHint() string {
@@ -142,11 +183,17 @@ func (c *checker) environment(name string, want []string) {
 		return
 	case err != nil:
 		c.add(Finding{Level: Problem, Text: what + " does not exist",
-			Change: &Change{What: what, Now: "does not exist", New: "deployments only from " + shownAll(want)}})
+			Change: &Change{What: what, Now: "does not exist", New: "deployments only from " + shownAll(want),
+				environment: &github.Environment{Name: name, Refs: want}}})
 		return
+	case !env.Limited && env.NoAdminBypass:
+		// Changing it could let admins skip its rules again.
+		c.add(Finding{Level: Problem, Text: what + " is not limited to refs: any branch or tag can use it",
+			ByHand: "limit it to " + shownAll(want) + " (placet leaves an Environment to you that admins cannot bypass)"})
 	case !env.Limited:
 		c.add(Finding{Level: Problem, Text: what + " is not limited to refs: any branch or tag can use it",
-			Change: &Change{What: what, Now: "any branch or tag can deploy", New: "deployments only from " + shownAll(want)}})
+			Change: &Change{What: what, Now: "any branch or tag can deploy", New: "deployments only from " + shownAll(want),
+				environment: limited(env, want)}})
 	case env.ProtectedBranchesOnly:
 		if slices.ContainsFunc(want, func(r string) bool { return strings.HasPrefix(r, "refs/tags/") }) {
 			c.add(Finding{Level: Problem, Text: what + " allows only protected branches, but its profiles name " + shownAll(want),
@@ -161,6 +208,13 @@ func (c *checker) environment(name string, want []string) {
 		c.advise("add required reviewers to it, if your GitHub plan has them",
 			"%s has no required reviewers: every run starts the job, which waits for a delivery", what)
 	}
+}
+
+// limited is env as it is, but only for the refs.
+func limited(env *github.Environment, refs []string) *github.Environment {
+	e := *env
+	e.Refs = refs
+	return &e
 }
 
 func (c *checker) environmentRefs(what string, have, want []string) {
@@ -292,12 +346,14 @@ func (c *checker) tags() {
 	}
 	if len(create) > 0 {
 		c.add(Finding{Level: Problem, Text: shownAll(create) + ": not only admins can create them",
-			Change: &Change{What: "tag ruleset for " + shownAll(create), Now: "not only admins can create them", New: "only admins create them"}})
+			Change: &Change{What: "tag ruleset for " + shownAll(create), Now: "not only admins can create them", New: "only admins create them",
+				ruleset: c.newRuleset("release tags: create", "tag", create, []github.BypassActor{{ID: adminRole, Type: "RepositoryRole", Mode: "always"}}, "creation")}})
 	}
 	if len(keep) > 0 {
 		c.add(Finding{Level: Problem, Text: shownAll(keep) + ": they can be moved or deleted",
 			Change: &Change{What: "tag ruleset for " + shownAll(keep), Now: "they can be moved or deleted", New: "nobody moves or deletes them, not even admins",
-				Note: "a wrong tag can then only be removed after switching this ruleset off"}})
+				Note:    "a wrong tag can then only be removed after switching this ruleset off",
+				ruleset: c.newRuleset("release tags: keep", "tag", keep, nil, "update", "deletion")}})
 	}
 }
 
@@ -413,8 +469,13 @@ func (c *checker) branch(w wanted) {
 	case !w.required:
 		c.advise("protect it with a ruleset", "%s: %s (protected-ref: false allows that)", name, open)
 	default:
+		include := w.ref
+		if w.ref == "refs/heads/"+c.info.DefaultBranch {
+			include = "~DEFAULT_BRANCH"
+		}
 		c.add(Finding{Level: Problem, Text: name + ": " + open,
-			Change: &Change{What: "branch ruleset for " + name, Now: open, New: "no deletion, no force push"}})
+			Change: &Change{What: "branch ruleset for " + name, Now: open, New: "no deletion, no force push, not even by admins",
+				ruleset: c.newRuleset("protect "+name, "branch", []string{include}, nil, "deletion", "non_fast_forward")}})
 	}
 }
 
