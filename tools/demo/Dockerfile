@@ -6,7 +6,7 @@
 # local vault in the delivery recording. Not used by placet itself.
 #
 # Build from the repository root: make demo-image. The images are pinned in
-# .github/tools/Dockerfile; the Makefile passes them in.
+# tools/images/Dockerfile; the Makefile passes them in.
 
 ARG GOLANG_IMAGE
 ARG VHS_IMAGE

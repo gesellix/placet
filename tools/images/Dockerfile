@@ -2,6 +2,8 @@
 # Not built: this file exists so that Dependabot's docker updater keeps the
 # tags and digests current, which it cannot do for images named in a
 # workflow's `docker run`. Each user reads its line by image name.
+# Not below .github: Dependabot may change only workflows and actions there, its
+# pull requests for a Dockerfile are refused (dependabot-core#15237).
 # golang must stay at the go line of go.mod: tools/release refuses to build
 # with another Go version, since the release checksums depend on it.
 FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS golang

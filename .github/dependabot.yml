@@ -26,9 +26,9 @@ updates:
         patterns:
           - "github/codeql-action*"
 
-  # The tool images pinned in .github/tools/Dockerfile.
+  # The tool images pinned in tools/images/Dockerfile.
   - package-ecosystem: "docker"
-    directory: "/.github/tools"
+    directory: "/tools/images"
     schedule:
       interval: "weekly"
     commit-message:

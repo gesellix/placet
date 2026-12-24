@@ -39,8 +39,8 @@ lint:
 	docker run --rm -v "$(CURDIR)":/w -w /w -e GOFLAGS=-buildvcs=false \
 		golangci/golangci-lint:$(GOLANGCI_LINT_VERSION) golangci-lint run ./...
 
-# Images pinned in .github/tools/Dockerfile (kept current by Dependabot).
-tool_image = $(shell awk '$$1 == "FROM" && $$4 == "$(1)" { print $$2 }' .github/tools/Dockerfile)
+# Images pinned in tools/images/Dockerfile (kept current by Dependabot).
+tool_image = $(shell awk '$$1 == "FROM" && $$4 == "$(1)" { print $$2 }' tools/images/Dockerfile)
 
 # Workflow checks: actionlint (syntax, expressions, shellcheck) and zizmor
 # (workflow security), offline.
