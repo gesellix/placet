@@ -103,6 +103,8 @@ type deliverer struct {
 	opts    Options
 	skipped map[int64]bool // request artifacts that did not parse
 	keys    oidc.KeySet    // the issuer's keys, once fetched
+	// noted holds what was said already (see once); guarded by notedMu.
+	notedMu sync.Mutex
 	noted   map[string]bool
 	// takenUp holds the check runs this deliver serves or has served, whose
 	// acknowledgement is therefore no surprise.
@@ -170,6 +172,18 @@ func (d *deliverer) forget() {
 	if d.Forget != nil {
 		d.Forget()
 	}
+}
+
+// once reports whether key comes up for the first time, for messages that
+// would otherwise repeat every round.
+func (d *deliverer) once(key string) bool {
+	d.notedMu.Lock()
+	defer d.notedMu.Unlock()
+	if d.noted[key] {
+		return false
+	}
+	d.noted[key] = true
+	return true
 }
 
 func (d *deliverer) logf(format string, args ...any) {

@@ -217,8 +217,7 @@ func (f *follower) ofTag(r *github.Run) (bool, error) {
 		return false, nil
 	}
 	if len(tags) > 1 {
-		if key := fmt.Sprintf("unclear/%d", r.ID); r.Active() && !f.d.noted[key] {
-			f.d.noted[key] = true
+		if key := fmt.Sprintf("unclear/%d", r.ID); r.Active() && f.d.once(key) {
 			f.d.logf("\nSkipping run %d: its release is of %s. To serve it: placet deliver --run %d\n  %s", r.ID, f.d.shownRef(r), r.ID, r.HTMLURL)
 		}
 		return false, nil
@@ -282,8 +281,7 @@ func (f *follower) track(r github.Run) *followed {
 	first, known := f.atStart[r.ID]
 	if !known {
 		if r.Event == byHand {
-			if key := fmt.Sprintf("byhand/%d", r.ID); r.Active() && !f.d.noted[key] {
-				f.d.noted[key] = true
+			if key := fmt.Sprintf("byhand/%d", r.ID); r.Active() && f.d.once(key) {
 				f.d.logf("\nSkipping run %d: %s started it by hand after your approval. To serve it: placet deliver --run %d\n  %s", r.ID, r.Actor.Login, r.ID, r.HTMLURL)
 			}
 			return nil
