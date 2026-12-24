@@ -70,8 +70,9 @@ func (c *checker) readAll(paths []string) ([][]byte, []error) {
 	return contents, errs
 }
 
-// tokenPermission: switching the default to read breaks workflows that rely
-// on write, so placet does not plan it.
+// tokenPermission plans to switch the default to read. That can break
+// workflows without a permissions block, so the note names them; it can be
+// switched back.
 func (c *checker) tokenPermission(files []*workflows.File, complete bool) {
 	var unset []string
 	for _, f := range files {
@@ -85,13 +86,14 @@ func (c *checker) tokenPermission(files []*workflows.File, complete bool) {
 	case err != nil:
 		c.unread(Unread, "the default permission of GITHUB_TOKEN", err)
 	case perm != "read":
-		byHand := "set it to read (Settings, Actions, General)"
+		note := ""
 		if len(unset) > 0 {
-			byHand = "first give these workflows the permissions they need, then set it to read (Settings, Actions, General): " + list
+			note = "these workflows have no permissions block and may fail then; add one to them first: " + list
 		} else if !complete {
-			byHand = "check that every workflow sets its permissions, then set it to read (Settings, Actions, General)"
+			note = "not every workflow could be checked; one without a permissions block may fail then"
 		}
-		c.add(Finding{Level: Problem, Text: "the default permission of GITHUB_TOKEN is " + perm + ", so workflows without a permissions block can change the repository", ByHand: byHand})
+		c.add(Finding{Level: Problem, Text: "the default permission of GITHUB_TOKEN is " + perm + ", so workflows without a permissions block can change the repository",
+			Change: &Change{What: "default permission of GITHUB_TOKEN", Now: perm, New: "read", Note: note, token: "read"}})
 		return
 	default:
 		c.ok("the default permission of GITHUB_TOKEN is read")

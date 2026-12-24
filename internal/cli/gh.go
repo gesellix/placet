@@ -57,3 +57,15 @@ func (g ghClient) ImmutableReleases(repo github.Repo) (bool, error) {
 func (g ghClient) Files(repo github.Repo, dir string) ([]string, error) {
 	return g.c.Files(repo, dir)
 }
+
+func (g ghClient) LimitEnvironment(repo github.Repo, env *github.Environment) error {
+	return g.c.LimitEnvironment(repo, env)
+}
+
+func (g ghClient) CreateRuleset(repo github.Repo, r github.NewRuleset) error {
+	return g.c.CreateRuleset(repo, r)
+}
+
+func (g ghClient) SetDefaultTokenPermission(repo github.Repo, permission string) error {
+	return g.c.SetDefaultTokenPermission(repo, permission)
+}

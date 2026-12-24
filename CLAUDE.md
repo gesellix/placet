@@ -54,7 +54,8 @@ CI uses the same ones. Keep both places in step when changing a version.
   secrets.
 - `internal/workflows`: reading workflow files (jobs, events, permissions).
 - `internal/settings`: comparing the repository settings with what the
-  profiles need (`settings check` and `settings plan`); reads only.
+  profiles need (`settings check` and `settings plan`), and making
+  the planned changes (`settings apply`); it only adds or tightens.
 - `internal/localvault`: the maintainer's local vaults file (secrets from
   a command at delivery time) and running those commands.
 - `internal/oidc`: verifying the runner's GitHub OIDC token.

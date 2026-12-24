@@ -50,11 +50,16 @@ func (p *fixedPrompter) Confirm(q string) (bool, error) {
 }
 
 type fakeGitHub struct {
-	login           string
-	roles           map[string]string
-	files           map[string]string // path on the default branch
-	envs            map[string]bool
-	settings.GitHub // for the settings commands; FileAt is the one below
+	login          string
+	roles          map[string]string
+	files          map[string]string // path on the default branch
+	envs           map[string]bool
+	settingsGitHub // for the settings commands; FileAt is the one below
+}
+
+type settingsGitHub interface {
+	settings.GitHub
+	settings.Writer
 }
 
 func (f fakeGitHub) FileAt(_ github.Repo, path string) ([]byte, error) {
