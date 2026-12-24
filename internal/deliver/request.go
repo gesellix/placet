@@ -93,10 +93,9 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		if acked[id] {
 			// Usually an earlier delivery. Any job of the run can upload an
 			// artifact by that name, though, so say that it is skipped.
-			if key := "acked/" + id; !d.takenUp[id] && !d.noted[key] {
+			if key := "acked/" + id; !d.takenUp[id] && d.once(key) {
 				d.logf("Skipping the request of check run %s: it has an acknowledgement already, from an earlier delivery.\n"+
 					"  If that job still waits, another job uploaded the acknowledgement: check the run, then re-run the job.", id)
-				d.noted[key] = true
 				d.ackedSeen = true
 			}
 			continue
@@ -112,9 +111,8 @@ func (d *deliverer) openRequests(run *github.Run) ([]pending, error) {
 		if github.NotFound(err) {
 			// Listed, but not downloadable yet: the next poll gets it.
 			d.unready = a.Name
-			if key := "unready/" + a.Name; !d.noted[key] {
+			if key := "unready/" + a.Name; d.once(key) {
 				d.logf("Artifact %s is listed, but not downloadable yet; looking again.", a.Name)
-				d.noted[key] = true
 			}
 			continue
 		}

@@ -88,9 +88,8 @@ func (d *deliverer) candidates(runs []github.Run) ([]github.Run, error) {
 				return nil, err
 			}
 			if err := d.runFits(&r); err != nil {
-				if key := fmt.Sprintf("unfit/%d", r.ID); !d.noted[key] {
+				if key := fmt.Sprintf("unfit/%d", r.ID); d.once(key) {
 					d.logf("Skipping run %d: %v.", r.ID, err)
-					d.noted[key] = true
 				}
 				continue
 			}
@@ -126,9 +125,8 @@ func (d *deliverer) approveEnvironment(ctx context.Context, run *github.Run, p g
 	if !p.CanApprove {
 		// Asked again every round: say it once per attempt.
 		key := approvalKey(run, p.EnvironmentName)
-		if !d.noted[key] {
+		if d.once(key) {
 			d.logf("The run waits for approval of environment %s, which you cannot give; waiting for another reviewer.", p.EnvironmentName)
-			d.noted[key] = true
 		}
 		return nil
 	}
@@ -149,9 +147,8 @@ func (d *deliverer) approveEnvironment(ctx context.Context, run *github.Run, p g
 		// Another job's Environment: not placet's to approve, and no reason
 		// to keep the profiled jobs from their secrets.
 		key := approvalKey(run, p.EnvironmentName)
-		if !d.noted[key] {
+		if d.once(key) {
 			d.logf("Not approving environment %s: no profile in .placet/delivery allows %s on %s with this environment (approve it in GitHub if you mean to).", p.EnvironmentName, run.Workflow(), d.shownRef(run))
-			d.noted[key] = true
 		}
 		return nil
 	}
