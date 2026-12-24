@@ -4,7 +4,7 @@ What changes for users, per version. **Action needed** marks what you have
 to do when you update. The [releases](https://github.com/gesellix/placet/releases)
 list every pull request.
 
-## Unreleased
+## v0.8.0 (2026-12-24)
 
 No file format or protocol change; updating the pinned actions is optional.
 
