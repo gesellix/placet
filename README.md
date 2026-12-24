@@ -82,7 +82,8 @@ ref:         refs/tags/v*
 secrets:     android-keystore
 ```
 
-`placet profiles check` compares it with the workflow and the settings.
+`placet profiles check` compares it with the workflow and your vaults, and
+`placet settings plan` lists the repository settings to change.
 Commit `.placet/` (the secrets in it are encrypted) through a pull request.
 
 The job receives them as files. `<sha>` is the commit of the

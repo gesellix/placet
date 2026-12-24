@@ -219,7 +219,8 @@ repeated. Lines starting with `#` are comments.
 
 Set up the Environment and the ref rulesets ([section 8](#8-repository-settings))
 before the first delivery: `environment` is required, and an unprotected ref
-is refused unless the profile says `protected-ref: false`.
+is refused unless the profile says `protected-ref: false`. `placet settings
+plan` lists what is missing.
 
 `placet init` prints an example to start from. Check the file before the
 first release with
@@ -467,11 +468,32 @@ placet never overwrites an identity: move the old `identity.age` and
 
 ## 8. Repository settings
 
-Placet relies on these; [issue #11](https://github.com/gesellix/placet/issues/11)
-tracks a command that checks them.
+Placet relies on settings of the repository that it does not control. Check
+them once `.placet/delivery` has its profiles, and again when you change those:
+
+```sh
+placet settings check   # are they safe for deliveries?
+placet settings plan    # what to change, with current and new values
+```
+
+Both only read, and derive what is needed from the profiles. `check` exits with
+1 if something required is missing or too loose; `advice` lines do not change
+that. `plan` lists what to create or tighten, what needs a decision or a change
+in your files, and what stays as it is. Rules of yours with the same effect
+count, whatever their name, and the plan never removes or loosens one. placet
+cannot make the changes for you yet
+([issue #11](https://github.com/gesellix/placet/issues/11)).
+
+Run them as an admin of the repository. GitHub shows some settings, such as who
+may bypass a ruleset, only to admins. If a required setting cannot be read,
+`check` says so and exits with 1, so that a script never takes an unchecked
+repository as safe. (`profiles check` only warns if it cannot check an
+Environment.)
+
+What placet needs:
 
 - **An Environment for the release job**, ideally with required reviewers
-  and limited to the release refs. Without required reviewers, every run of
+  and limited to the refs of its profiles. Without required reviewers, every run of
   the workflow starts the job, which then waits until its timeout if nobody
   delivers.
 - **A separate job and Environment for trusted publishing**, if you use
@@ -491,7 +513,16 @@ tracks a command that checks them.
   [security.md](security.md)).
 - **Immutable releases**, if you publish release assets.
 - **Read-only default `GITHUB_TOKEN` permissions**, and actions pinned to
-  commit SHAs.
+  commit SHAs. Switching the default to read breaks workflows that rely on
+  write, for example to publish packages or open pull requests. Give those a
+  `permissions:` block first; `settings plan` lists the workflows without one.
+- **No `pull_request` or `pull_request_target` trigger** on the workflows in
+  your profiles. deliver refuses such runs, but their job would still start.
+
+`settings check` requires the Environments and their limits, the rulesets, the
+read-only default and workflows without pull request triggers. Required
+reviewers, CODEOWNERS, immutable releases and separate jobs for other uses of
+the OIDC token are advice. It does not check whether actions are pinned.
 
 ## Upgrading from an earlier placet
 
@@ -550,8 +581,8 @@ Since deliveries are signed (request, payload and acknowledgement format
 
 ## Command reference
 
-`placet <command> --help` shows the details. `init`, `maintainers`, `vault`
-and `deliver` accept `--dir <path>` after the command name, the repository
+`placet <command> --help` shows the details. `init`, `maintainers`, `vault`,
+`profiles`, `settings` and `deliver` accept `--dir <path>` after the command name, the repository
 directory (default: the nearest directory with `.placet`; for `init`, the
 working directory).
 
@@ -570,6 +601,8 @@ working directory).
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |
 | `vault rekey [--repo owner/name]` | Re-encrypt and re-sign every secret for the current maintainers and this repository; asks before signing entries that are not signed for it. |
 | `profiles check [--repo owner/name]` | Check `.placet/delivery` against the workflow files, the Environments and the vaults ([section 5](#5-describe-which-job-gets-which-secrets)). |
+| `settings check [--repo owner/name]` | Check that the repository's settings are safe for deliveries to the profiles; exits with 1 on problems ([section 8](#8-repository-settings)). |
+| `settings plan [--repo owner/name]` | Show which settings to create or tighten, and what is left to you; changes nothing. |
 | `deliver [--run <id> \| --tag <tag>] [--repo owner/name] [--timeout 15m] [--interval 3s] [--follow-timeout 2h] [--keep-unlocked 30m] [--yes]` | Deliver to a waiting run, or with `--tag` to every job of a release with one approval; `--timeout` applies to the wait for a run to start, for the request and again to each confirmation; `--yes` skips the questions. |
 | `receive prepare`, `receive wait`, `cleanup` | The runner side, used by the actions. |
 | `completion <shell>` | Shell completion script (bash, zsh, fish, powershell); completes secret names and logins too. |
