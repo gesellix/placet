@@ -5,6 +5,7 @@ package deliver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gesellix/placet/internal/github"
@@ -23,6 +24,9 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 		if !run.Active() {
 			return nil, fmt.Errorf("run %d is %s, not waiting or in progress", run.ID, run.Status)
 		}
+		if _, err := d.runRefs(run); err != nil {
+			return nil, err
+		}
 		return run, nil
 	}
 	deadline := d.now().Add(d.opts.Timeout)
@@ -35,18 +39,22 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 		if err != nil {
 			err = fmt.Errorf("list active runs: %w", err)
 		}
+		var candidates []github.Run
+		if err == nil {
+			candidates, err = d.candidates(runs)
+		}
 		wait, err := poll.next(err)
 		if err != nil {
 			return nil, err
 		}
-		switch candidates := d.candidates(runs); len(candidates) {
+		switch len(candidates) {
 		case 0:
 		case 1:
 			return &candidates[0], nil
 		default:
 			var lines []string
 			for _, r := range candidates {
-				lines = append(lines, fmt.Sprintf("  %d  %s  %s  %s", r.ID, r.Workflow(), r.HeadBranch, r.Status))
+				lines = append(lines, fmt.Sprintf("  %d  %s  %s  %s", r.ID, r.Workflow(), d.shownRef(&r), r.Status))
 			}
 			return nil, fmt.Errorf("several runs are active, pass --run with one of:\n%s", strings.Join(lines, "\n"))
 		}
@@ -66,7 +74,7 @@ func (d *deliverer) pickRun(ctx context.Context) (*github.Run, error) {
 // candidates are the runs of profiled workflows that a profile could
 // serve, each once. Runs of such a workflow on another ref are named once,
 // since they may be what the user expects to be served.
-func (d *deliverer) candidates(runs []github.Run) []github.Run {
+func (d *deliverer) candidates(runs []github.Run) ([]github.Run, error) {
 	workflows := map[string]bool{}
 	for _, w := range d.Profiles.Workflows() {
 		workflows[w] = true
@@ -76,6 +84,9 @@ func (d *deliverer) candidates(runs []github.Run) []github.Run {
 	for _, r := range runs {
 		if workflows[r.Workflow()] && !seen[r.ID] {
 			seen[r.ID] = true
+			if _, err := d.runRefs(&r); err != nil {
+				return nil, err
+			}
 			if err := d.runFits(&r); err != nil {
 				if key := fmt.Sprintf("unfit/%d", r.ID); !d.noted[key] {
 					d.logf("Skipping run %d: %v.", r.ID, err)
@@ -86,7 +97,7 @@ func (d *deliverer) candidates(runs []github.Run) []github.Run {
 			candidates = append(candidates, r)
 		}
 	}
-	return candidates
+	return candidates, nil
 }
 
 // approve approves a pending deployment when the Environment has required
@@ -124,15 +135,22 @@ func (d *deliverer) approveEnvironment(ctx context.Context, run *github.Run, p g
 	// The job's request, and with it the OIDC check, only comes after the
 	// approval. Approving also releases the Environment's own secrets, so
 	// check first what can be known about the run.
+	if _, err := d.runRefs(run); err != nil {
+		return err
+	}
 	if err := d.runFits(run); err != nil {
 		return fmt.Errorf("not approving environment %s: %w (approve it in GitHub if you mean to)", p.EnvironmentName, err)
 	}
-	if !d.profiled(run, p.EnvironmentName) {
+	ok, err := d.profiled(run, p.EnvironmentName)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		// Another job's Environment: not placet's to approve, and no reason
 		// to keep the profiled jobs from their secrets.
 		key := approvalKey(run, p.EnvironmentName)
 		if !d.noted[key] {
-			d.logf("Not approving environment %s: no profile in .placet/delivery allows %s on %s with this environment (approve it in GitHub if you mean to).", p.EnvironmentName, run.Workflow(), run.HeadBranch)
+			d.logf("Not approving environment %s: no profile in .placet/delivery allows %s on %s with this environment (approve it in GitHub if you mean to).", p.EnvironmentName, run.Workflow(), d.shownRef(run))
 			d.noted[key] = true
 		}
 		return nil
@@ -180,33 +198,106 @@ func (d *deliverer) confirmEnvironment(ctx context.Context, run *github.Run, env
 // pull_request_target, whose ref is the (protected) base branch.
 func isPullRequest(event string) bool { return strings.HasPrefix(event, "pull_request") }
 
+// tagsOfRelease returns the tags a run of a release event may run on. Such a
+// run is always on the release's tag, but GitHub sometimes lists it with the
+// release's target branch as head_branch (placet#194). The tag is then one of
+// those of the run's commit; if there are several, GitHub does not tell which.
+// The tags are read once per run: its own tag was there before it started.
+func (d *deliverer) tagsOfRelease(run *github.Run) ([]string, error) {
+	if d.opts.Tag != "" && run.HeadBranch == d.opts.Tag {
+		return []string{run.HeadBranch}, nil
+	}
+	d.tagsMu.Lock()
+	defer d.tagsMu.Unlock()
+	if tags := d.releaseTags[run.ID]; tags != nil {
+		return tags, nil
+	}
+	tags := []string{run.HeadBranch}
+	sha, err := d.GitHub.RefSHA("tags/" + run.HeadBranch)
+	if err != nil {
+		return nil, fmt.Errorf("look up the tag of run %d: %w", run.ID, err)
+	}
+	if sha == "" {
+		found, err := d.GitHub.CommitTags(run.HeadSHA)
+		if err != nil {
+			return nil, fmt.Errorf("list the tags of commit %s: %w", run.HeadSHA, err)
+		}
+		if len(found) > 0 {
+			tags = found
+		}
+	}
+	d.releaseTags[run.ID] = tags
+	return tags, nil
+}
+
+// runRefs returns the refs the run may be on. GitHub's run lists the ref
+// name without its kind, so it may be a branch or a tag, except for a
+// release. The OIDC check of the request sees the full ref.
+func (d *deliverer) runRefs(run *github.Run) ([]string, error) {
+	if run.Event != releaseEvent {
+		return []string{"refs/heads/" + run.HeadBranch, "refs/tags/" + run.HeadBranch}, nil
+	}
+	tags, err := d.tagsOfRelease(run)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]string, 0, len(tags))
+	for _, t := range tags {
+		refs = append(refs, "refs/tags/"+t)
+	}
+	return refs, nil
+}
+
+const releaseEvent = "release"
+
+// shownRef is the run's branch or tag for messages.
+func (d *deliverer) shownRef(run *github.Run) string {
+	if run.Event != releaseEvent {
+		return run.HeadBranch
+	}
+	tags, err := d.tagsOfRelease(run)
+	if err != nil {
+		return run.HeadBranch
+	}
+	if len(tags) > 1 {
+		return strings.Join(tags, " or ") + " (GitHub does not say which)"
+	}
+	return tags[0]
+}
+
 // runFits checks that a profile could serve the run: same workflow, and a
-// ref pattern that fits the run's branch or tag. GitHub's run lists the ref
-// name without its kind, so either fits here; the OIDC check of the request
-// sees the full ref.
+// ref pattern that fits a ref the run may be on.
 func (d *deliverer) runFits(run *github.Run) error {
 	if isPullRequest(run.Event) {
 		return fmt.Errorf("run %d was started by %s, which no profile allows", run.ID, run.Event)
 	}
+	refs, err := d.runRefs(run)
+	if err != nil {
+		return err
+	}
 	for _, p := range d.Profiles.Profiles() {
-		if matchesRun(p, run) {
+		if p.Workflow == run.Workflow() && slices.ContainsFunc(refs, p.MatchesRef) {
 			return nil
 		}
 	}
-	return fmt.Errorf("no profile in .placet/delivery allows %s on %s", run.Workflow(), run.HeadBranch)
+	return fmt.Errorf("no profile in .placet/delivery allows %s on %s", run.Workflow(), d.shownRef(run))
 }
 
-// profiled reports whether a profile that fits the run names env.
-func (d *deliverer) profiled(run *github.Run, env string) bool {
-	for _, p := range d.Profiles.Profiles() {
-		if p.Environment == env && matchesRun(p, run) {
-			return true
-		}
+// profiled reports whether a profile that fits the run names env. For a
+// release whose tag is not certain, every possible tag needs such a profile:
+// the approval comes before the token that names the tag.
+func (d *deliverer) profiled(run *github.Run, env string) (bool, error) {
+	refs, err := d.runRefs(run)
+	if err != nil {
+		return false, err
 	}
-	return false
-}
-
-func matchesRun(p *profiles.Profile, run *github.Run) bool {
-	return p.Workflow == run.Workflow() &&
-		(p.MatchesRef("refs/heads/"+run.HeadBranch) || p.MatchesRef("refs/tags/"+run.HeadBranch))
+	allowed := func(ref string) bool {
+		return slices.ContainsFunc(d.Profiles.Profiles(), func(p *profiles.Profile) bool {
+			return p.Environment == env && p.Workflow == run.Workflow() && p.MatchesRef(ref)
+		})
+	}
+	if run.Event != releaseEvent {
+		return slices.ContainsFunc(refs, allowed), nil
+	}
+	return !slices.ContainsFunc(refs, func(ref string) bool { return !allowed(ref) }), nil
 }

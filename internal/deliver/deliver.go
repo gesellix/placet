@@ -32,6 +32,7 @@ type GitHub interface {
 	ActiveRuns() ([]github.Run, error)
 	CommitRuns(sha string) ([]github.Run, error)
 	TagCommit(tag string) (string, error)
+	CommitTags(sha string) ([]string, error)
 	Artifacts(runID int64, name string) ([]github.Artifact, error)
 	ArtifactFile(artifactID int64, file string) ([]byte, error)
 	PendingDeployments(runID int64) ([]github.PendingDeployment, error)
@@ -106,6 +107,11 @@ type deliverer struct {
 	// takenUp holds the check runs this deliver serves or has served, whose
 	// acknowledgement is therefore no surprise.
 	takenUp map[string]bool
+
+	// releaseTags holds the possible tags of runs of release events, by run
+	// ID (see tagsOfRelease); guarded by tagsMu.
+	tagsMu      sync.Mutex
+	releaseTags map[int64][]string
 
 	// When following a tag, jobs are served concurrently: outMu keeps
 	// lines from interleaving, keysMu guards keys. askMu is the terminal:
@@ -263,7 +269,7 @@ func (d *deliverer) openQuestion() string {
 
 // Deliver runs one delivery.
 func Deliver(ctx context.Context, deps Deps, opts Options) error {
-	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, requests: map[int64]*delivery.Request{}, noted: map[string]bool{}, takenUp: map[string]bool{}, agreed: map[string]bool{}}
+	d := &deliverer{Deps: deps, opts: opts, skipped: map[int64]bool{}, requests: map[int64]*delivery.Request{}, noted: map[string]bool{}, takenUp: map[string]bool{}, agreed: map[string]bool{}, releaseTags: map[int64][]string{}}
 	if d.Commands != nil {
 		defer d.Commands.Close()
 	}
@@ -281,7 +287,7 @@ func Deliver(ctx context.Context, deps Deps, opts Options) error {
 	if err != nil {
 		return stopped(err, "nothing was delivered")
 	}
-	d.logf("Run %d (attempt %d): %s, %s on %s by %s\n  %s", run.ID, run.Attempt, run.Workflow(), run.Event, run.HeadBranch, run.Actor.Login, run.HTMLURL)
+	d.logf("Run %d (attempt %d): %s, %s on %s by %s\n  %s", run.ID, run.Attempt, run.Workflow(), run.Event, d.shownRef(run), run.Actor.Login, run.HTMLURL)
 
 	requests, err := d.waitForRequests(ctx, run)
 	if err != nil {

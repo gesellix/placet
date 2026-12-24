@@ -257,7 +257,10 @@ func (b boundGitHub) ActiveRuns() ([]github.Run, error) { return b.c.ActiveRuns(
 func (b boundGitHub) CommitRuns(sha string) ([]github.Run, error) {
 	return b.c.CommitRuns(b.repo, sha)
 }
-func (b boundGitHub) TagCommit(tag string) (string, error)   { return b.c.TagCommit(b.repo, tag) }
+func (b boundGitHub) TagCommit(tag string) (string, error) { return b.c.TagCommit(b.repo, tag) }
+func (b boundGitHub) CommitTags(sha string) ([]string, error) {
+	return b.c.CommitTags(b.repo, sha)
+}
 func (b boundGitHub) CreateBlob(data []byte) (string, error) { return b.c.CreateBlob(b.repo, data) }
 func (b boundGitHub) CreateRef(ref, sha string) error        { return b.c.CreateRef(b.repo, ref, sha) }
 func (b boundGitHub) DeleteRef(ref string) error             { return b.c.DeleteRef(b.repo, ref) }

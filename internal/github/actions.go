@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -63,7 +64,9 @@ func (c *Client) RepoID(repo Repo) (string, error) {
 	return strconv.FormatInt(r.ID, 10), nil
 }
 
-// Run is a workflow run.
+// Run is a workflow run. HeadBranch is the branch or tag it runs on, except
+// that GitHub sometimes gives the release's target branch for a run of a
+// release event, which always runs on the release's tag.
 type Run struct {
 	ID         int64  `json:"id"`
 	Attempt    int    `json:"run_attempt"`
@@ -150,6 +153,31 @@ func (c *Client) TagCommit(repo Repo, tag string) (string, error) {
 		return "", fmt.Errorf("GitHub named no commit for tag %s", tag)
 	}
 	return r.SHA, nil
+}
+
+// CommitTags returns the names of the tags that point to a commit, annotated
+// tags included.
+func (c *Client) CommitTags(repo Repo, sha string) ([]string, error) {
+	type tag struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	// This listing names no total: a page that is not full is the last one.
+	tags, err := listPages(c, repoPath(repo, "tags"), nil, func(p *[]tag) (int, []tag) {
+		return math.MaxInt, *p
+	})
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, t := range tags {
+		if t.Commit.SHA == sha {
+			names = append(names, t.Name)
+		}
+	}
+	return names, nil
 }
 
 // pageSize and maxPages bound a listing: 100 entries per page, at most 2000

@@ -391,6 +391,7 @@ without a profile get nothing.
 | Run on the tag | With `--tag` |
 |---|---|
 | Started by an event (tag push, release) | Served, also one that starts later while deliver still follows another. |
+| Started by a release, if GitHub does not name its tag and the commit has several | Skipped, with a hint. Serve it with `placet deliver --run <id>`. |
 | Started by hand (`workflow_dispatch`) before deliver | Listed before the question at the start, then served. |
 | Started by hand after that | Skipped, with a hint. Serve it with `placet deliver --run <id>`. |
 

@@ -142,3 +142,18 @@ func TestTagCommit(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestCommitTags(t *testing.T) {
+	const path = "/repos/o/r/tags"
+	body := `[{"name": "v2", "commit": {"sha": "abc"}}, {"name": "v1", "commit": {"sha": "old"}}, {"name": "also", "commit": {"sha": "abc"}}]`
+	tags, err := routedClient(t, jsonRoutes{path: {200, body}}).CommitTags(testRepo, "abc")
+	if err != nil || strings.Join(tags, ",") != "v2,also" {
+		t.Fatalf("%q %v", tags, err)
+	}
+	if tags, err := routedClient(t, jsonRoutes{path: {200, `[]`}}).CommitTags(testRepo, "abc"); err != nil || len(tags) != 0 {
+		t.Fatalf("%q %v", tags, err)
+	}
+	if _, err := routedClient(t, jsonRoutes{}).CommitTags(testRepo, "abc"); err == nil {
+		t.Fatal("no error")
+	}
+}
