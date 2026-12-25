@@ -15,4 +15,4 @@ FROM lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81ee
 # The terminal recordings (tools/demo): VHS, and the PwdMgr CLI for the local
 # vault in the delivery recording, taken from its public peer image.
 FROM ghcr.io/charmbracelet/vhs:v2.0.1@sha256:fa3ee7d3a83ff04336b62cb9071ba81ad6a8ef3f55942d15b3d3cc40252b961c AS vhs
-FROM ghcr.io/gesellix/pwdmgr-peer:v1.3.0@sha256:9f640bcb2b32a6764a6392f3cef38723ac8199a8d5f84b6a7c9143f616fcd4ef AS pwdmgr
+FROM ghcr.io/gesellix/pwdmgr-peer:v1.4.0@sha256:7453403a14dec27d9b6f88671d196bdb0c03039b1b4622d598dc4ab1f5518b9d AS pwdmgr
