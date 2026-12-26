@@ -198,21 +198,29 @@ func TestVaultAddToLocalVault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// No answers: adding needs no passphrase and runs nothing.
-	out := u.mustRun("", "vault", "add", "one", "--to", "kdbx", "--", exe, "pass", "pw", "two  words")
-	if !strings.Contains(out, "Added one in local vault kdbx") || strings.Contains(out, "Created") || strings.Contains(out, "Note:") {
+	add := func(answers []string, args ...string) string {
+		t.Helper()
+		u.answer(answers...)
+		out := u.mustRun("", append([]string{"vault", "add"}, args...)...)
+		if len(u.prompter.answers) != 0 {
+			t.Fatalf("unused answers %v", u.prompter.answers)
+		}
+		return out
+	}
+	out := add([]string{"pw"}, "one", "--to", "kdbx", "--", exe, "pass", "pw", "two  words")
+	if !strings.Contains(out, "Added one in local vault kdbx (its command printed 10 bytes)") || strings.Contains(out, "Created") {
 		t.Fatalf("add:\n%s", out)
 	}
-	out = u.mustRun("", "vault", "add", "two", "--to", "fresh", "--passphrase-prompt", "Master password of fresh", "--", exe, "pass", "pw2", "--flag")
+	if strings.Contains(out, "two  words") {
+		t.Fatalf("the value was printed:\n%s", out)
+	}
+	out = add([]string{"pw2"}, "two", "--to", "fresh", "--create", "--passphrase-prompt", "Master password of fresh", "--", exe, "pass", "pw2", "--flag")
 	if !strings.Contains(out, "Created local vault fresh.") {
 		t.Fatalf("add:\n%s", out)
 	}
-	out = u.mustRun("", "vault", "add", "plain-bin", "--to", "plain", "--replace", "--", exe, "text", "12345")
+	out = add(nil, "plain-bin", "--to", "plain", "--replace", "--", exe, "text", "12345")
 	if !strings.Contains(out, "Replaced plain-bin") {
 		t.Fatalf("add:\n%s", out)
-	}
-	if len(fakecmd.Calls(t, log)) != 0 {
-		t.Fatal("add ran a command")
 	}
 	u.answer(pass, "pw", "pw2")
 	out = u.mustRun("", "vault", "verify")
@@ -222,7 +230,12 @@ func TestVaultAddToLocalVault(t *testing.T) {
 		}
 	}
 
-	out = u.mustRun("", "vault", "add", "three", "--to", "plain", "--", "placet-no-such-program")
+	calls := len(fakecmd.Calls(t, log))
+	out = add(nil, "later", "--to", "kdbx", "--no-verify", "--", exe, "fail")
+	if !strings.Contains(out, "not checked") || len(fakecmd.Calls(t, log)) != calls {
+		t.Fatalf("--no-verify:\n%s", out)
+	}
+	out = add(nil, "three", "--to", "plain", "--no-verify", "--", "placet-no-such-program")
 	if !strings.Contains(out, "was not found as a program") {
 		t.Fatalf("no note:\n%s", out)
 	}
@@ -234,9 +247,52 @@ func TestVaultAddToLocalVault(t *testing.T) {
 		"--to excludes":                  {"four", "--to", "plain", "--file", "f", "--", "x"},
 		"--to is empty":                  {"four", "--to", "", "--", "x"},
 		"--passphrase-prompt needs --to": {"four", "--passphrase-prompt", "p"},
+		"--create needs --to":            {"four", "--create"},
+		"--no-verify needs --to":         {"four", "--no-verify"},
 	} {
 		if _, err := u.run("", append([]string{"vault", "add"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// An entry that does not work is not added: the wrong passphrase (a command
+// for another database than the vault's), a failing or silent command, an
+// unknown vault, or a missing program.
+func TestVaultAddToLocalVaultRefusesWhatDoesNotWork(t *testing.T) {
+	u, log := localUser(t, cliVaults)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv(localvault.EnvPath)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, want string
+		answers    []string
+		runs       int
+		args       []string
+	}{
+		{"other database", "nothing was added", []string{"pw"}, 1, []string{"kdbx", "--", exe, "pass", "other", "v"}},
+		{"failing", "nothing was added", nil, 1, []string{"plain", "--", exe, "fail"}},
+		{"empty", "printed nothing", nil, 1, []string{"plain", "--", exe, "text", ""}},
+		{"unknown vault", "only kdbx, plain", nil, 0, []string{"kdbx2", "--", exe, "text", "v"}},
+		{"missing program", "was not found as a program", nil, 0, []string{"kdbx", "--", "placet-no-such-program"}},
+	} {
+		calls := len(fakecmd.Calls(t, log))
+		u.answer(c.answers...)
+		out, err := u.run("", append([]string{"vault", "add", "new", "--to"}, c.args...)...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if strings.Contains(out, "LEAKED") || len(u.prompter.answers) != 0 || len(fakecmd.Calls(t, log))-calls != c.runs {
+			t.Errorf("%s: unused answers %v, output:\n%s", c.name, u.prompter.answers, out)
+		}
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Errorf("%s: the file changed:\n%s", c.name, after)
 		}
 	}
 }

@@ -18,63 +18,85 @@ import (
 
 // Addition is an entry to add to a local vaults file.
 type Addition struct {
-	Vault string // created if the file does not have it
+	Vault string
 	Name  string
 	Args  []string // the command and its arguments
 	// Passphrase is the prompt of a vault that is created; for an existing
 	// vault it must be empty or what the vault has.
 	Passphrase string
+	// Create allows to create the vault (and the file) if it is missing.
+	Create bool
 	// Replace allows to change the command of an existing entry.
 	Replace bool
 }
 
-// Added says what Add did.
-type Added struct {
+// Change is a checked addition that is not written yet, so that the caller
+// can try the command first.
+type Change struct {
+	// Entry is the new entry as it reads back from the changed file.
+	Entry    Entry
 	NewVault bool
 	Replaced bool
+
+	path     string // with symbolic links resolved
+	old, new []byte
+	perm     os.FileMode
 }
 
-// Add adds an entry to the file at path, and creates the file and its
-// directory if needed. Comments, order and every other line stay as they
-// are. A symbolic link is followed, not replaced.
-func Add(path string, a Addition) (Added, error) {
+// Prepare checks an addition to the file at path, which need not exist.
+// Nothing is written before Write.
+func Prepare(path string, a Addition) (*Change, error) {
 	perm := os.FileMode(0o600)
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
 	} else if _, lerr := os.Lstat(path); lerr == nil {
-		return Added{}, err // a dangling link
+		return nil, err // a dangling link
 	}
 	old, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return Added{}, err
-		}
-	case err != nil:
-		return Added{}, err
-	default:
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil {
 		fi, err := os.Stat(path)
 		if err != nil {
-			return Added{}, err
+			return nil, err
 		}
 		perm = fi.Mode().Perm()
 	}
-	data, res, err := edit(old, a)
+	c, err := edit(old, a)
 	if err != nil {
-		return Added{}, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return res, fsutil.WriteFileAtomic(path, data, perm)
+	c.path, c.old, c.perm = path, old, perm
+	return c, nil
 }
 
-// edit returns the content of the file with the entry added.
-func edit(old []byte, a Addition) ([]byte, Added, error) {
-	var res Added
+// Write writes the changed file, and creates its directory if needed.
+// Comments, order and every other line stay as they are. A symbolic link
+// is followed, not replaced. It fails if the file changed since Prepare.
+func (c *Change) Write() error {
+	now, err := os.ReadFile(c.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if !bytes.Equal(now, c.old) {
+		return fmt.Errorf("%s was changed in the meantime, nothing was written; try again", c.path)
+	}
+	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(c.path, c.new, c.perm)
+}
+
+// edit works out the content of the file with the entry added.
+func edit(old []byte, a Addition) (*Change, error) {
+	res := &Change{}
 	if err := a.validate(); err != nil {
-		return nil, res, err
+		return nil, err
 	}
 	command, err := joinCommand(a.Args, runtime.GOOS != "windows")
 	if err != nil {
-		return nil, res, err
+		return nil, err
 	}
 	entry := "secret " + a.Name + ": " + command
 
@@ -82,16 +104,10 @@ func edit(old []byte, a Addition) ([]byte, Added, error) {
 	if len(bytes.TrimSpace(old)) == 0 {
 		old = fmt.Appendf(nil, "format: %d\n", FormatVersion)
 	} else if set, err = Parse(bytes.NewReader(old)); err != nil {
-		return nil, res, err
+		return nil, err
 	}
-	for _, e := range set.Find(a.Name) {
-		if e.Vault.Name != a.Vault {
-			return nil, res, fmt.Errorf("secret %q exists already in local vault %s, and a name can be in one vault only", a.Name, e.Vault.Name)
-		}
-		if !a.Replace {
-			return nil, res, fmt.Errorf("secret %q exists already in local vault %s (pass --replace to overwrite it)", a.Name, a.Vault)
-		}
-		res.Replaced = true
+	if res.Replaced, err = a.replaces(set); err != nil {
+		return nil, err
 	}
 
 	eol := "\n"
@@ -105,6 +121,9 @@ func edit(old []byte, a Addition) ([]byte, Added, error) {
 
 	i := slices.IndexFunc(set.vaults, func(v *Vault) bool { return v.Name == a.Vault })
 	if i < 0 {
+		if !a.Create {
+			return nil, unknownVault(a.Vault, set)
+		}
 		res.NewVault = true
 		if strings.TrimSpace(lines[len(lines)-1]) != "" {
 			lines = append(lines, "")
@@ -116,7 +135,7 @@ func edit(old []byte, a Addition) ([]byte, Added, error) {
 		lines = append(lines, entry)
 	} else {
 		if have := set.vaults[i].Passphrase; a.Passphrase != "" && a.Passphrase != have {
-			return nil, res, fmt.Errorf("local vault %s exists already with another passphrase prompt (%q); edit the file to change it", a.Vault, have)
+			return nil, fmt.Errorf("local vault %s exists already with another passphrase prompt (%q); edit the file to change it", a.Vault, have)
 		}
 		last, existing := locate(lines, i, a.Name)
 		if existing >= 0 {
@@ -130,12 +149,40 @@ func edit(old []byte, a Addition) ([]byte, Added, error) {
 	// What was written must read back as what was asked for.
 	set, err = Parse(bytes.NewReader(data))
 	if err != nil {
-		return nil, res, fmt.Errorf("the entry cannot be written: %w", err)
+		return nil, fmt.Errorf("the entry cannot be written: %w", err)
 	}
-	if found := set.Find(a.Name); len(found) != 1 || found[0].Vault.Name != a.Vault || found[0].Secret.Command != command {
-		return nil, res, errors.New("the entry cannot be written so that it reads back unchanged")
+	found := set.Find(a.Name)
+	if len(found) != 1 || found[0].Vault.Name != a.Vault || found[0].Secret.Command != command {
+		return nil, errors.New("the entry cannot be written so that it reads back unchanged")
 	}
-	return data, res, nil
+	res.Entry, res.new = found[0], data
+	return res, nil
+}
+
+// replaces reports whether the addition changes an existing entry, and
+// refuses it if it may not.
+func (a Addition) replaces(set *Set) (bool, error) {
+	found := set.Find(a.Name)
+	for _, e := range found {
+		if e.Vault.Name != a.Vault {
+			return false, fmt.Errorf("secret %q exists already in local vault %s, and a name can be in one vault only", a.Name, e.Vault.Name)
+		}
+		if !a.Replace {
+			return false, fmt.Errorf("secret %q exists already in local vault %s (pass --replace to overwrite it)", a.Name, a.Vault)
+		}
+	}
+	return len(found) > 0, nil
+}
+
+func unknownVault(name string, set *Set) error {
+	if len(set.vaults) == 0 {
+		return fmt.Errorf("no local vault %q, there are none yet (pass --create to create it)", name)
+	}
+	names := make([]string, len(set.vaults))
+	for i, v := range set.vaults {
+		names[i] = v.Name
+	}
+	return fmt.Errorf("no local vault %q, only %s (pass --create to create it)", name, strings.Join(names, ", "))
 }
 
 func (a Addition) validate() error {

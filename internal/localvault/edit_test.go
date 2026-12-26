@@ -56,28 +56,35 @@ func TestEditKeepsEverythingElse(t *testing.T) {
 		name     string
 		add      Addition
 		old, new string // the replacement that turns editable into the result
-		want     Added
+		want     Change // only the flags
 	}{
 		{"into the first vault", Addition{Vault: "one", Name: "x", Args: []string{"t", "a b"}},
-			"secret  b:  tool b\n", "secret  b:  tool b\nsecret x: t \"a b\"\n", Added{}},
+			"secret  b:  tool b\n", "secret  b:  tool b\nsecret x: t \"a b\"\n", Change{}},
 		{"same prompt", Addition{Vault: "one", Name: "x", Args: []string{"t"}, Passphrase: "Master password"},
-			"secret  b:  tool b\n", "secret  b:  tool b\nsecret x: t\n", Added{}},
+			"secret  b:  tool b\n", "secret  b:  tool b\nsecret x: t\n", Change{}},
 		{"into the last vault", Addition{Vault: "two", Name: "x", Args: []string{"t"}},
-			"tool c\n", "tool c\nsecret x: t\n", Added{}},
+			"tool c\n", "tool c\nsecret x: t\n", Change{}},
 		{"replace", Addition{Vault: "one", Name: "b", Args: []string{"t"}, Replace: true},
-			"secret  b:  tool b\n", "secret b: t\n", Added{Replaced: true}},
-		{"new vault", Addition{Vault: "three", Name: "x", Args: []string{"t"}, Passphrase: "PW: of three"},
-			"tool c\n", "tool c\n\n[vault three]\ntype: command\npassphrase: PW: of three\nsecret x: t\n", Added{NewVault: true}},
+			"secret  b:  tool b\n", "secret b: t\n", Change{Replaced: true}},
+		{"new vault", Addition{Vault: "three", Name: "x", Args: []string{"t"}, Passphrase: "PW: of three", Create: true},
+			"tool c\n", "tool c\n\n[vault three]\ntype: command\npassphrase: PW: of three\nsecret x: t\n", Change{NewVault: true}},
 	} {
 		want := strings.Replace(editable+"\n", c.old, c.new, 1)
-		got, res, err := edit([]byte(editable), c.add)
-		if err != nil || string(got) != want || res != c.want {
-			t.Errorf("%s: %+v, %v\n%s", c.name, res, err, got)
+		got, err := edit([]byte(editable), c.add)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if string(got.new) != want || got.NewVault != c.want.NewVault || got.Replaced != c.want.Replaced {
+			t.Errorf("%s: new vault %v, replaced %v\n%s", c.name, got.NewVault, got.Replaced, got.new)
+		}
+		if got.Entry.Vault.Name != c.add.Vault || !reflect.DeepEqual(got.Entry.Secret.Args, c.add.Args) {
+			t.Errorf("%s: entry %+v", c.name, got.Entry)
 		}
 		crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
-		got, _, err = edit([]byte(crlf(editable)), c.add)
-		if err != nil || string(got) != crlf(want) {
-			t.Errorf("%s with CRLF: %v\n%q", c.name, err, got)
+		got, err = edit([]byte(crlf(editable)), c.add)
+		if err != nil || string(got.new) != crlf(want) {
+			t.Errorf("%s with CRLF: %v", c.name, err)
 		}
 	}
 }
@@ -92,6 +99,8 @@ func TestEditRefuses(t *testing.T) {
 		{"in another vault", editable, "one vault only", func(a *Addition) { a.Name = "c"; a.Replace = true }},
 		{"other prompt", editable, "another passphrase prompt", func(a *Addition) { a.Passphrase = "Other" }},
 		{"prompt with a line break", editable, "one line", func(a *Addition) { a.Vault, a.Passphrase = "new", "a\nb" }},
+		{"unknown vault", editable, `no local vault "on", only one, two`, func(a *Addition) { a.Vault = "on" }},
+		{"no vaults yet", "", "none yet", func(*Addition) {}},
 		{"secret name", editable, "invalid secret name", func(a *Addition) { a.Name = "X" }},
 		{"vault name", editable, "invalid vault name", func(a *Addition) { a.Vault = "x]" }},
 		{"no command", editable, "needs a command", func(a *Addition) { a.Args = nil }},
@@ -101,19 +110,30 @@ func TestEditRefuses(t *testing.T) {
 	} {
 		a := ok
 		c.change(&a)
-		if _, _, err := edit([]byte(c.file), a); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := edit([]byte(c.file), a); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 }
 
-func TestAddCreatesAndFollowsLinks(t *testing.T) {
+func TestWriteCreatesAndFollowsLinks(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "o", "r", "vaults")
-	res, err := Add(path, Addition{Vault: "v", Name: "a", Args: []string{"t"}})
-	if err != nil || !res.NewVault {
-		t.Fatalf("%+v %v", res, err)
+	add := func(path, name string) {
+		t.Helper()
+		c, err := Prepare(path, Addition{Vault: "v", Name: name, Args: []string{"t"}, Create: true})
+		if err == nil {
+			err = c.Write()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
+	if _, err := Prepare(path, Addition{Vault: "v", Name: "a", Args: []string{"t"}, Create: true}); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing(t, filepath.Dir(path)) // Prepare writes nothing
+	add(path, "a")
 	b, err := os.ReadFile(path)
 	if err != nil || string(b) != "format: 1\n\n[vault v]\ntype: command\nsecret a: t\n" {
 		t.Fatalf("%v\n%s", err, b)
@@ -128,14 +148,40 @@ func TestAddCreatesAndFollowsLinks(t *testing.T) {
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Add(link, Addition{Vault: "v", Name: "b", Args: []string{"t"}}); err != nil {
-		t.Fatal(err)
-	}
+	add(link, "b")
 	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("the link was replaced")
 	}
 	s, err := Load(path)
 	if err != nil || len(s.Names()) != 2 {
 		t.Fatalf("%v %v", s.Names(), err)
+	}
+}
+
+func assertMissing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s exists (%v)", path, err)
+	}
+}
+
+func TestWriteRefusesAFileChangedInTheMeantime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vaults")
+	if err := os.WriteFile(path, []byte(editable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Prepare(path, Addition{Vault: "one", Name: "x", Args: []string{"t"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := editable + "\nsecret d: tool d\n"
+	if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Write(); err == nil || !strings.Contains(err.Error(), "in the meantime") {
+		t.Fatalf("%v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != changed {
+		t.Fatalf("overwritten:\n%s", b)
 	}
 }

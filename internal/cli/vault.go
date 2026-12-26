@@ -124,6 +124,8 @@ func newVaultAddCommand(env *Env) *cobra.Command {
 		from    string
 		to      string
 		prompt  string
+		create  bool
+		noCheck bool
 		replace bool
 	)
 	cmd := &cobra.Command{
@@ -148,10 +150,11 @@ exists in both.
 
 With --to <local vault>, nothing is stored in the repository: the command
 after -- is written to your local vaults file, and deliver runs it to get the
-value. The file and the vault are created if needed. If the command reads a
+value. placet runs it once before, and adds nothing if it fails or prints
+nothing; only the size of the value is shown. --no-verify skips that.
+--create creates the vault, and the file, if needed. If the command reads a
 passphrase from its standard input, give a new vault a --passphrase-prompt:
-the text placet shows when it asks for it, not the passphrase itself. The
-command is not run now; placet vault verify does that.`,
+the text placet shows when it asks for it, not the passphrase itself.`,
 		Args: addArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -163,9 +166,9 @@ command is not run now; placet vault verify does that.`,
 				return err
 			}
 			if to != "" {
-				return addToLocalVault(cmd, p, localvault.Addition{
-					Vault: to, Name: name, Args: args[1:], Passphrase: prompt, Replace: replace,
-				})
+				return addToLocalVault(cmd, env, p, localvault.Addition{
+					Vault: to, Name: name, Args: args[1:], Passphrase: prompt, Create: create, Replace: replace,
+				}, noCheck)
 			}
 			l, err := p.maintainers()
 			if err != nil {
@@ -221,6 +224,8 @@ command is not run now; placet vault verify does that.`,
 	cmd.Flags().StringVar(&from, "from", "", "take the value from this local vault (see the guide)")
 	cmd.Flags().StringVar(&to, "to", "", "add the command after -- to this local vault, instead of a value to the repository vault")
 	cmd.Flags().StringVar(&prompt, "passphrase-prompt", "", "with --to, for a new vault: the text to ask for its passphrase with (not the passphrase)")
+	cmd.Flags().BoolVar(&create, "create", false, "with --to: create the local vault if it does not exist")
+	cmd.Flags().BoolVar(&noCheck, "no-verify", false, "with --to: add the entry without running its command")
 	cmd.Flags().BoolVar(&replace, "replace", false, "overwrite an existing secret")
 	return cmd
 }
@@ -253,15 +258,18 @@ func checkAddFlags(cmd *cobra.Command) error {
 		return usagef("--from and --file exclude each other")
 	case set("to") && (set("from") || set("file")):
 		return usagef("--to excludes --from and --file")
-	case set("passphrase-prompt") && !set("to"):
-		return usagef("--passphrase-prompt needs --to")
+	}
+	for _, name := range []string{"passphrase-prompt", "create", "no-verify"} {
+		if set(name) && !set("to") {
+			return usagef("--%s needs --to", name)
+		}
 	}
 	return nil
 }
 
-// addToLocalVault writes an entry to the maintainer's local vaults file.
-// The command does not run.
-func addToLocalVault(cmd *cobra.Command, p project, a localvault.Addition) error {
+// addToLocalVault writes an entry to the maintainer's local vaults file,
+// after its command printed a value (unless noVerify).
+func addToLocalVault(cmd *cobra.Command, env *Env, p project, a localvault.Addition, noVerify bool) error {
 	has, err := p.vault().Has(a.Name)
 	if err != nil {
 		return err
@@ -273,25 +281,66 @@ func addToLocalVault(cmd *cobra.Command, p project, a localvault.Addition) error
 	if err != nil {
 		return err
 	}
-	res, err := localvault.Add(path, a)
+	change, err := localvault.Prepare(path, a)
 	if err != nil {
 		return err
 	}
+	// Before the passphrase is typed, not after.
+	missing := missingProgram(a.Args[0])
+	if missing != nil && !noVerify {
+		return missing
+	}
+	checked := "not checked, placet vault verify runs its command"
+	if !noVerify {
+		size, err := tryLocalEntry(cmd, env, change.Entry)
+		if err != nil {
+			return fmt.Errorf("nothing was added: %w (--no-verify adds an entry without running its command)", err)
+		}
+		checked = fmt.Sprintf("its command printed %d bytes", size)
+	}
+	if err := change.Write(); err != nil {
+		return err
+	}
 	out := cmd.OutOrStdout()
-	if res.NewVault {
+	if change.NewVault {
 		fmt.Fprintf(out, "Created local vault %s.\n", a.Vault)
 	}
 	verb := "Added"
-	if res.Replaced {
+	if change.Replaced {
 		verb = "Replaced"
 	}
-	fmt.Fprintf(out, "%s %s in local vault %s (%s).\nRun placet vault verify to check that its command works.\n", verb, a.Name, a.Vault, path)
-	if exe := a.Args[0]; !strings.HasPrefix(exe, "~") {
-		if _, err := exec.LookPath(exe); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Note: %q was not found as a program. Local vault commands run without a shell, so aliases do not work; use the full path.\n", exe)
-		}
+	fmt.Fprintf(out, "%s %s in local vault %s (%s).\nFile: %s\n", verb, a.Name, a.Vault, checked, path)
+	if missing != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Note: %v\n", missing)
 	}
 	return nil
+}
+
+// missingProgram explains a program that cannot be started.
+func missingProgram(exe string) error {
+	if strings.HasPrefix(exe, "~") {
+		return nil // expanded only when the command runs
+	}
+	if _, err := exec.LookPath(exe); err != nil {
+		return fmt.Errorf("%q was not found as a program; local vault commands run without a shell, so aliases do not work: use the full path", exe)
+	}
+	return nil
+}
+
+// tryLocalEntry runs the command of an entry and returns the size of the
+// value.
+func tryLocalEntry(cmd *cobra.Command, env *Env, e localvault.Entry) (int, error) {
+	runner := env.localRunner(cmd)
+	defer runner.Close()
+	value, err := runner.Get(cmd.Context(), e.Vault, e.Secret)
+	if err != nil {
+		return 0, err
+	}
+	defer clear(value)
+	if len(value) == 0 {
+		return 0, errors.New("the command printed nothing")
+	}
+	return len(value), nil
 }
 
 // readFromLocalVault runs the command that the local vault defines for the
