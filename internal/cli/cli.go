@@ -220,9 +220,8 @@ func (p project) repo(override string) (github.Repo, error) {
 // this user has local vaults at all, a hint on stderr says how they are
 // found.
 func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
-	override, _ := cmd.Flags().GetString("repo")
-	repo, err := p.repo(override)
-	if err != nil && os.Getenv(localvault.EnvPath) == "" {
+	path, err := p.localVaultsPath(cmd)
+	if errors.As(err, new(noRepositoryError)) {
 		if localvault.HasUserVaults() {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Local vaults were not looked up: %v\n"+
 				"They are found by the repository's owner and name, so pass --repo owner/name, add an origin remote, or set %s to the file.\n",
@@ -230,7 +229,6 @@ func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 		}
 		return &localvault.Set{}, nil
 	}
-	path, err := localvault.PathFor(repo.Owner, repo.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +237,23 @@ func (p project) localVaults(cmd *cobra.Command) (*localvault.Set, error) {
 		return &localvault.Set{}, nil
 	}
 	return set, err
+}
+
+// noRepositoryError marks that the repository, and with it the local
+// vaults file, could not be determined.
+type noRepositoryError struct{ error }
+
+func (e noRepositoryError) Unwrap() error { return e.error }
+
+// localVaultsPath returns where the maintainer's local vaults file for the
+// project's repository is, or would be.
+func (p project) localVaultsPath(cmd *cobra.Command) (string, error) {
+	override, _ := cmd.Flags().GetString("repo")
+	repo, err := p.repo(override)
+	if err != nil && os.Getenv(localvault.EnvPath) == "" {
+		return "", noRepositoryError{err}
+	}
+	return localvault.PathFor(repo.Owner, repo.Name)
 }
 
 // localRunner runs local vault commands with the terminal for passphrases

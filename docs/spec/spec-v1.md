@@ -162,8 +162,9 @@ kinds of vaults:
   soon as more than one person releases. It is the default.
 - **Local vaults**, defined by each maintainer in a file of their own, in
   the user's configuration directory (`placet/repos/<owner>/<repo>/vaults`,
-  or the file named by `PLACET_VAULTS`), never in the working tree. They are
-  read-only for placet. The one type so far is `command`: the secret is the
+  or the file named by `PLACET_VAULTS`), never in the working tree. placet never
+  writes a secret there; `vault add --to` only edits the commands in the file.
+  The one type so far is `command`: the secret is the
   standard output of a command line (for example the PwdMgr CLI reading a
   KeePass `.kdbx` database),
   split like a POSIX shell would (on Windows the backslash is an ordinary
@@ -626,7 +627,7 @@ a name in both vaults is refused (section 5.2).
 | `profiles check [--repo]` | maintainer | Check the delivery profiles against the workflow files, the Environments and the vaults |
 | `settings check/plan [--repo]` | maintainer (admin) | Compare the repository's settings with what the profiles need: `check` exits with 1 on problems, also when a required setting cannot be read; `plan` shows what to change. Both only read |
 | `settings apply [--repo] [--yes]` | maintainer (admin) | Show the plan, ask, create or tighten those settings, and check again. Never removes or loosens a rule; stops if a required setting cannot be read |
-| `vault add/remove [--yes]/list [--json]/verify/rekey` | maintainer | Edit the repository vault; entries are signed for the repository, rekey vouches for entries that are not. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
+| `vault add/remove [--yes]/list [--json]/verify/rekey` | maintainer | Edit the repository vault (`add --to <local vault> -- <command>` edits the local vaults file instead); entries are signed for the repository, rekey vouches for entries that are not. `list` and `verify` also cover the local vaults and show where each entry comes from (`verify` runs their commands and prints only sizes) |
 | `deliver [--run <id> \| --tag <tag>] [--yes] [--repo] [--timeout] [--interval] [--follow-timeout] [--keep-unlocked]` | maintainer | Approve (if required), verify the runner key against the profile, send the payload, delete the ref; with `--tag`, for every job of every run of the tag's commit after one approval, except runs started by hand after it |
 | `receive prepare` | runner | Create the key, request the ID token, write the request for upload |
 | `receive wait [--config-dir] [--interval]` | runner | Wait for the payload, check it, write the secrets, mask, acknowledge |

@@ -190,3 +190,66 @@ func TestUnknownRepositoryHintsOnlyWhenLocalVaultsExist(t *testing.T) {
 		}
 	}
 }
+
+func TestVaultAddToLocalVault(t *testing.T) {
+	u, log := localUser(t, cliVaults, "repo-secret")
+	exe, err := os.Executable() // the fake command
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// No answers: adding needs no passphrase and runs nothing.
+	out := u.mustRun("", "vault", "add", "one", "--to", "kdbx", "--", exe, "pass", "pw", "two  words")
+	if !strings.Contains(out, "Added one in local vault kdbx") || strings.Contains(out, "Created") || strings.Contains(out, "Note:") {
+		t.Fatalf("add:\n%s", out)
+	}
+	out = u.mustRun("", "vault", "add", "two", "--to", "fresh", "--passphrase-prompt", "Master password of fresh", "--", exe, "pass", "pw2", "--flag")
+	if !strings.Contains(out, "Created local vault fresh.") {
+		t.Fatalf("add:\n%s", out)
+	}
+	out = u.mustRun("", "vault", "add", "plain-bin", "--to", "plain", "--replace", "--", exe, "text", "12345")
+	if !strings.Contains(out, "Replaced plain-bin") {
+		t.Fatalf("add:\n%s", out)
+	}
+	if len(fakecmd.Calls(t, log)) != 0 {
+		t.Fatal("add ran a command")
+	}
+	u.answer(pass, "pw", "pw2")
+	out = u.mustRun("", "vault", "verify")
+	for _, want := range []string{"one: ok (10 bytes, local vault kdbx)", "two: ok (6 bytes, local vault fresh)", "plain-bin: ok (5 bytes"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+
+	out = u.mustRun("", "vault", "add", "three", "--to", "plain", "--", "placet-no-such-program")
+	if !strings.Contains(out, "was not found as a program") {
+		t.Fatalf("no note:\n%s", out)
+	}
+	for want, args := range map[string][]string{
+		"repository vault":               {"repo-secret", "--to", "plain", "--", "x"},
+		"--replace":                      {"one", "--to", "kdbx", "--", "x"},
+		"--to needs the name":            {"four", "--to", "plain"},
+		"needs --to <local vault>":       {"four", "--", "x"},
+		"--to excludes":                  {"four", "--to", "plain", "--file", "f", "--", "x"},
+		"--to is empty":                  {"four", "--to", "", "--", "x"},
+		"--passphrase-prompt needs --to": {"four", "--passphrase-prompt", "p"},
+	} {
+		if _, err := u.run("", append([]string{"vault", "add"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// Reading skips local vaults when the repository is unknown; adding to one
+// has to fail instead.
+func TestVaultAddToLocalVaultNeedsARepository(t *testing.T) {
+	t.Setenv(localvault.EnvPath, "")
+	u := newUserWithoutOrigin(t, "alice", t.TempDir())
+	u.answer(pass, pass)
+	u.mustRun("", "keygen")
+	u.mustRun("", "init")
+	if _, err := u.run("", "vault", "add", "a", "--to", "v", "--", "x"); err == nil || !strings.Contains(err.Error(), "--repo owner/name") {
+		t.Fatalf("%v", err)
+	}
+}

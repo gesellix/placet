@@ -136,6 +136,22 @@ passphrase: Master password of shared.kdbx
 secret apple-api-key: pwdmgr get --database ~/Secrets/shared.kdbx --entry "App Store Connect API" --attachment key.json
 ```
 
+You can edit the file yourself, or let placet add an entry:
+
+```sh
+placet vault add android-keystore --to release-kdbx \
+  --passphrase-prompt "Master password of release.kdbx" \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Android keystore" --attachment release.jks
+```
+
+Everything after `--` is the command; placet does the quoting for the file. It
+creates the file and the vault if needed, and leaves comments and other
+entries as they are. `--passphrase-prompt` is the text of the question, never the
+passphrase itself, and only needed for a new vault. A passphrase belongs to
+the vault, so give each database its own vault. `--replace` changes the
+command of an existing entry. Nothing runs yet: `placet vault verify` does
+that.
+
 - Any number of vaults. `type: command` is the only type so far.
 - A `secret <name>:` line holds the command line. It is split like a shell
   would (quotes, backslash escapes) but runs without a shell, so there is no
@@ -164,8 +180,8 @@ secret apple-api-key: pwdmgr get --database ~/Secrets/shared.kdbx --entry "App S
   rights, like a shell profile.
 
 `placet vault list` shows where each entry comes from; `placet vault verify`
-runs every command and prints sizes, never values. `vault add` always
-writes to the repository vault. To move a secret from a local vault into it,
+runs every command and prints sizes, never values. `vault add` writes to
+the repository vault unless you pass `--to`. To move a secret from a local vault into it,
 run `placet vault add <name> --from <local vault>`, then remove the local
 entry (a name in both vaults is refused).
 
@@ -611,6 +627,7 @@ working directory).
 | `maintainers list [--json]` | Show the maintainers and their keys; `--json` prints the full keys as `[{login, recipient, signing}]`. |
 | `maintainers check [--repo owner/name]` | Compare the list with the GitHub roles of each login. |
 | `vault add <name> [--file <path> \| --from <local vault>] [--replace]` | Sign and encrypt a secret into the repository vault (from stdin without `--file`; typed on a terminal, it is asked twice). |
+| `vault add <name> --to <local vault> [--passphrase-prompt <text>] [--replace] -- <command>...` | Add the command that prints a secret to your local vaults file; nothing is run or committed ([local vaults](#local-vaults-secrets-from-a-command)). |
 | `vault list [--json]` | Names and where each secret comes from; nothing is decrypted. `--json` prints `[{name, sources}]`, sources being `repository` or `local:<vault>`. |
 | `vault verify` | Decrypt every secret and run every local vault command; prints sizes only. |
 | `vault remove <name> [--yes]` | Remove a secret, after asking (it stays in the git history). |

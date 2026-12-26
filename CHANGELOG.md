@@ -4,6 +4,15 @@ What changes for users, per version. **Action needed** marks what you have
 to do when you update. The [releases](https://github.com/gesellix/placet/releases)
 list every pull request.
 
+## Unreleased
+
+No file format or protocol change.
+
+- New: `placet vault add <name> --to <local vault> -- <command>...` adds an
+  entry to your local vaults file, and creates the file and the vault if needed.
+  Your comments and other lines stay as they are. See the
+  [guide](docs/guide.md#local-vaults-secrets-from-a-command).
+
 ## v0.8.0 (2026-12-24)
 
 No file format or protocol change; updating the pinned actions is optional.
