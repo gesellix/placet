@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"sort"
 	"strings"
@@ -121,15 +122,18 @@ func newVaultAddCommand(env *Env) *cobra.Command {
 	var (
 		file    string
 		from    string
+		to      string
+		prompt  string
 		replace bool
 	)
 	cmd := &cobra.Command{
-		Use: "add <name>",
+		Use: "add <name> [--to <local vault> -- <command>...]",
 		Example: `  placet vault add android-keystore --file release.jks
   printf %s "$TOKEN" | placet vault add store-token
   placet vault add store-token                 # typed on the terminal, asked twice
-  placet vault add store-token --from pass     # copy from the local vault "pass"`,
-		Short: "Sign and encrypt a secret into the vault, from a file or stdin",
+  placet vault add store-token --from pass     # copy from the local vault "pass"
+  placet vault add store-token --to pass -- pass show store-token   # add to the local vault "pass"`,
+		Short: "Sign and encrypt a secret into the vault, or add a command to a local vault",
 		Long: `Sign a secret as you, encrypt it to all maintainers, and store it in the vault.
 
 The value comes from --file, or from stdin. On a terminal, stdin is read
@@ -140,19 +144,28 @@ Signing needs your passphrase, which is asked for after the value.
 With --from <local vault>, the value is the output of the command that the
 local vault defines for <name>: this moves a secret into the repository
 vault. Remove the local entry afterwards, since deliver refuses a name that
-exists in both.`,
-		Args: cobra.ExactArgs(1),
+exists in both.
+
+With --to <local vault>, nothing is stored in the repository: the command
+after -- is written to your local vaults file, and deliver runs it to get the
+value. The file and the vault are created if needed. If the command reads a
+passphrase from its standard input, give a new vault a --passphrase-prompt:
+the text placet shows when it asks for it, not the passphrase itself. The
+command is not run now; placet vault verify does that.`,
+		Args: addArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
-			if err := checkFlags(cmd, "file", "from", "repo"); err != nil {
+			if err := checkAddFlags(cmd); err != nil {
 				return err
-			}
-			if from != "" && file != "" {
-				return usagef("--from and --file exclude each other")
 			}
 			p, err := findProject(cmd, env)
 			if err != nil {
 				return err
+			}
+			if to != "" {
+				return addToLocalVault(cmd, p, localvault.Addition{
+					Vault: to, Name: name, Args: args[1:], Passphrase: prompt, Replace: replace,
+				})
 			}
 			l, err := p.maintainers()
 			if err != nil {
@@ -206,8 +219,79 @@ exists in both.`,
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the secret from this file")
 	cmd.Flags().StringVar(&from, "from", "", "take the value from this local vault (see the guide)")
+	cmd.Flags().StringVar(&to, "to", "", "add the command after -- to this local vault, instead of a value to the repository vault")
+	cmd.Flags().StringVar(&prompt, "passphrase-prompt", "", "with --to, for a new vault: the text to ask for its passphrase with (not the passphrase)")
 	cmd.Flags().BoolVar(&replace, "replace", false, "overwrite an existing secret")
 	return cmd
+}
+
+// addArgs checks the arguments of vault add: the name, and with --to a
+// command after "--".
+func addArgs(cmd *cobra.Command, args []string) error {
+	dash := cmd.ArgsLenAtDash()
+	if cmd.Flags().Changed("to") {
+		if dash != 1 || len(args) < 2 {
+			return usagef("--to needs the name, then -- and the command that prints the secret")
+		}
+		return nil
+	}
+	if dash == 1 && len(args) > 1 {
+		return usagef("a command after -- needs --to <local vault>")
+	}
+	return cobra.ExactArgs(1)(cmd, args)
+}
+
+// checkAddFlags refuses flags of vault add that are empty or exclude each
+// other.
+func checkAddFlags(cmd *cobra.Command) error {
+	if err := checkFlags(cmd, "file", "from", "to", "passphrase-prompt", "repo"); err != nil {
+		return err
+	}
+	set := cmd.Flags().Changed
+	switch {
+	case set("from") && set("file"):
+		return usagef("--from and --file exclude each other")
+	case set("to") && (set("from") || set("file")):
+		return usagef("--to excludes --from and --file")
+	case set("passphrase-prompt") && !set("to"):
+		return usagef("--passphrase-prompt needs --to")
+	}
+	return nil
+}
+
+// addToLocalVault writes an entry to the maintainer's local vaults file.
+// The command does not run.
+func addToLocalVault(cmd *cobra.Command, p project, a localvault.Addition) error {
+	has, err := p.vault().Has(a.Name)
+	if err != nil {
+		return err
+	}
+	if has {
+		return fmt.Errorf("secret %q is in the repository vault, and deliver refuses a name that is in more than one vault (placet vault remove %s first)", a.Name, a.Name)
+	}
+	path, err := p.localVaultsPath(cmd)
+	if err != nil {
+		return err
+	}
+	res, err := localvault.Add(path, a)
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	if res.NewVault {
+		fmt.Fprintf(out, "Created local vault %s.\n", a.Vault)
+	}
+	verb := "Added"
+	if res.Replaced {
+		verb = "Replaced"
+	}
+	fmt.Fprintf(out, "%s %s in local vault %s (%s).\nRun placet vault verify to check that its command works.\n", verb, a.Name, a.Vault, path)
+	if exe := a.Args[0]; !strings.HasPrefix(exe, "~") {
+		if _, err := exec.LookPath(exe); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Note: %q was not found as a program. Local vault commands run without a shell, so aliases do not work; use the full path.\n", exe)
+		}
+	}
+	return nil
 }
 
 // readFromLocalVault runs the command that the local vault defines for the
