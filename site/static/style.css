@@ -25,13 +25,14 @@ a { color: var(--link); text-underline-offset: .15em; }
 header {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: .5rem 2rem;
   padding: 1.25rem 0;
   border-bottom: 1px solid var(--line);
 }
-.brand { font-size: 1.35rem; font-weight: 700; color: var(--fg); text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.35rem; font-weight: 700; color: var(--fg); text-decoration: none; }
+.brand img { border-radius: 0; }
 nav { display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; font-size: .95rem; }
 nav a { text-decoration: none; }
 nav a:hover, nav a[aria-current] { text-decoration: underline; }
