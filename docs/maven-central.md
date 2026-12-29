@@ -16,7 +16,14 @@ release needs two credentials, stored as four secrets:
 
 ## 1. Store the secrets
 
-In the repository vault, if several maintainers release:
+Choose one of the two [kinds of vault](when-to-use.md#repository-vault-or-local-vault).
+The names of the secrets are the same in both, so the rest of this recipe does not
+change.
+
+### In the repository vault
+
+Suits several maintainers who release. The values are committed, encrypted to
+each of them:
 
 ```sh
 gpg --armor --export-secret-keys <fingerprint> | placet vault add gpg-signing-key
@@ -25,12 +32,57 @@ placet vault add sonatype-username
 placet vault add sonatype-password
 ```
 
-Or in a [local vault](guide.md#local-vaults-secrets-from-a-command), if you
-release alone or do not want them in the repository, not even encrypted. Use the
-same names, so that nothing else changes.
+### In a local vault
 
-`placet vault verify` checks that all four can be read. The public key must be on
-a [key server that Maven Central supports](https://central.sonatype.org/publish/requirements/gpg/).
+Suits a single releasing maintainer, or credentials that should not be in the
+repository, not even encrypted. The values stay in your password manager, and
+placet runs a command to read each one when you deliver. This example uses a
+KeePass database, `release.kdbx`, and the PwdMgr CLI. The database has two entries:
+
+- "Maven signing key", with the passphrase as its password and the armored
+  private key as the attachment `signing-key.asc`,
+- "Maven Central token", with the token's username and password.
+
+Declare them in a checkout of the repository:
+
+```sh
+placet vault add gpg-signing-key --to release-kdbx --create \
+  --passphrase-prompt "Master password of release.kdbx" \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven signing key" --attachment signing-key.asc
+placet vault add gpg-signing-password --to release-kdbx \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven signing key" --field password
+placet vault add sonatype-username --to release-kdbx \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven Central token" --field username
+placet vault add sonatype-password --to release-kdbx \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven Central token" --field password
+```
+
+Each command runs once as a check. The result is a file in your configuration
+directory, outside the repository (`~/.config/placet/repos/<owner>/<repo>/vaults`
+on Linux, [other systems](guide.md#local-vaults-secrets-from-a-command)). You can
+also write it yourself:
+
+```
+format: 1
+
+[vault release-kdbx]
+type:       command
+passphrase: Master password of release.kdbx
+secret gpg-signing-key:      pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven signing key" --attachment signing-key.asc
+secret gpg-signing-password: pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven signing key" --field password
+secret sonatype-username:    pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven Central token" --field username
+secret sonatype-password:    pwdmgr get --database ~/Secrets/release.kdbx --entry "Maven Central token" --field password
+```
+
+It holds commands, no secrets. For another library with the same key and token,
+copy the file to the directory of that repository.
+
+### Check them
+
+`placet vault list` shows where each secret comes from, and `placet vault verify`
+checks that all four can be read; it prints sizes, never values. A name may be in
+only one of the vaults. The public key must be on a
+[key server that Maven Central supports](https://central.sonatype.org/publish/requirements/gpg/).
 
 ## 2. Allow the release job to receive them
 
@@ -281,10 +333,12 @@ and publish it before the next release.
 ## When the key or the token expires
 
 - **The PGP key:** extend it with `gpg --quick-set-expire <fingerprint> 2y`, upload
-  the public key to the key servers again, and replace the stored private key
-  (`placet vault add gpg-signing-key --replace`). The fingerprint stays the same.
-- **The token:** create a new one and replace both values. placet does not
-  warn before it expires.
+  the public key to the key servers again, and replace the stored private key:
+  with `placet vault add gpg-signing-key --replace` in the repository vault, or in
+  your password manager for a local vault, whose commands stay the same. The
+  fingerprint does not change.
+- **The token:** create a new one and replace both values in the same way. placet
+  does not warn before it expires.
 
 Product and project names are trademarks or names of their owners, mentioned
 only to identify them; placet is not affiliated with or endorsed by any of
