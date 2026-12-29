@@ -1,0 +1,15 @@
+<svg role="img" aria-label="Placet" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- Placet logo: an approval stamp; the counter of the P is a keyhole. All shapes are paths, no fonts. site/static/favicon.svg is the simplified version for small sizes. -->
+<defs>
+<linearGradient id="gF8EFD8" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#F8EFD8"/>
+<stop offset="1" stop-color="#E4CF9E"/>
+</linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="229" fill="url(#gF8EFD8)"/>
+<g transform="translate(512 512) rotate(-12)">
+<rect x="-320" y="-320" width="640" height="640" rx="72" fill="none" stroke="#B01C1C" stroke-width="40"/>
+<rect x="-272" y="-272" width="544" height="544" rx="34" fill="none" stroke="#B01C1C" stroke-width="12"/>
+<path transform="translate(4 0) scale(1)" fill="#B01C1C" fill-rule="evenodd" d="M-190-230H40A160 160 0 0 1 40 90H-46V186H-6V230H-190V186H-150V-186H-190ZM8-150A54 54 0 0 1 38-51L54 26H-38L-22-51A54 54 0 0 1 8-150Z"/>
+</g>
+</svg>

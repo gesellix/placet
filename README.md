@@ -1,5 +1,7 @@
 # Placet
 
+<img src="docs/images/logo.svg" alt="" width="128" height="128">
+
 Securely release your artifacts: deliver signing keys and registry or store
 credentials into approved CI runs, without storing them in GitHub.
 
