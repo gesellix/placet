@@ -78,7 +78,8 @@ CI uses the same ones. Keep both places in step when changing a version.
 - `tools/demo`: the terminal recordings in `docs/images` (VHS in Docker;
   see its README). Re-record when their output changes.
 - `docs/`: the user guide, the security model and troubleshooting (quotes
-  the real messages); keep them in step with the behaviour.
+  the real messages); keep them in step with the behaviour. `maven-central.md`
+  and `app-stores.md` are recipes based on real consumers of placet.
 - `site/`: the website (Hugo): landing page and layout. It mounts `docs/`,
   which stays the only source; `.github/workflows/pages.yml` publishes it.
 - `docs/spec/`: the specification (`spec-v1.md`, current) and the first

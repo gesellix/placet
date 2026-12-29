@@ -53,6 +53,10 @@ including its known limitations, before you rely on it.
 - [When to use placet](when-to-use.md): who it is for, and how it fits with
   other tools.
 - [Guide](guide.md): from the first key to the first delivery.
+- [Release to Maven Central](maven-central.md): a complete setup for a Java
+  library.
+- [Release apps to several stores](app-stores.md): Google Play, the App Store,
+  the Microsoft Store and macOS, from one tag.
 - [Security model](security.md): what placet protects, and what it does not.
 - [Troubleshooting](troubleshooting.md): messages and what to do.
 - [Specification](spec/spec-v1.md): the design and its reasoning.

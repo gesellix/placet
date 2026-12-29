@@ -4,7 +4,8 @@ Placet brings release secrets from the people who hold them into one approved
 GitHub Actions job. It does not sign or publish anything itself, and it
 does not need a server. This page helps you decide whether that is what you
 need, and shows how placet fits with tools you may already use. To set it
-up, continue with the [guide](guide.md).
+up, continue with the [guide](guide.md), or look at complete setups for
+[Maven Central](maven-central.md) and for [app stores](app-stores.md).
 
 ## Who it is for
 

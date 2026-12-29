@@ -40,6 +40,10 @@ describes how a distributed team can trust it.
   other tools, trust in a distributed team.
 - [Guide](docs/guide.md): identities, the vault, delivery profiles, the
   workflow, delivering, repository settings.
+- [Release to Maven Central](docs/maven-central.md): a complete setup for a
+  Java library, with Gradle or Maven.
+- [Release apps to several stores](docs/app-stores.md): Google Play, the App
+  Store, the Microsoft Store, and signed Android and macOS downloads.
 - [Security model](docs/security.md): what placet protects, what it relies
   on, known limitations.
 - [Troubleshooting](docs/troubleshooting.md): messages and what to do.
