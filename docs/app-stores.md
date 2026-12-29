@@ -21,7 +21,7 @@ stays with your tools; the commands here are examples.
 | Microsoft Store | `msstore-client-secret`: of a Microsoft Entra application | After 24 months at most. |
 
 - **Store files as they are.** Base64, as GitHub secrets need it for binary
-  files, is not necessary: `placet vault add ios-codesign-p12 --file dist.p12`.
+  files, is not necessary.
 - **IDs are not secrets.** Tenant ID, client ID, or the names of tracks can be
   GitHub variables.
 - **Give each credential few rights.** The service account for Google Play, for
@@ -30,6 +30,70 @@ stays with your tools; the commands here are examples.
 
 For Google Play, workload identity federation is a way without a stored key, see
 [When to use placet](when-to-use.md#how-it-fits-with-other-tools).
+
+## Store them
+
+Both [kinds of vault](when-to-use.md#repository-vault-or-local-vault) work, also
+side by side, as long as each name is in only one of them. Profiles and workflows
+are the same either way.
+
+**Repository vault:** the values are committed, encrypted to every maintainer.
+
+```sh
+placet vault add ios-codesign-p12 --file dist.p12
+placet vault add ios-codesign-password    # asks for the value without echo
+```
+
+**Local vault:** the values stay in your password manager, and placet runs a
+command to read each one when you deliver. PwdMgr is released this way, with its
+own command line and a KeePass database. Keep one entry per credential there, with
+the file as an attachment and its password as the entry's password, and declare
+them in a checkout of the repository:
+
+```sh
+placet vault add ios-codesign-p12 --to release-kdbx --create \
+  --passphrase-prompt "Master password of release.kdbx" \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Distribution" --attachment dist.p12
+placet vault add ios-codesign-password --to release-kdbx \
+  -- pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Distribution" --field password
+```
+
+This writes the local vaults file, in your configuration directory and outside
+the repository ([where it is](guide.md#local-vaults-secrets-from-a-command)). For
+many secrets, it is easier to write it yourself. For all targets of the table:
+
+```
+format: 1
+
+[vault release-kdbx]
+type:       command
+passphrase: Master password of release.kdbx
+
+secret android-keystore:                 pwdmgr get --database ~/Secrets/release.kdbx --entry "Android release key" --attachment release.jks
+secret android-keystore-password:        pwdmgr get --database ~/Secrets/release.kdbx --entry "Android release key" --field password
+secret android-upload-keystore:          pwdmgr get --database ~/Secrets/release.kdbx --entry "Android upload key" --attachment upload.jks
+secret android-upload-keystore-password: pwdmgr get --database ~/Secrets/release.kdbx --entry "Android upload key" --field password
+secret play-service-account:             pwdmgr get --database ~/Secrets/release.kdbx --entry "Google Play" --attachment service-account.json
+
+secret ios-codesign-p12:         pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Distribution" --attachment dist.p12
+secret ios-codesign-password:    pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Distribution" --field password
+secret ios-provisioning-profile: pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Distribution" --attachment app.mobileprovision
+secret macos-codesign-p12:       pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Developer ID" --attachment developer-id.p12
+secret macos-codesign-password:  pwdmgr get --database ~/Secrets/release.kdbx --entry "Apple Developer ID" --field password
+secret apple-api-key:            pwdmgr get --database ~/Secrets/release.kdbx --entry "App Store Connect API" --attachment key.json
+
+secret msstore-client-secret: pwdmgr get --database ~/Secrets/release.kdbx --entry "Microsoft Store" --field "Client secret"
+```
+
+- Any command that prints the value on standard output works in place of `pwdmgr`.
+- One database means one question for its master password, also with `--tag`. Use
+  one for the release secrets only, because deliver keeps the password in memory
+  while it follows a release.
+- The file holds commands, no secrets, and only you have it. Another maintainer who
+  delivers needs a file and a database of their own.
+
+Check the result with `placet vault list` (where each secret comes from) and
+`placet vault verify` (runs every command, prints sizes, never values).
 
 ## One profile per job
 
