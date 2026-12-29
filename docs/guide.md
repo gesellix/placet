@@ -319,7 +319,9 @@ jobs:
   mistakes and self-hosted runners.
 
 `.github/workflows/delivery-test.yml` in this repository is a complete,
-working example.
+working example. For complete setups of real releases, see
+[Release to Maven Central](maven-central.md) and
+[Release apps to several stores](app-stores.md).
 
 ## 7. Deliver
 
