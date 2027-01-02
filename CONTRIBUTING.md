@@ -15,6 +15,7 @@ review than large ones.
 ```sh
 make check          # gofmt, go vet, golangci-lint, Go and Node tests
 make test-race      # tests with the race detector, as in CI
+make fuzz           # every fuzz test for 30 seconds (FUZZTIME=10m for longer)
 make vuln           # govulncheck
 make lint-actions   # actionlint and zizmor on the workflows
 make semgrep        # Semgrep security rules

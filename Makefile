@@ -19,6 +19,16 @@ test:
 test-race:
 	go test -race ./...
 
+# Every fuzz test for FUZZTIME, one after the other. Their seeds run with the
+# normal tests.
+FUZZTIME ?= 30s
+.PHONY: fuzz
+fuzz:
+	@git grep --untracked -oE '^func Fuzz[A-Za-z0-9_]+' -- '*_test.go' | while IFS=: read -r file func; do \
+		echo "== $$(dirname $$file) $${func#func }"; \
+		go test -run '^$$' -fuzz "^$${func#func }\$$" -fuzztime $(FUZZTIME) "./$$(dirname $$file)" || exit 1; \
+	done
+
 .PHONY: vet
 vet:
 	go vet ./...
