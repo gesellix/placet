@@ -98,9 +98,12 @@ Sections 2 and 3 on a fresh machine, with dummy values:
 
 ### Replacing secrets
 
-Encrypted secrets stay in the git history, where a public repository shows them
-to everybody, for good. Replace a secret (a new key or token from where it was
-issued, the old one revoked, then `vault add --replace`):
+In a public repository, everybody can copy encrypted secrets and attack them
+later: the vault's for good, in the git history, and those of a delivery, also
+from a local vault, while the job waits (the payload ref, which `deliver`
+deletes at the end; GitHub may keep its content for longer). Replace a secret
+(a new key or token from where it was issued, the old one revoked, then
+`vault add --replace` or an update in your password manager):
 
 - at once when it may have leaked, or when a maintainer leaves;
 - from time to time otherwise, for example when a token or certificate expires
@@ -108,8 +111,9 @@ issued, the old one revoked, then `vault add --replace`):
   help: the old copy still holds it.
 
 Some secrets are hard to replace, such as the signing key of an Android app.
-Keep those in a [local vault](#local-vaults-secrets-from-a-command), so that
-they are never in the repository.
+Keep those in a [local vault](#local-vaults-secrets-from-a-command): then they
+are not in the git history, and only in the repository for the short time of a
+delivery.
 
 ### Local vaults: secrets from a command
 

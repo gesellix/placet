@@ -239,8 +239,11 @@ The two kinds are protected differently:
 - **Removed maintainers keep what they decrypted before**, including through
   the git history. Revoking access means rotating the secrets.
 - **No encryption comes with a guarantee for decades.** No practical attack on
-  the post-quantum keys is known today, but an encrypted secret in a public git
-  history can be copied now and attacked at any later time. Replacing a secret
+  the post-quantum keys is known today, but encrypted secrets in a public
+  repository can be copied now and attacked at any later time: those of the
+  vault in the git history, and the payload of every delivery, also with
+  secrets from a local vault, during the minutes its ref exists (GitHub may
+  keep the content after the ref is deleted). Replacing a secret
   limits that: what somebody decrypts later no longer works. See
   [Replacing secrets](guide.md#replacing-secrets). We follow the research, for
   example
