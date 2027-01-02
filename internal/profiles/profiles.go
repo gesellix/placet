@@ -87,12 +87,12 @@ func glob(pattern, name string) bool {
 	pi, ni, star, mark := 0, 0, -1, 0
 	for ni < len(nr) {
 		switch {
+		case pi < len(pr) && pr[pi] == '*': // first: the name may hold a '*' too
+			star, mark = pi, ni
+			pi++
 		case pi < len(pr) && (pr[pi] == '?' || pr[pi] == nr[ni]):
 			pi++
 			ni++
-		case pi < len(pr) && pr[pi] == '*':
-			star, mark = pi, ni
-			pi++
 		case star >= 0:
 			pi = star + 1
 			mark++
@@ -323,6 +323,9 @@ func validateJobPattern(job string) error {
 	}
 	if utf8.RuneCountInString(job) > maxJobPattern {
 		return fmt.Errorf("job pattern longer than %d characters", maxJobPattern)
+	}
+	if !utf8.ValidString(job) {
+		return fmt.Errorf("job pattern %q is not valid UTF-8", job)
 	}
 	for _, r := range job {
 		if unicode.IsControl(r) {
