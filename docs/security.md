@@ -238,6 +238,16 @@ The two kinds are protected differently:
   and from all other jobs. Keep the job small.
 - **Removed maintainers keep what they decrypted before**, including through
   the git history. Revoking access means rotating the secrets.
+- **No encryption comes with a guarantee for decades.** No practical attack on
+  the post-quantum keys is known today, but an encrypted secret in a public git
+  history can be copied now and attacked at any later time. Replacing a secret
+  limits that: what somebody decrypts later no longer works. See
+  [Replacing secrets](guide.md#replacing-secrets). We follow the research, for
+  example
+  [Which "Post-Quantum"?](https://arxiv.org/abs/2612.50981) (a preprint from December
+  2026 on password managers, which does not cover placet): a post-quantum key
+  beside a classical one protects nothing, which is why placet refuses
+  classical-only keys.
 - **Binary secrets cannot be masked** in the job log. Never print a secret.
 - **deliver writes to the repository with the maintainer's GitHub login**
   (a short-lived ref holding only ciphertext, deployment approvals).

@@ -13,6 +13,14 @@ deliver`, which checks that the job is the one its delivery profile allows
 (bound through GitHub's OIDC token) and sends the secrets encrypted to that
 job only.
 
+**Why post-quantum:** anybody can copy a public repository today and try to open
+it years later. So placet encrypts secrets with hybrid post-quantum keys only
+(ML-KEM-768 + X25519), for which no practical attack is known, with or without a
+quantum computer. That is no guarantee for decades, so
+[replace secrets from time to time](docs/guide.md#replacing-secrets). What stores
+and registries require, such as PGP, Android and Apple signatures, stays
+classical. See the [security model](docs/security.md).
+
 Status: early development (0.x). Formats are versioned and newer versions
 read older ones, but details may still change. The design is in
 [docs/spec/spec-v1.md](docs/spec/spec-v1.md).
