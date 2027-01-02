@@ -96,6 +96,21 @@ Sections 2 and 3 on a fresh machine, with dummy values:
 
 ![A terminal: placet keygen asks for a passphrase twice, placet recipient shows the public keys, placet init --login octocat creates the maintainers list, two vault add commands store a keystore file and a typed password, and vault verify prints both with their sizes and signer.](images/setup.gif)
 
+### Replacing secrets
+
+Encrypted secrets stay in the git history, where a public repository shows them
+to everybody, for good. Replace a secret (a new key or token from where it was
+issued, the old one revoked, then `vault add --replace`):
+
+- at once when it may have leaked, or when a maintainer leaves;
+- from time to time otherwise, for example when a token or certificate expires
+  anyway. Prefer tokens that expire. Encrypting the same secret again does not
+  help: the old copy still holds it.
+
+Some secrets are hard to replace, such as the signing key of an Android app.
+Keep those in a [local vault](#local-vaults-secrets-from-a-command), so that
+they are never in the repository.
+
 ### Local vaults: secrets from a command
 
 Instead of (or besides) the repository vault, `deliver` can take a secret

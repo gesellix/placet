@@ -16,6 +16,8 @@ unencrypted, and there is no server to run.
    of every maintainer, and signed by the maintainer who added them. Or they
    stay out of it: placet can read them from a maintainer's
    [password manager](guide.md#local-vaults-secrets-from-a-command) instead.
+   Post-quantum, because anybody can copy a public repository today and try to
+   open it with the quantum computers of the future.
 2. **The release job asks, and waits.** It creates a key for this run only, and
    GitHub's OIDC token proves which job the key belongs to.
 3. **A maintainer runs `placet deliver`**, which checks the job against the
