@@ -1,0 +1,34 @@
+name: Fuzz tests
+
+# Looks for new inputs that break a parser ("make fuzz"). The known ones are
+# seeds and run with the normal tests of every push.
+on:
+  schedule:
+    - cron: '29 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Time per fuzz test, for example 30s or 5m
+        default: 1m
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # A failing input is in the log, with the command to run it again.
+      - name: Fuzz
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '1m' }}
+        run: make fuzz
